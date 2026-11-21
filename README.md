@@ -159,6 +159,45 @@ retried with backoff (1 minute, doubling, up to 30). If adventofcode.com
 rejects the session cookie (it expired), automatic fetching stops for every
 day until `aoc cookie set`; `aoc status` and the dashboard say so.
 
+## Team
+
+A team shares one git **stats repo**: `team.toml` (members, AoC ids, code
+repos, leaderboard id, year settings), `leaderboard/<year>.json` snapshots and,
+later, `bench/` results. Members only read it, with their own git credentials:
+
+```toml
+# ~/.config/aoc/profile.toml
+[team]
+repo = "git@github.com:<org>/<stats-repo>.git"
+# branch = "main"   # default: the remote's default branch
+# sync = "10m"      # how often aoc serve syncs; "off" for on demand
+```
+
+```sh
+aoc team sync            # fetch the stats repo (git, no prompts)
+aoc team status          # what is held locally, no network
+```
+
+`aoc serve` syncs in the background and shows it under `[Team]` (`v`
+switches views, `r` syncs). Missing data is shown as missing: no snapshot yet,
+a member without an AoC id, a member not on the leaderboard. Without access the
+view says so and keeps the last synced data; the Mine view never depends on it.
+
+Maintainers run the leaderboard poller. It fetches the private leaderboard
+through the gateway (at most every 15 minutes), and commits and pushes the
+snapshot only when it changed. Its commits are deliberately unsigned and touch
+only the snapshot file:
+
+```sh
+aoc team poll            # once
+aoc team timer           # systemd user timer: every 15 min in December, daily otherwise
+aoc team timer -remove
+```
+
+The poller needs only the profile, the session cookie and git push access, so
+it can run elsewhere (CI) with `AOC_CONFIG_DIR` / `AOC_DATA_DIR` pointing at
+them.
+
 ## Develop
 
 ```sh

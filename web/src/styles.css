@@ -177,3 +177,20 @@ table.runs tr.details td { color: var(--muted); font-size: 13px; border-top: non
 .status .right { margin-left: auto; }
 .status .running { display: flex; gap: 6px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
 .status .running code { overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
+
+/* team view */
+.banner { border: 1px solid currentColor; padding: 10px 14px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-empty p { margin: 0 0 10px; max-width: 76ch; }
+.snippet {
+  margin: 0 0 10px; padding: 10px 14px; background: var(--ground); border: 1px solid var(--line);
+  color: var(--bright); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+table.team-board { min-width: 0; }
+table.runs .tcell { text-align: center; padding-left: 4px; padding-right: 4px; width: 3ch; white-space: nowrap; }
+table.runs th.tcell { color: var(--dim); font-size: 12px; }
+table.runs .locked-day { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--line-3) 4px 6px); }
+table.runs .who { white-space: nowrap; }
+table.runs tr.other td { color: var(--muted); }
+table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px; border-top: 1px dashed var(--line-2); }
+.card .actions { display: flex; gap: 12px; }
+.repo-url { margin-top: 12px; font-size: 12px; overflow-wrap: anywhere; }

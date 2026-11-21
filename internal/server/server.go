@@ -43,6 +43,8 @@ type Server struct {
 	ReExec func(token string) error
 	// UpdateExe overrides the binary the updater replaces (rehearsals).
 	UpdateExe string
+	// OnTeamNeedsUpdate is called (once) when team.toml asks for a newer aoc.
+	OnTeamNeedsUpdate func()
 
 	started time.Time
 
@@ -50,6 +52,7 @@ type Server struct {
 	running  *runningCmd // the command in progress; commands run one at a time
 	confirms confirmStore
 	events   broker
+	team     teamSyncer
 }
 
 // New returns a server with a fresh session token.
@@ -78,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
 	api.HandleFunc("POST /api/restart", s.handleRestart)
+	api.HandleFunc("GET /api/team", s.handleTeam)
+	api.HandleFunc("POST /api/team/sync", s.handleTeamSync)
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.requireToken(api))
@@ -208,6 +213,19 @@ var notFromDashboard = map[string]string{
 	"serve": "already serving",
 	"dev":   "developer tools are CLI-only",
 	"setup": "it asks questions and writes the profile; run it in a terminal",
+	// Two-word keys refuse one subcommand.
+	"team timer": "it installs systemd units; run it in a terminal",
+}
+
+// refused returns why args may not run from the dashboard.
+func refused(args []string) (string, string, bool) {
+	if len(args) > 1 {
+		if why, bad := notFromDashboard[args[0]+" "+args[1]]; bad {
+			return args[0] + " " + args[1], why, true
+		}
+	}
+	why, bad := notFromDashboard[args[0]]
+	return args[0], why, bad
 }
 
 type commandRequest struct {
@@ -250,8 +268,8 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, errors.New("empty command"))
 		return
 	}
-	if why, bad := notFromDashboard[args[0]]; bad {
-		apiError(w, http.StatusBadRequest, fmt.Errorf("`%s` is not available here: %s", args[0], why))
+	if name, why, bad := refused(args); bad {
+		apiError(w, http.StatusBadRequest, fmt.Errorf("`%s` is not available here: %s", name, why))
 		return
 	}
 	resp := s.RunCommand(r.Context(), args, req.Confirm)
@@ -401,7 +419,7 @@ func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
 	for _, c := range items {
 		first := strings.Fields(c.Text)
 		if len(first) > 0 {
-			if _, bad := notFromDashboard[first[0]]; bad {
+			if _, _, bad := refused(first); bad {
 				continue
 			}
 		}

@@ -65,6 +65,29 @@ export interface UpdateInfo {
   waiting?: string; restart?: string; can_restart: boolean; windows: string[] | null;
 }
 
+/** Team view (GET /api/team): whatever is known, every gap explicit. */
+export interface SyncState {
+  state?: "ok" | "no_access" | "offline" | "error"; error?: string;
+  attempt_at?: string; synced_at?: string; head?: string;
+}
+export interface BenchPart { part: number; inputs: number; correct: number; verdict: Verdict; median_ns?: number }
+export interface BenchCell { day: number; commit: string; at: string; parts: BenchPart[] }
+export interface TeamMember {
+  handle: string; name: string; aoc_id?: number; repo?: string;
+  board: "on" | "no_id" | "absent" | "no_snapshot";
+  stars: number; local_score: number; day_stars?: number[]; bench?: BenchCell[];
+}
+export interface TeamOther { aoc_id: number; name: string; stars: number; day_stars: number[] }
+export interface TeamView {
+  configured: boolean; url?: string; sync: SyncState; has_data: boolean; stale: boolean;
+  name?: string; year: number; days: number; unlocked: number; problems?: string[];
+  need_update?: string; time_limit_ns?: number; attested: boolean;
+  board?: { id: string; fetched_at: string };
+  members: TeamMember[]; others?: TeamOther[];
+  bench?: { machine: string; machines: string[] };
+  syncing: boolean; interval_ns: number;
+}
+
 export function sessionToken(): string {
   const meta = document.querySelector('meta[name="aoc-session"]');
   if (meta) return meta.getAttribute("content") ?? "";
@@ -100,6 +123,8 @@ export class Api {
     return this.call("/api/update/apply", { method: "POST", body: JSON.stringify({ major }) });
   }
   restart(): Promise<{ restarting: boolean }> { return this.call("/api/restart", { method: "POST" }); }
+  team(): Promise<TeamView> { return this.call(`/api/team${this.q()}`); }
+  teamSync(): Promise<TeamView> { return this.call(`/api/team/sync${this.q()}`, { method: "POST" }); }
   cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
     return this.call("/api/cancel", { method: "POST" });
   }
@@ -107,10 +132,13 @@ export class Api {
     const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}`);
     return r.items;
   }
-  events(onChange: (day: number) => void): () => void {
+  events(onChange: (day: number, kind: string) => void): () => void {
     const es = new EventSource(`/api/events?token=${this.token}`);
     es.onmessage = (e) => {
-      try { onChange((JSON.parse(e.data) as { day: number }).day); } catch { /* ignore */ }
+      try {
+        const m = JSON.parse(e.data) as { day: number; kind: string };
+        onChange(m.day, m.kind);
+      } catch { /* ignore */ }
     };
     return () => es.close();
   }

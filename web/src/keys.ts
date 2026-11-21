@@ -5,7 +5,7 @@ export type Action =
   | { kind: "goto"; day: number }
   | { kind: "part" } | { kind: "run" } | { kind: "samples" } | { kind: "submit" }
   | { kind: "confirm" } | { kind: "select"; delta: number } | { kind: "details" }
-  | { kind: "help" } | { kind: "command" } | { kind: "escape" };
+  | { kind: "help" } | { kind: "command" } | { kind: "escape" } | { kind: "view" };
 
 /** Pending "g" prefix: digits typed after it. */
 export interface KeyState { pending: string | null }
@@ -36,6 +36,7 @@ export function handleKey(st: KeyState, key: string, max: number): { st: KeyStat
     p: { kind: "part" }, r: { kind: "run" }, t: { kind: "samples" }, s: { kind: "submit" },
     c: { kind: "confirm" }, j: { kind: "select", delta: 1 }, k: { kind: "select", delta: -1 },
     Enter: { kind: "details" }, "?": { kind: "help" }, ":": { kind: "command" }, Escape: { kind: "escape" },
+    v: { kind: "view" },
   };
   if (key === "g") return { st: { pending: "" }, wait: true };
   return { st, action: map[key] };

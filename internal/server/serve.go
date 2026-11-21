@@ -63,6 +63,24 @@ func init() {
 					gw, err := a.Gateway()
 					return s.Running() != nil || (err == nil && gw.Busy())
 				}, func(update.State) { s.events.publish(`{"kind":"update","day":0}`) })
+				s.OnTeamNeedsUpdate = func() {
+					go func() {
+						u, err := a.Updater()
+						if err != nil || !u.Release || u.Policy.Mode == update.ModeOff {
+							return
+						}
+						cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+						defer cancel()
+						if _, err := u.Check(cctx, true); err == nil {
+							s.events.publish(`{"kind":"update","day":0}`)
+						}
+					}()
+				}
+				if a.Config.Profile.Team.Repo != "" {
+					if every, _ := a.Config.TeamSync(); every > 0 {
+						go s.RunTeamSync(ctx, every)
+					}
+				}
 				if !*noFetch {
 					w, err := a.Watcher(year)
 					if err != nil {

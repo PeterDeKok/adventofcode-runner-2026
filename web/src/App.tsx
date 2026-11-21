@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Api, type CommandResult, type DayView, type State, type UpdateInfo } from "./api";
+import { Api, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
   About, allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
+import { Team } from "./team";
+
+type Tab = "mine" | "team";
+
+function tabFromPath(): Tab { return location.pathname === "/team" ? "team" : "mine"; }
 
 function dayFromPath(): number | null {
   const m = /^\/day\/(\d+)/.exec(location.pathname);
@@ -27,6 +32,9 @@ export function App(props: { token: string }) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [day, setDay] = useState<number | null>(dayFromPath());
+  const [tab, setTab] = useState<Tab>(tabFromPath());
+  const [team, setTeam] = useState<TeamView | null>(null);
+  const [teamErr, setTeamErr] = useState<string | null>(null);
   const [view, setView] = useState<DayView | null>(null);
   const [part, setPart] = useState<number | null>(null);
   const [sel, setSel] = useState(0);
@@ -106,6 +114,15 @@ export function App(props: { token: string }) {
     }
   }, [api, loadState, upd]);
 
+  const loadTeam = useCallback(async (sync?: boolean) => {
+    try {
+      setTeam(sync ? await api.teamSync() : await api.team());
+      setTeamErr(null);
+    } catch (e) {
+      setTeamErr(String(e instanceof Error ? e.message : e));
+    }
+  }, [api]);
+
   const loadDay = useCallback(async (d: number) => {
     try {
       setView(await api.day(d));
@@ -125,19 +142,25 @@ export function App(props: { token: string }) {
     setSel(0);
     setDetails(false);
     setPart(null);
-    if (location.pathname !== `/day/${day}`) history.replaceState(null, "", `/day/${day}`);
   }, [day, loadDay]);
+
+  useEffect(() => {
+    const want = tab === "team" ? "/team" : day !== null ? `/day/${day}` : "/";
+    if (location.pathname !== want) history.replaceState(null, "", want);
+    if (tab === "team") void loadTeam();
+  }, [tab, day, loadTeam]);
 
   // Live updates from the server, plus a slow safety refresh.
   useEffect(() => {
-    const close = api.events((d) => {
+    const close = api.events((d, kind) => {
+      if (kind === "team") { if (tab === "team") void loadTeam(); return; }
       void loadState();
       if (d === 0) void loadUpdate();
       if (day !== null && (d === 0 || d === day)) void loadDay(day);
     });
     const t = setInterval(() => { void loadState(); void loadUpdate(); }, 60_000);
     return () => { close(); clearInterval(t); };
-  }, [api, day, loadDay, loadState, loadUpdate]);
+  }, [api, day, loadDay, loadState, loadTeam, loadUpdate, tab]);
 
   // Countdown ticks; reload when the shown day or the next one unlocks.
   useEffect(() => {
@@ -238,7 +261,9 @@ export function App(props: { token: string }) {
         return;
       }
       if (!action) return;
+      if (tab === "team" && !["view", "run", "help", "command", "escape"].includes(action.kind)) return;
       e.preventDefault();
+      if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
       const d = day ?? 1;
       switch (action.kind) {
         case "day": setDay(Math.min(days, Math.max(1, d + action.delta))); break;
@@ -257,11 +282,12 @@ export function App(props: { token: string }) {
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
         case "escape": setHelp(false); setDetails(false); break;
+        case "view": setTab((t) => (t === "mine" ? "team" : "mine")); break;
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel, cmd, confirm, curPart, day, days, help, locked, running, runCommand, submit, view]);
+  }, [busy, cancel, cmd, confirm, curPart, day, days, help, loadTeam, locked, running, runCommand, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link printed by <code>aoc serve</code>.</p></div>;
@@ -274,10 +300,11 @@ export function App(props: { token: string }) {
   return (
     <div className="app">
       <div className="wrap">
-        <Header state={state} onCommand={() => setCmd("")} />
+        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
         {error && <div className="bad">{error}</div>}
-        <Calendar days={state.days} current={day} now={now} onPick={setDay} />
-        {view && view.day === day && (
+        {tab === "team" && <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} />}
+        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} />}
+        {tab === "mine" && view && view.day === day && (
           <div className="columns">
             <main className="main">
               {view.locked ? (
@@ -311,7 +338,7 @@ export function App(props: { token: string }) {
       </div>
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
-        <span>day {pad2(day)} · {locked ? "locked" : `part ${curPart}`}</span>
+        <span>{tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
           : next ? `auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>

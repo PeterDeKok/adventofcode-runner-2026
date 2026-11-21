@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
-export function Header(props: { state: State; onCommand: () => void }) {
+export function Header(props: { state: State; tab: "mine" | "team"; onTab: (t: "mine" | "team") => void; onCommand: () => void }) {
   const { state } = props;
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
   return (
@@ -13,8 +13,11 @@ export function Header(props: { state: State; onCommand: () => void }) {
         {state.mode === "test" && <span className="badge-test" title="talking to a fake AoC server">TEST</span>}
       </div>
       <nav className="nav" aria-label="Views">
-        <a href="#" className="current" aria-current="page">[Mine]</a>
-        <span className="disabled" title="Team view arrives with milestone 6">[Team]</span>
+        {(["mine", "team"] as const).map((t) => (
+          <a key={t} href={t === "team" ? "/team" : "/"} className={props.tab === t ? "current" : undefined}
+            aria-current={props.tab === t ? "page" : undefined} title="v switches"
+            onClick={(e) => { e.preventDefault(); props.onTab(t); }}>[{t === "mine" ? "Mine" : "Team"}]</a>
+        ))}
       </nav>
       <div className="header-right">
         <span className="stars" aria-label={`${state.stars} stars`}>{state.stars}*</span>
@@ -319,6 +322,7 @@ export const allKeys: [string, string][] = [
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
+  ["v", "switch Mine / Team"], ["r (Team)", "sync the stats repo"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];
 
