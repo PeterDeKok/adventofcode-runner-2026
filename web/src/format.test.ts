@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, countdown, duration, elapsed, quote } from "./format";
+import { bytes, countdown, duration, elapsed, quote, unlockText, zoneAbbr } from "./format";
 import { flushPending, handleKey } from "./keys";
 
 describe("format", () => {
@@ -49,5 +49,17 @@ describe("elapsed", () => {
     expect(elapsed(7_900)).toBe("7s");
     expect(elapsed(184_000)).toBe("3m 04s");
     expect(elapsed(3_720_000)).toBe("1h 02m");
+  });
+});
+
+describe("time zones", () => {
+  const unlock = "2026-12-07T05:00:00Z";
+  it("uses the zone abbreviation, not the GMT offset", () => {
+    expect(zoneAbbr(new Date(unlock), "Europe/Amsterdam")).toBe("CET");
+    expect(zoneAbbr(new Date(unlock), "America/New_York")).toBe("EST");
+    expect(zoneAbbr(new Date(unlock), "Asia/Kolkata")).toBe("IST");
+  });
+  it("formats the unlock line like the design", () => {
+    expect(unlockText(unlock, "Europe/Amsterdam")).toBe("Mon Dec 7 · 00:00 EST · 06:00 CET");
   });
 });

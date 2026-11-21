@@ -46,16 +46,32 @@ export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-/** "Mon Dec 7 · 00:00 EST · 06:00 CET" */
-export function unlockText(iso: string): string {
+/**
+ * The zone's short name ("CET", "EST", "IST"). Intl gives an abbreviation
+ * only where the locale knows one (en-US says "GMT+1" for Central Europe),
+ * so a few English locales are tried before settling for the GMT offset.
+ */
+export function zoneAbbr(d: Date, timeZone?: string): string {
+  let fallback = "";
+  for (const loc of [undefined, "en-GB", "en-US", "en-IN", "en-AU"]) {
+    const name = new Intl.DateTimeFormat(loc, { timeZone, timeZoneName: "short" })
+      .formatToParts(d).find((p) => p.type === "timeZoneName")?.value ?? "";
+    if (name && !/^(GMT|UTC)([+-−]|$)/.test(name)) return name;
+    fallback ||= name;
+  }
+  return fallback;
+}
+
+/** "Mon Dec 7 · 00:00 EST · 06:00 CET" (timeZone: the local zone, for tests) */
+export function unlockText(iso: string, timeZone?: string): string {
   const d = new Date(iso);
   const est = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric",
     hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short",
   }).formatToParts(d);
   const get = (t: string) => est.find((p) => p.type === t)?.value ?? "";
-  const local = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" }).format(d);
-  return `${get("weekday")} ${get("month")} ${get("day")} · ${get("hour")}:${get("minute")} ${get("timeZoneName")} · ${local}`;
+  const local = new Intl.DateTimeFormat([], { timeZone, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+  return `${get("weekday")} ${get("month")} ${get("day")} · ${get("hour")}:${get("minute")} ${get("timeZoneName")} · ${local} ${zoneAbbr(d, timeZone)}`;
 }
 
 /** Shell-quote one argument for a command line the CLI parser will split. */
