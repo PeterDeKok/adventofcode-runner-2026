@@ -164,15 +164,20 @@ func (b *batch) timeout() time.Duration {
 	return 10 * time.Minute
 }
 
+// run executes one input and stamps the record with its finish time.
 func (b *batch) run(ctx context.Context, e inputs.Entry) runs.Record {
+	rec := b.execute(ctx, e)
+	rec.At = b.r.Clock.Now().UTC()
+	return rec
+}
+
+func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 	rec := runs.Record{
 		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part,
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
 		MeasurementVersion: runs.MeasurementVersion,
 	}
-	defer func() { rec.At = b.r.Clock.Now().UTC() }()
-
 	plan, err := b.c.Resolve(b.req.Day, b.req.Part, e.InputPath())
 	rec.Executor = plan.Executor
 	if err != nil {

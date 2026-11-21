@@ -100,6 +100,9 @@ func TestExampleReposRunInBothForms(t *testing.T) {
 				if m.Metrics.WallNS == nil || m.Metrics.UserNS == nil || m.Metrics.PeakRSS == nil || m.Metrics.SelfNS == nil {
 					t.Fatalf("part %d metrics missing: %+v", part, m.Metrics)
 				}
+				if m.At.IsZero() || time.Since(m.At) > time.Minute {
+					t.Fatalf("part %d: run not timestamped: %v", part, m.At)
+				}
 				if m.Executor == "" || m.Form == "" || m.MeasurementVersion != runs.MeasurementVersion {
 					t.Fatalf("part %d provenance missing: %+v", part, m)
 				}
