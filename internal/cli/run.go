@@ -54,6 +54,13 @@ func init() {
 				if err != nil {
 					return err
 				}
+				for _, rec := range append(out.Samples, out.Main...) {
+					if strings.HasPrefix(rec.Reason, "no executor for") {
+						fmt.Fprintf(c.Stderr, "hint: this aoc does not know executor %q; a newer release may\n", rec.Executor)
+						checkNow(c)
+						break
+					}
+				}
 				if len(out.Samples) == 0 {
 					fmt.Fprintf(c.Stderr, "no samples for part %d (see `aoc samples %d`)\n", p, d)
 				}

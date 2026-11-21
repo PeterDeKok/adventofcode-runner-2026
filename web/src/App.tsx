@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Api, type CommandResult, type DayView, type State } from "./api";
+import { Api, type CommandResult, type DayView, type State, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 
 function dayFromPath(): number | null {
@@ -40,6 +40,9 @@ export function App(props: { token: string }) {
   const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
   const [tick, setTick] = useState(Date.now());
   const [notify, setNotify] = useState(notifyPermission);
+  const [upd, setUpd] = useState<UpdateInfo | null>(null);
+  const [updBusy, setUpdBusy] = useState(false);
+  const [updMsg, setUpdMsg] = useState<string | null>(null);
   const keyState = useRef<KeyState>({ pending: null });
   const keyTimer = useRef<number | undefined>(undefined);
   const seenStory = useRef<Map<number, number>>(new Map());
@@ -67,6 +70,42 @@ export function App(props: { token: string }) {
     }
   }, [api]);
 
+  const loadUpdate = useCallback(async () => {
+    try { setUpd(await api.update()); } catch { /* not essential */ }
+  }, [api]);
+
+  const updateAction = useCallback(async (what: "check" | "apply" | "restart") => {
+    setUpdBusy(true);
+    setUpdMsg(null);
+    try {
+      if (what === "check") setUpd(await api.updateCheck());
+      if (what === "apply") {
+        const major = upd?.major ?? false;
+        if (major && !window.confirm(`${upd?.latest} is a new major version; file formats may change. Install it?`)) return;
+        setUpd(await api.updateApply(major));
+        setUpdMsg("installed; restart to use it");
+      }
+      if (what === "restart") {
+        const want = upd?.restart;
+        await api.restart();
+        setUpdMsg("restarting…");
+        // The same address and token come back; wait for the new version.
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          try {
+            const u = await api.update();
+            if (!want || u.current === want) { setUpd(u); setUpdMsg(`now running ${u.current}`); void loadState(); return; }
+          } catch { /* still restarting */ }
+        }
+        setUpdMsg("the server did not come back; start `aoc serve` again");
+      }
+    } catch (e) {
+      setUpdMsg(String(e instanceof Error ? e.message : e));
+    } finally {
+      setUpdBusy(false);
+    }
+  }, [api, loadState, upd]);
+
   const loadDay = useCallback(async (d: number) => {
     try {
       setView(await api.day(d));
@@ -77,6 +116,7 @@ export function App(props: { token: string }) {
 
   useEffect(() => {
     void loadState().then((st) => { if (st && day === null) setDay(defaultDay(st)); });
+    void loadUpdate();
   }, [loadState]);
 
   useEffect(() => {
@@ -92,11 +132,12 @@ export function App(props: { token: string }) {
   useEffect(() => {
     const close = api.events((d) => {
       void loadState();
+      if (d === 0) void loadUpdate();
       if (day !== null && (d === 0 || d === day)) void loadDay(day);
     });
-    const t = setInterval(() => { void loadState(); }, 60_000);
+    const t = setInterval(() => { void loadState(); void loadUpdate(); }, 60_000);
     return () => { close(); clearInterval(t); };
-  }, [api, day, loadDay, loadState]);
+  }, [api, day, loadDay, loadState, loadUpdate]);
 
   // Countdown ticks; reload when the shown day or the next one unlocks.
   useEffect(() => {
@@ -281,6 +322,11 @@ export function App(props: { token: string }) {
             <button className="link-btn" onClick={() => void cancel()}>[x] cancel</button>
           </span>
         ) : busy && <span className="warn">working…</span>}
+        {upd?.restart ? (
+          <span className="warn">aoc {upd.restart} installed · <button className="link-btn" onClick={() => void updateAction("restart")} disabled={updBusy || !upd.can_restart}>[restart]</button></span>
+        ) : upd?.available ? (
+          <span className="warn" title={upd.waiting ?? ""}>aoc {upd.latest} available · <button className="link-btn" onClick={() => setHelp(true)}>[?] about</button></span>
+        ) : null}
         <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
       </footer>
 
@@ -304,6 +350,8 @@ export function App(props: { token: string }) {
             <div className="keygrid">
               {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
             </div>
+            <About info={upd} busy={updBusy} message={updMsg}
+              onCheck={() => void updateAction("check")} onUpdate={() => void updateAction("apply")} onRestart={() => void updateAction("restart")} />
           </div>
         </div>
       )}

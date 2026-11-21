@@ -17,6 +17,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 )
 
 func init() {
@@ -74,6 +75,9 @@ func init() {
 					mode = "test mode → " + gw.BaseURL()
 				}
 				c.Printf("watching %d (%s); Ctrl-C to stop\n", year, mode)
+				go AutoUpdate(ctx, c, a, gw.Busy, func(st update.State) {
+					c.Printf("installed aoc %s; restart `aoc watch` to use it\n", st.AppliedTo)
+				})
 				if err := w.Run(ctx); err != nil && ctx.Err() == nil {
 					return err
 				}

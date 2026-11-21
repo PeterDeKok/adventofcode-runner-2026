@@ -48,6 +48,20 @@ func release(t *testing.T) map[string][]byte {
 	}
 }
 
+// serveLatest adds the releases/latest redirect GitHub answers with, on a
+// second server in front of srv (which serves the download paths).
+func serveLatest(t *testing.T, srv, tag string) string {
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			http.Redirect(w, r, "/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, srv+r.URL.Path, http.StatusFound) // like GitHub's object store
+	}))
+	t.Cleanup(front.Close)
+	return front.URL + "/releases"
+}
+
 func serve(t *testing.T, files map[string][]byte) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := files[strings.TrimPrefix(r.URL.Path, "/")]

@@ -7,6 +7,24 @@ release. The install script always uses the **latest** release:
 curl -fsSL https://github.com/PeterDeKok/adventofcode-runner-2026/releases/latest/download/install.sh | sh
 ```
 
+## 0. Once: the release signing key
+
+Release binaries update themselves, but only to a release whose `SHA256SUMS`
+is signed by a key embedded in them. Create the key once and keep it safe and
+off the repo:
+
+```sh
+make build
+bin/aoc dev release-key -out ~/.config/aoc-release/release.key
+```
+
+Put the printed `ed25519 …` line in `internal/update/release.pub` and commit
+it. Every release from then on carries that key. `make dist` refuses to sign
+with a key the binaries would not trust.
+
+To rotate: add the new key's line, release once (still signed with the old
+key), then sign with the new key and remove the old line.
+
 ## 1. Build
 
 On Linux with Go and Node, from a clean, committed tree:
@@ -17,14 +35,16 @@ git tag -s v0.1.0 -m v0.1.0      # signed tag; the version comes from git descri
 make dist                        # refuses a dirty tree
 ```
 
-`make dist` builds the dashboard and then four static binaries with the
-dashboard embedded: linux and darwin, each for amd64 and arm64. It writes this
-to `bin/dist/`:
+`make dist` builds the dashboard and then four static release binaries with
+the dashboard embedded: linux and darwin, each for amd64 and arm64. It signs
+`SHA256SUMS` with `RELEASE_KEY` (default `~/.config/aoc-release/release.key`)
+and writes everything to `bin/dist/`:
 
 | File | What |
 | --- | --- |
 | `aoc_<os>_<arch>.tar.gz` | `aoc` + README. Names carry no version, so `releases/latest/download/…` works. Archives are reproducible: sorted, zeroed mtimes and owners, `gzip -n`. |
 | `SHA256SUMS` | checksums of the archives and `install.sh`; the install script refuses an archive that does not match |
+| `SHA256SUMS.sig` | Ed25519 signature over `SHA256SUMS`; installed binaries update only when it verifies |
 | `install.sh` | copy of `scripts/install.sh` |
 
 Check before uploading:
@@ -58,9 +78,12 @@ AOC_NO_SETUP=1 sh -c "$(curl -fsSL https://github.com/PeterDeKok/adventofcode-ru
 ~/.local/bin/aoc version
 ```
 
-The end-to-end test, `cmd/aoc/install_test.go`, covers the same path against a
-local server: install, setup, a scaffolded day that runs, and refusal of a
-tampered archive.
+Within a day, installed release binaries pick the release up by themselves,
+outside their quiet windows. `aoc update` installs it right away.
+
+The end-to-end tests in `cmd/aoc/` cover the same paths against local servers:
+install, setup, a scaffolded day that runs, refusal of a tampered archive, and
+a release binary updating itself and rolling back.
 
 ## Without a release
 

@@ -39,6 +39,12 @@ type Server struct {
 	Static fs.FS
 	// AutoFetch reports whether the unlock watcher runs in this process.
 	AutoFetch bool
+	// ReExec restarts the process in place (nil: not offered).
+	ReExec func(token string) error
+	// UpdateExe overrides the binary the updater replaces (rehearsals).
+	UpdateExe string
+
+	started time.Time
 
 	cmdMu    sync.Mutex  // guards running
 	running  *runningCmd // the command in progress; commands run one at a time
@@ -53,7 +59,7 @@ func New(a *app.App, year int, static fs.FS) *Server {
 		panic(err)
 	}
 	return &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
-		confirms: confirmStore{m: map[string]pending{}}}
+		confirms: confirmStore{m: map[string]pending{}}, started: time.Now()}
 }
 
 // Notify tells connected dashboards that data for a day changed (0: all).
@@ -68,6 +74,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/cancel", s.handleCancel)
 	api.HandleFunc("GET /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/events", s.handleEvents)
+	api.HandleFunc("GET /api/update", s.handleUpdate)
+	api.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
+	api.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
+	api.HandleFunc("POST /api/restart", s.handleRestart)
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.requireToken(api))

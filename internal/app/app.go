@@ -25,6 +25,8 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // App is the shared core.
@@ -41,6 +43,9 @@ type App struct {
 	// BaseURL, when set (AOC_BASE_URL), points the gateway at a fake server
 	// and puts it in test mode.
 	BaseURL string
+	// UpdateURL, when set (AOC_UPDATE_URL), points the self-updater at
+	// another releases URL (a fake one in tests and rehearsals).
+	UpdateURL string
 
 	gwOnce sync.Once
 	gw     *gateway.Gateway
@@ -93,6 +98,7 @@ func Open(o Options) (*App, error) {
 		Runs:        runs.Log{Root: cfg.Dirs.Data},
 		Log:         log,
 		BaseURL:     o.Getenv("AOC_BASE_URL"),
+		UpdateURL:   o.Getenv("AOC_UPDATE_URL"),
 	}
 	return a, nil
 }
@@ -180,5 +186,17 @@ func (a *App) Watcher(year int) (*unlock.Watcher, error) {
 	return &unlock.Watcher{
 		Year: year, Calendar: a.Calendar, Clock: a.Clock, Gateway: gw,
 		Inputs: a.Inputs, Submissions: a.Submissions, Log: a.Log, Delay: delay,
+	}, nil
+}
+
+// Updater returns the self-updater for this binary.
+func (a *App) Updater() (*update.Updater, error) {
+	pol, err := a.Config.UpdatePolicy()
+	if err != nil {
+		return nil, err
+	}
+	return &update.Updater{
+		BaseURL: a.UpdateURL, Current: version.Version, Release: version.Release(),
+		Keys: update.TrustedKeys(), DataDir: a.DataDir(), Clock: a.Clock, Policy: pol,
 	}, nil
 }

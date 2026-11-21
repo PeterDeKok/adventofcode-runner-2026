@@ -18,6 +18,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // Runner runs solutions.
@@ -186,7 +187,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part,
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
-		MeasurementVersion: runs.MeasurementVersion,
+		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
 	}
 	plan, err := b.c.Resolve(b.req.Day, b.req.Part, e.InputPath())
 	rec.Executor = plan.Executor

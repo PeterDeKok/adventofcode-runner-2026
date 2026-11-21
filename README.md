@@ -46,6 +46,41 @@ Handholding levels:
 
 Release builds: see [RELEASING.md](RELEASING.md).
 
+### Updates
+
+Binaries installed from a GitHub release keep themselves up to date. `aoc serve`
+and `aoc watch` check GitHub at most once a day. They install a new release
+only when all of these hold:
+
+- its `SHA256SUMS` is signed by a key built into your binary;
+- the new binary passes a smoke test;
+- nothing is running;
+- the time is outside every quiet window.
+
+A running `aoc serve` then offers a restart in the dashboard.
+
+Major versions, and a version you rolled back from, wait for `aoc update`.
+Other commands never contact GitHub; they mention a newer release when one is
+known. `aoc update` checks and installs now, and `aoc update -rollback` goes
+back to the previous binary. In the dashboard, press `?` for version, update
+status and buttons.
+
+```toml
+[update]
+mode = "auto"            # auto | notify | off
+unlock_quiet = true      # no updates 04:30-07:00 UTC in December (puzzle unlock)
+
+[[update.quiet]]         # as many as you like
+from = "19:00"
+to = "23:30"             # earlier than from: crosses midnight
+tz = "Europe/Amsterdam"  # default: local time
+weekdays = ["mon", "wed"]
+months = [12]            # optional
+note = "solving with the team"
+```
+
+Binaries built from source never replace themselves: `git pull && make install`.
+
 ## Use
 
 ```sh
@@ -61,6 +96,8 @@ aoc new 3                # scaffold day 3 from the templates (managed; never ove
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
+aoc update               # install the latest release now (release binaries)
+aoc version
 ```
 
 ## Dashboard
@@ -125,6 +162,7 @@ skip without it; never commit real pages.
 | `internal/store` | atomic writes, append-only JSON Lines, flock |
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
+| `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/version` | version stamped by `make build`/`make dist`; `aoc version` |
 | `scripts/install.sh` | release installer: checksum-verified download, then `aoc setup` |
 | `internal/realpages` | opt-in real-page regression tests (reads your own cache; never committed) |

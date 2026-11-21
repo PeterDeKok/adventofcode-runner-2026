@@ -162,13 +162,16 @@ func Run(ctx context.Context, env Env, args []string) int {
 		}
 		return 2
 	}
-	if err := run(fs.Args()); err != nil {
+	err := run(fs.Args())
+	afterCommand(c, cmd.Name)
+	if err != nil {
 		if errors.Is(err, ErrUsage) {
 			fmt.Fprintf(env.Stderr, "aoc %s: %s\n", path, strings.TrimPrefix(err.Error(), "usage: "))
 			fs.Usage()
 			return 2
 		}
 		fmt.Fprintf(env.Stderr, "aoc %s: %v\n", path, err)
+		updateHint(c, err)
 		return 1
 	}
 	return 0

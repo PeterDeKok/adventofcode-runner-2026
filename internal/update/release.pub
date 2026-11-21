@@ -1,0 +1,6 @@
+# Trusted release signing keys: one "ed25519 <base64 public key> <comment>"
+# per line. Release binaries only install updates whose SHA256SUMS carries a
+# valid signature by one of these keys. Generate a key with
+# `aoc dev release-key` (keep the private key off the repo) and add its line
+# here. To rotate: add the new key, release (signed with the old one), then
+# sign later releases with the new key and drop the old line.

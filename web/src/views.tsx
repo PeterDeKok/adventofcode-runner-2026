@@ -1,4 +1,5 @@
-import type { DayTile, DayView, Part, Ready, Run, Sample, State } from "./api";
+import type { ReactNode } from "react";
+import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 export function Header(props: { state: State; onCommand: () => void }) {
@@ -320,3 +321,42 @@ export const allKeys: [string, string][] = [
   ["x / ctrl-c", "cancel the running command"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];
+
+/** The "about" part of the help overlay: version and self-update. */
+export function About(props: {
+  info: UpdateInfo | null; busy: boolean; message: string | null;
+  onCheck: () => void; onUpdate: () => void; onRestart: () => void;
+}) {
+  const u = props.info;
+  if (!u) return null;
+  let status: ReactNode;
+  if (u.restart) {
+    status = <span className="warn">{u.restart} installed — restart to use it</span>;
+  } else if (u.available) {
+    status = <span className="warn">{u.latest} available{u.major ? " (new major version)" : ""}{u.waiting ? ` · waiting: ${u.waiting}` : ""}</span>;
+  } else if (u.latest) {
+    status = <span className="ok">up to date</span>;
+  } else {
+    status = <span className="muted">not checked yet</span>;
+  }
+  return (
+    <div className="about" onClick={(e) => e.stopPropagation()}>
+      <div className="muted" style={{ margin: "16px 0 8px" }}>-- about --</div>
+      <div className="kv">
+        <div><span>version</span><span>{u.version}</span></div>
+        <div><span>updates</span><span>{u.release ? `${u.mode} · checked ${u.checked_at && !u.checked_at.startsWith("0001") ? new Date(u.checked_at).toLocaleString() : "never"}` : "built from source: git pull && make install"}</span></div>
+        {u.release && <div><span>status</span>{status}</div>}
+        {u.release && u.windows && u.windows.length > 0 && <div><span>quiet</span><span className="muted">{u.windows.join(" · ")}</span></div>}
+        {u.error && <div><span>last error</span><span className="bad">{u.error}</span></div>}
+      </div>
+      {u.release && (
+        <div className="actions" style={{ marginTop: 12 }}>
+          <button className="ghost-btn" disabled={props.busy} onClick={props.onCheck}>[check now]</button>
+          {u.available && !u.restart && <button className="primary" disabled={props.busy} onClick={props.onUpdate}>[update to {u.latest}]</button>}
+          {u.restart && u.can_restart && <button className="primary" disabled={props.busy} onClick={props.onRestart}>[restart]</button>}
+        </div>
+      )}
+      {props.message && <p className="muted" style={{ fontSize: 13 }}>{props.message}</p>}
+    </div>
+  );
+}

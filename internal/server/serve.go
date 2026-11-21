@@ -6,6 +6,7 @@ import (
 	"flag"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"io/fs"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 	"github.com/PeterDeKok/adventofcode-runner-2026/web"
 )
@@ -46,8 +48,21 @@ func init() {
 					return err
 				}
 				s := New(a, year, web.Dist())
+				// After an in-place restart the dashboard keeps its token.
+				if t := os.Getenv("AOC_SERVE_TOKEN"); len(t) == len(s.Token) {
+					s.Token = t
+				}
+				os.Unsetenv("AOC_SERVE_TOKEN")
+				s.ReExec = ReExec
+				if a.UpdateURL != "" {
+					s.UpdateExe = c.Getenv("AOC_UPDATE_EXE")
+				}
 				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
 				defer stop()
+				go cli.AutoUpdate(ctx, c, a, func() bool {
+					gw, err := a.Gateway()
+					return s.Running() != nil || (err == nil && gw.Busy())
+				}, func(update.State) { s.events.publish(`{"kind":"update","day":0}`) })
 				if !*noFetch {
 					w, err := a.Watcher(year)
 					if err != nil {

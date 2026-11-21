@@ -18,6 +18,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/paths"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 )
 
 // ProfileSchema is the current profile schema version.
@@ -38,6 +39,38 @@ type Profile struct {
 	Lang     string         `toml:"lang,omitempty" doc:"go | node: language of the scaffolded templates (managed)"`
 	Layout   string         `toml:"layout,omitempty" doc:"directory of a day's code, with placeholders {day} {dd} (managed; default d{dd})"`
 	Solution *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
+
+	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
+}
+
+// UpdateConfig is the [update] section. Quiet windows are [[update.quiet]].
+type UpdateConfig struct {
+	Mode        string          `toml:"mode,omitempty" doc:"auto (default): check daily and install; notify: check and tell; off"`
+	UnlockQuiet *bool           `toml:"unlock_quiet,omitempty" doc:"keep December's unlock (04:30-07:00 UTC) free of updates (default true)"`
+	Quiet       []update.Window `toml:"quiet,omitempty" doc:"more quiet windows: from/to HH:MM, tz, months, weekdays, note"`
+}
+
+// UpdatePolicy resolves the [update] section.
+func (c Config) UpdatePolicy() (update.Policy, error) {
+	u := c.Profile.Update
+	p := update.Policy{Mode: update.Mode(u.Mode)}
+	switch p.Mode {
+	case "":
+		p.Mode = update.ModeAuto
+	case update.ModeAuto, update.ModeNotify, update.ModeOff:
+	default:
+		return p, fmt.Errorf("update.mode %q: want auto, notify or off", u.Mode)
+	}
+	if u.UnlockQuiet == nil || *u.UnlockQuiet {
+		p.Windows = append(p.Windows, update.UnlockWindow)
+	}
+	for i, w := range u.Quiet {
+		if err := w.Check(); err != nil {
+			return p, fmt.Errorf("update.quiet[%d]: %w", i, err)
+		}
+		p.Windows = append(p.Windows, w)
+	}
+	return p, nil
 }
 
 // Handholding levels.
@@ -137,6 +170,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if _, err := c.Calendar(); err != nil {
 		return c, err
+	}
+	if _, err := c.UpdatePolicy(); err != nil {
+		return c, fmt.Errorf("%s: %w", c.ProfilePath(), err)
 	}
 	return c, nil
 }

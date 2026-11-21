@@ -75,6 +75,7 @@ type Record struct {
 
 	Metrics            Metrics `json:"metrics" doc:"measurements; absent means unavailable, never faked"`
 	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes"`
+	ToolVersion        string  `json:"tool_version,omitempty" doc:"aoc version that made the run (release tag, or a git description for source builds)"`
 }
 
 // Metrics are best effort: a nil field was not available.

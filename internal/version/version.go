@@ -11,7 +11,13 @@ import (
 var (
 	Version = "dev"
 	Commit  = ""
+	// Channel is "release" for binaries built by `make dist` (they may update
+	// themselves) and "source" for everything else.
+	Channel = "source"
 )
+
+// Release reports whether this binary came from a GitHub release.
+func Release() bool { return Channel == "release" }
 
 // Dashboard reports whether the built dashboard is embedded; the server
 // package sets it.
@@ -36,5 +42,9 @@ func String() string {
 	if !Dashboard() {
 		dash = "dashboard not built (make release)"
 	}
-	return fmt.Sprintf("aoc %s (%s, %s/%s, %s)", Version, commit, runtime.GOOS, runtime.GOARCH, dash)
+	src := ""
+	if !Release() {
+		src = ", built from source"
+	}
+	return fmt.Sprintf("aoc %s (%s, %s/%s, %s%s)", Version, commit, runtime.GOOS, runtime.GOARCH, dash, src)
 }

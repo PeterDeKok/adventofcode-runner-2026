@@ -58,6 +58,12 @@ export interface CommandResult {
   busy?: boolean; cancelled?: boolean;
 }
 export interface Completion { text: string; help: string }
+/** Self-update state (GET /api/update). */
+export interface UpdateInfo {
+  version: string; current: string; release: boolean; mode: "auto" | "notify" | "off";
+  latest: string; checked_at: string; available: boolean; major: boolean; error?: string;
+  waiting?: string; restart?: string; can_restart: boolean; windows: string[] | null;
+}
 
 export function sessionToken(): string {
   const meta = document.querySelector('meta[name="aoc-session"]');
@@ -88,6 +94,12 @@ export class Api {
   command(line: string, confirm?: string): Promise<CommandResult> {
     return this.call("/api/command", { method: "POST", body: JSON.stringify({ line, confirm }) });
   }
+  update(): Promise<UpdateInfo> { return this.call("/api/update"); }
+  updateCheck(): Promise<UpdateInfo> { return this.call("/api/update/check", { method: "POST" }); }
+  updateApply(major: boolean): Promise<UpdateInfo> {
+    return this.call("/api/update/apply", { method: "POST", body: JSON.stringify({ major }) });
+  }
+  restart(): Promise<{ restarting: boolean }> { return this.call("/api/restart", { method: "POST" }); }
   cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
     return this.call("/api/cancel", { method: "POST" });
   }
