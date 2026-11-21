@@ -1,0 +1,285 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Api, type CommandResult, type DayView, type State } from "./api";
+import { CommandBar } from "./CommandBar";
+import { pad2, quote, unlockText, clock } from "./format";
+import { flushPending, handleKey, type KeyState } from "./keys";
+import {
+  allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+} from "./views";
+
+function dayFromPath(): number | null {
+  const m = /^\/day\/(\d+)/.exec(location.pathname);
+  return m ? Number(m[1]) : null;
+}
+
+/** The day to open first: the URL's, else the newest unlocked day. */
+function defaultDay(st: State): number {
+  const unlocked = st.days.filter((d) => !d.locked);
+  return unlocked.length ? unlocked[unlocked.length - 1].day : 1;
+}
+
+function notifyPermission(): NotificationPermission | "unsupported" {
+  return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+}
+
+export function App(props: { token: string }) {
+  const api = useMemo(() => new Api(props.token), [props.token]);
+  const [state, setState] = useState<State | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [day, setDay] = useState<number | null>(dayFromPath());
+  const [view, setView] = useState<DayView | null>(null);
+  const [part, setPart] = useState<number | null>(null);
+  const [sel, setSel] = useState(0);
+  const [details, setDetails] = useState(false);
+  const [cmd, setCmd] = useState<string | null>(null);
+  const [last, setLast] = useState<CommandResult | null>(null);
+  const [confirm, setConfirm] = useState<{ line: string; prompt: string; nonce: string } | null>(null);
+  const [help, setHelp] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
+  const [tick, setTick] = useState(Date.now());
+  const [notify, setNotify] = useState(notifyPermission);
+  const keyState = useRef<KeyState>({ pending: null });
+  const keyTimer = useRef<number | undefined>(undefined);
+  const seenStory = useRef<Map<number, number>>(new Map());
+
+  const now = tick + skew;
+
+  const loadState = useCallback(async () => {
+    try {
+      const st = await api.state();
+      setSkew(Date.parse(st.now) - Date.now());
+      // Desktop notification when a day's story arrives.
+      for (const d of st.days) {
+        const before = seenStory.current.get(d.day);
+        if (before === 0 && d.story_parts > 0 && notifyPermission() === "granted") {
+          new Notification(`Day ${d.day} is ready`, { body: "Story and input fetched." });
+        }
+        seenStory.current.set(d.day, d.story_parts);
+      }
+      setState(st);
+      setError(null);
+      return st;
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+      return null;
+    }
+  }, [api]);
+
+  const loadDay = useCallback(async (d: number) => {
+    try {
+      setView(await api.day(d));
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void loadState().then((st) => { if (st && day === null) setDay(defaultDay(st)); });
+  }, [loadState]);
+
+  useEffect(() => {
+    if (day === null) return;
+    void loadDay(day);
+    setSel(0);
+    setDetails(false);
+    setPart(null);
+    if (location.pathname !== `/day/${day}`) history.replaceState(null, "", `/day/${day}`);
+  }, [day, loadDay]);
+
+  // Live updates from the server, plus a slow safety refresh.
+  useEffect(() => {
+    const close = api.events((d) => {
+      void loadState();
+      if (day !== null && (d === 0 || d === day)) void loadDay(day);
+    });
+    const t = setInterval(() => { void loadState(); }, 60_000);
+    return () => { close(); clearInterval(t); };
+  }, [api, day, loadDay, loadState]);
+
+  // Countdown ticks; reload when the shown day or the next one unlocks.
+  useEffect(() => {
+    const t = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const nextUnlockAt = state?.next_unlock ? Date.parse(state.next_unlock.at) : null;
+  const unlockedNow = nextUnlockAt !== null && now >= nextUnlockAt;
+  useEffect(() => {
+    if (unlockedNow) {
+      void loadState();
+      if (day !== null) void loadDay(day);
+    }
+  }, [unlockedNow, day, loadDay, loadState]);
+
+  // Default part: the first unsolved one.
+  const curPart = part ?? (view?.parts[0]?.accepted ? 2 : 1);
+  const partView = view?.parts.find((p) => p.part === curPart);
+  useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
+
+  const runCommand = useCallback(async (line: string, nonce?: string): Promise<CommandResult | null> => {
+    setBusy(true);
+    try {
+      const res = await api.command(line, nonce);
+      if (res.confirm) {
+        setConfirm({ line, prompt: res.confirm.prompt, nonce: res.confirm.nonce });
+      } else {
+        setLast(res);
+        if (cmd === null && (res.code !== 0 || res.stdout)) setCmd(""); // show the output
+      }
+      await loadState();
+      if (day !== null) await loadDay(day);
+      setSel(0);
+      return res;
+    } catch (e) {
+      setLast({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e), args: [line], took_ns: 0, changed: false });
+      if (cmd === null) setCmd("");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [api, cmd, day, loadDay, loadState]);
+
+  const submit = useCallback(() => {
+    if (!view || !answer.trim()) return;
+    void runCommand(`submit ${view.day} -p ${curPart} ${quote(answer.trim())}`);
+  }, [answer, curPart, runCommand, view]);
+
+  const days = state?.days.length ?? 0;
+  const locked = view?.locked ?? true;
+
+  // Normal-mode keys.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement;
+      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+      if (confirm) {
+        if (e.key === "y" || e.key === "Enter") { e.preventDefault(); const c = confirm; setConfirm(null); void runCommand(c.line, c.nonce); }
+        if (e.key === "n" || e.key === "Escape") { e.preventDefault(); setConfirm(null); }
+        return;
+      }
+      if (typing) {
+        if (e.key === "Escape") (target as HTMLInputElement).blur();
+        return;
+      }
+      if (help && e.key !== "?") { if (e.key === "Escape") setHelp(false); return; }
+      if (cmd !== null) return;
+      const { st, action, wait } = handleKey(keyState.current, e.key, days);
+      keyState.current = st;
+      clearTimeout(keyTimer.current);
+      if (wait) {
+        e.preventDefault();
+        keyTimer.current = window.setTimeout(() => {
+          const a = flushPending(keyState.current, days);
+          keyState.current = { pending: null };
+          if (a?.kind === "goto") setDay(a.day);
+        }, 800);
+        return;
+      }
+      if (!action) return;
+      e.preventDefault();
+      const d = day ?? 1;
+      switch (action.kind) {
+        case "day": setDay(Math.min(days, Math.max(1, d + action.delta))); break;
+        case "goto": setDay(action.day); break;
+        case "part": setPart(curPart === 1 ? 2 : 1); break;
+        case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}`); break;
+        case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples`); break;
+        case "submit": if (!locked) submit(); break;
+        case "confirm": {
+          const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
+          if (s) void runCommand(`samples confirm -day ${d} -part ${s.part} ${s.short}`);
+          break;
+        }
+        case "select": setSel((i) => Math.max(0, Math.min((view?.runs.length ?? 1) - 1, i + action.delta))); break;
+        case "details": setDetails((x) => !x); break;
+        case "help": setHelp((x) => !x); break;
+        case "command": setCmd(""); break;
+        case "escape": setHelp(false); setDetails(false); break;
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cmd, confirm, curPart, day, days, help, locked, runCommand, submit, view]);
+
+  if (!props.token) {
+    return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link printed by <code>aoc serve</code>.</p></div>;
+  }
+  if (!state || day === null) {
+    return <div className="wrap"><p className={error ? "bad" : "muted"}>{error ?? "loading…"}</p></div>;
+  }
+
+  const next = state.next_unlock;
+  return (
+    <div className="app">
+      <div className="wrap">
+        <Header state={state} onCommand={() => setCmd("")} />
+        {error && <div className="bad">{error}</div>}
+        <Calendar days={state.days} current={day} now={now} onPick={setDay} />
+        {view && view.day === day && (
+          <div className="columns">
+            <main className="main">
+              {view.locked ? (
+                <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
+              ) : (
+                <>
+                  <Story view={view} />
+                  <Samples samples={view.samples} part={curPart}
+                    onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
+                  <Runs runs={view.runs} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
+                </>
+              )}
+            </main>
+            <aside className="aside">
+              {view.locked ? (
+                <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
+                  onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />
+              ) : (
+                <>
+                  <DaySummary view={view} />
+                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={submit} busy={busy} now={now} />}
+                </>
+              )}
+              <Keys locked={view.locked} />
+            </aside>
+          </div>
+        )}
+        {cmd !== null && (
+          <CommandBar api={api} initial={cmd} last={last} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+        )}
+      </div>
+      <footer className="status">
+        {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
+        <span>day {pad2(day)} · {locked ? "locked" : `part ${curPart}`}</span>
+        <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
+        {busy && <span className="warn">working…</span>}
+        <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
+      </footer>
+
+      {confirm && (
+        <div className="backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+          <div className="modal">
+            <div id="confirm-title" className="muted">-- confirm --</div>
+            <p style={{ color: "var(--bright)" }}>{confirm.prompt}</p>
+            <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>
+            <div className="actions">
+              <button className="ghost-btn" onClick={() => setConfirm(null)}>[n] cancel</button>
+              <button className="primary" autoFocus onClick={() => { const c = confirm; setConfirm(null); void runCommand(c.line, c.nonce); }}>[y] submit</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {help && (
+        <div className="backdrop" role="dialog" aria-modal="true" aria-label="Keys" onClick={() => setHelp(false)}>
+          <div className="modal">
+            <div className="muted" style={{ marginBottom: 12 }}>-- keys --</div>
+            <div className="keygrid">
+              {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

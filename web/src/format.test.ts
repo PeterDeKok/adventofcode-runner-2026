@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { bytes, countdown, duration, quote } from "./format";
+import { flushPending, handleKey } from "./keys";
+
+describe("format", () => {
+  it("durations", () => {
+    expect(duration(undefined)).toBe("–");
+    expect(duration(4_100_000)).toBe("4.1 ms");
+    expect(duration(96_000_000)).toBe("96 ms");
+    expect(duration(1_420_000_000)).toBe("1.42 s");
+    expect(duration(500_000)).toBe("500 µs");
+  });
+  it("countdowns", () => {
+    expect(countdown(5 * 3600e3 + 42 * 60e3 + 17e3)).toBe("05:42:17");
+    expect(countdown(86400e3 + 1000)).toBe("1d 00:00:01");
+    expect(countdown(-5)).toBe("00:00:00");
+  });
+  it("bytes and quoting", () => {
+    expect(bytes(88.1 * (1 << 20))).toBe("88.1 MB");
+    expect(quote("48213907")).toBe("48213907");
+    expect(quote("a b")).toBe("'a b'");
+    expect(quote("it's")).toBe(`'it'\\''s'`);
+  });
+});
+
+describe("keys", () => {
+  it("g jumps to a day", () => {
+    let r = handleKey({ pending: null }, "g", 12);
+    expect(r.wait).toBe(true);
+    r = handleKey(r.st, "1", 12);
+    expect(r.action).toBeUndefined();
+    expect(flushPending(r.st, 12)).toEqual({ kind: "goto", day: 1 });
+    r = handleKey(r.st, "2", 12);
+    expect(r.action).toEqual({ kind: "goto", day: 12 });
+    r = handleKey({ pending: "" }, "6", 12);
+    expect(r.action).toEqual({ kind: "goto", day: 6 });
+    expect(handleKey({ pending: "" }, "x", 12).action).toBeUndefined();
+  });
+  it("single keys", () => {
+    expect(handleKey({ pending: null }, "l", 12).action).toEqual({ kind: "day", delta: 1 });
+    expect(handleKey({ pending: null }, ":", 12).action).toEqual({ kind: "command" });
+    expect(handleKey({ pending: null }, "z", 12).action).toBeUndefined();
+  });
+});

@@ -36,6 +36,19 @@ aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
 ```
 
+## Dashboard
+
+```sh
+make release             # builds the dashboard into the binary (Node needed only here)
+aoc serve                # http://127.0.0.1:8026/ — Mine view, auto-fetch while open
+```
+
+Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
+`s` submit, `c` confirm sample, `j`/`k` runs, `?` help, `:` command bar (the
+same grammar as the CLI, no shell). `aoc serve` listens on loopback only,
+refuses foreign Host headers and origins, and requires the per-session token
+embedded in the page it serves.
+
 A solution repo needs only `aoc.toml` (or a `Makefile`); see `examples/` and
 `aoc formats`. Set `repo = "~/path"` in the profile, pass `-repo`, or run from
 inside the repo.
@@ -52,7 +65,7 @@ make test    # go test -race; never contacts adventofcode.com
 make check   # gofmt + vet + test
 ```
 
-Requires Go 1.27. Rehearse an unlock against the fake server with scratch dirs:
+Requires Go 1.27; Node 24 only to build the dashboard (`make web`, `make web-test`). Rehearse an unlock against the fake server with scratch dirs:
 
 ```sh
 bin/aoc dev fake-server -now 2026-12-01T04:59:50Z      # prints the env to use
@@ -76,4 +89,6 @@ hosts, never to adventofcode.com, and never reads the real session cookie.
 | `internal/executor` | native executor (VM executor later) |
 | `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
 | `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal |
+| `internal/server` | `aoc serve`: API, security checks, command bar, SSE |
+| `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |
 | `internal/cli` | the command grammar, shared with the dashboard's command bar |

@@ -1,0 +1,49 @@
+// Normal-mode key handling, kept pure so it can be tested.
+
+export type Action =
+  | { kind: "day"; delta: number }
+  | { kind: "goto"; day: number }
+  | { kind: "part" } | { kind: "run" } | { kind: "samples" } | { kind: "submit" }
+  | { kind: "confirm" } | { kind: "select"; delta: number } | { kind: "details" }
+  | { kind: "help" } | { kind: "command" } | { kind: "escape" };
+
+/** Pending "g" prefix: digits typed after it. */
+export interface KeyState { pending: string | null }
+
+/**
+ * Maps a key to an action. `g` starts a jump: one digit jumps after a short
+ * pause or a second digit; `max` is the number of days.
+ */
+export function handleKey(st: KeyState, key: string, max: number): { st: KeyState; action?: Action; wait?: boolean } {
+  if (st.pending !== null) {
+    if (/^[0-9]$/.test(key)) {
+      const digits = st.pending + key;
+      const n = Number(digits);
+      if (digits.length === 2 || n * 10 > max) {
+        return { st: { pending: null }, action: n >= 1 && n <= max ? { kind: "goto", day: n } : undefined };
+      }
+      return { st: { pending: digits }, wait: true };
+    }
+    if (key === "Enter" && st.pending !== "") {
+      const n = Number(st.pending);
+      return { st: { pending: null }, action: n >= 1 && n <= max ? { kind: "goto", day: n } : undefined };
+    }
+    return { st: { pending: null } };
+  }
+  const map: Record<string, Action> = {
+    h: { kind: "day", delta: -1 }, l: { kind: "day", delta: 1 },
+    ArrowLeft: { kind: "day", delta: -1 }, ArrowRight: { kind: "day", delta: 1 },
+    p: { kind: "part" }, r: { kind: "run" }, t: { kind: "samples" }, s: { kind: "submit" },
+    c: { kind: "confirm" }, j: { kind: "select", delta: 1 }, k: { kind: "select", delta: -1 },
+    Enter: { kind: "details" }, "?": { kind: "help" }, ":": { kind: "command" }, Escape: { kind: "escape" },
+  };
+  if (key === "g") return { st: { pending: "" }, wait: true };
+  return { st, action: map[key] };
+}
+
+/** Resolves a pending single digit after the pause. */
+export function flushPending(st: KeyState, max: number): Action | undefined {
+  if (!st.pending) return undefined;
+  const n = Number(st.pending);
+  return n >= 1 && n <= max ? { kind: "goto", day: n } : undefined;
+}

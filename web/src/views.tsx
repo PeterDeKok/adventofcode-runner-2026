@@ -1,0 +1,319 @@
+import type { DayTile, DayView, Part, Ready, Run, Sample, State } from "./api";
+import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
+
+export function Header(props: { state: State; onCommand: () => void }) {
+  const { state } = props;
+  const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
+  return (
+    <header className="header">
+      <div className="brand">
+        <span className="logo">aoc<span className="slash">/</span>runner</span>
+        <span className="muted">{state.year}</span>
+        {state.mode === "test" && <span className="badge-test" title="talking to a fake AoC server">TEST</span>}
+      </div>
+      <nav className="nav" aria-label="Views">
+        <a href="#" className="current" aria-current="page">[Mine]</a>
+        <span className="disabled" title="Team view arrives with milestone 6">[Team]</span>
+      </nav>
+      <div className="header-right">
+        <span className="stars" aria-label={`${state.stars} stars`}>{state.stars}*</span>
+        <span className="muted">native · {execs.join(" · ") || "no executor"}</span>
+        <button className="ghost-btn" onClick={props.onCommand}>command <kbd>:</kbd></button>
+      </div>
+    </header>
+  );
+}
+
+function Stars({ n }: { n: number }) {
+  return (
+    <span>
+      <span className="gold">{"*".repeat(n)}</span>
+      <span className="dimstar">{"*".repeat(2 - n)}</span>
+    </span>
+  );
+}
+
+export function Calendar(props: { days: DayTile[]; current: number; now: number; onPick: (d: number) => void }) {
+  const nextLocked = props.days.find((d) => d.locked)?.day;
+  return (
+    <section aria-label="Calendar" className="calendar">
+      {props.days.map((t) => {
+        const unlock = Date.parse(t.unlock);
+        let cls = "tile";
+        let right: React.ReactNode = "";
+        let sub: React.ReactNode = "";
+        if (t.locked) {
+          cls += t.day === nextLocked ? " next" : " future";
+          right = t.day === nextLocked ? "locked" : "";
+          sub = t.day === nextLocked ? countdown(unlock - props.now) : `Dec ${t.day}`;
+        } else {
+          right = t.stars > 0 || t.story_parts > 0 ? <Stars n={t.stars} /> : "";
+          if (t.stars === 2) sub = duration(t.best_wall_ns);
+          else if (t.stars === 1) sub = "part 2 open";
+          else if (t.story_parts > 0) sub = t.input ? "part 1 open" : "input pending";
+          else sub = "fetching…";
+        }
+        if (t.day === props.current) cls += " current";
+        return (
+          <button key={t.day} className={cls} onClick={() => props.onPick(t.day)} aria-current={t.day === props.current ? "page" : undefined}>
+            <div className="row"><span>{pad2(t.day)}</span><span>{right}</span></div>
+            <div className="sub">{sub}</div>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
+export function Locked(props: { view: DayView; now: number; ready: Ready; autoFetch: boolean }) {
+  const { view } = props;
+  return (
+    <>
+      <section className="locked">
+        <div className="muted">--- Day {view.day} ---</div>
+        <div className="big-count" role="timer" aria-live="off">{countdown(Date.parse(view.unlock) - props.now)}</div>
+        <div>unlocks {unlockText(view.unlock)}</div>
+        <div className="muted" style={{ marginTop: 6, fontSize: 14 }}>The story stays hidden until AoC releases it.</div>
+      </section>
+      <section>
+        <div className="sec-head"><span>-- at unlock --</span></div>
+        <div className="list">
+          {[
+            ["fetch story", props.autoFetch ? "unlock + 5 s, once, then cached" : "auto-fetch is off: run `fetch`"],
+            ["fetch personal input", "right after the story"],
+            ["suggest samples", "from the story, for you to confirm"],
+            ["notify", "desktop notification when ready (if allowed)"],
+          ].map(([what, how]) => (
+            <div className="line" key={what}><span className="muted">[wait]</span><span>{what}</span><span className="muted">{how}</span></div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+export function Story(props: { view: DayView }) {
+  const { view } = props;
+  if (view.articles.length === 0) {
+    return <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while <code>aoc serve</code> runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>;
+  }
+  // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
+  return (
+    <div className="story">
+      {view.articles.map((html, i) => (
+        <article key={i} dangerouslySetInnerHTML={{ __html: html }} />
+      ))}
+    </div>
+  );
+}
+
+function verdictClass(v?: string): string {
+  switch (v) {
+    case "correct": return "ok";
+    case "wrong": case "failed": case "timed_out": return "bad";
+    case "unverified": return "warn";
+  }
+  return "muted";
+}
+
+export function Samples(props: { samples: Sample[]; part: number; onConfirm: (s: Sample) => void }) {
+  const list = props.samples;
+  return (
+    <section>
+      <div className="sec-head"><span>-- samples --</span><span className="keys"><kbd>t</kbd> run samples</span></div>
+      {list.length === 0 ? <div className="empty">no samples yet</div> : (
+        <div className="list">
+          {list.map((s) => {
+            const last = s.last;
+            let tag = <span className="muted">[ -- ]</span>;
+            let detail: string;
+            if (s.provenance === "suggested") {
+              tag = <span className="warn">[ ?? ]</span>;
+              detail = `suggested ${s.expected} · unconfirmed, doesn't gate`;
+              if (last) detail += ` · got ${last.answer ?? "–"}`;
+            } else if (!last) {
+              detail = `expected ${s.expected} · not run yet`;
+            } else {
+              tag = last.verdict === "correct" ? <span className="ok">[pass]</span> : <span className="bad">[fail]</span>;
+              detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
+            }
+            return (
+              <div className="line" key={s.id + s.part} title={s.input}>
+                {tag}
+                <span>sample {s.index} · part {s.part}</span>
+                <span className="muted">{detail}</span>
+                {s.provenance === "suggested" && (
+                  <>
+                    <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>
+                    {s.part === props.part && <kbd>c</kbd>}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void }) {
+  return (
+    <section>
+      <div className="sec-head"><span>-- runs --</span><span className="keys"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details</span></div>
+      {props.runs.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input</div> : (
+        <div className="table-wrap">
+          <table className="runs">
+            <thead>
+              <tr>
+                <th>run</th><th>at</th><th>input</th><th>part</th><th>verdict</th><th>answer</th>
+                <th className="num">wall</th><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th>
+              </tr>
+            </thead>
+            <tbody>
+              {props.runs.map((r, i) => {
+                const sel = i === props.selected;
+                return [
+                  <tr key={r.id} className={sel ? "selected" : undefined} onClick={() => props.onSelect(i)}>
+                    <td>#{r.seq}</td>
+                    <td>{clock(r.at)}</td>
+                    <td>{r.label}</td>
+                    <td>{r.part}</td>
+                    <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
+                    <td className="answer">{r.answer ?? "–"}</td>
+                    <td className="num">{duration(r.metrics.wall_ns)}</td>
+                    <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
+                    <td className="num">{bytes(r.metrics.peak_rss)}</td>
+                    <td className="num muted">{r.metrics.instructions ?? "–"}</td>
+                  </tr>,
+                  sel && props.open && (
+                    <tr key={r.id + "-d"} className="details">
+                      <td colSpan={10}>
+                        {[
+                          r.reason && `reason: ${r.reason}`,
+                          r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
+                          `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}`,
+                          r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
+                          `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
+                          `input: ${r.input.slice(0, 16)}…`,
+                        ].filter(Boolean).join("\n")}
+                      </td>
+                    </tr>
+                  ),
+                ];
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="note">instr: measured in VM runs only · self and build times are indicative</div>
+    </section>
+  );
+}
+
+export function DaySummary(props: { view: DayView }) {
+  const { view } = props;
+  const conf = view.samples.filter((s) => s.provenance === "confirmed");
+  const pass = conf.filter((s) => s.last?.verdict === "correct").length;
+  const toConfirm = view.samples.length - conf.length;
+  const wrong = view.parts.filter((p) => p.wrong_count > 0).map((p) => `${p.wrong_count} (part ${p.part})`);
+  return (
+    <section className="card">
+      <div className="title">-- day {pad2(view.day)} --</div>
+      <div className="kv">
+        {view.parts.map((p) => <PartLine key={p.part} p={p} />)}
+        <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
+        <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
+        <div><span>input</span><span className={view.input ? undefined : "warn"}>{view.input ? "cached" : "not fetched"}</span></div>
+      </div>
+    </section>
+  );
+}
+
+function PartLine({ p }: { p: Part }) {
+  if (p.accepted) {
+    return <div><span>part {p.part} <span className="gold">*</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}</span></div>;
+  }
+  if (p.latest) {
+    return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(p.latest.metrics.wall_ns)}</span></div>;
+  }
+  return <div><span>part {p.part}</span><span className="muted">not run</span></div>;
+}
+
+export function SubmitCard(props: {
+  part: Part; answer: string; onAnswer: (a: string) => void; onSubmit: () => void; busy: boolean; now: number;
+}) {
+  const { part } = props;
+  const pv = part.preview;
+  const cooldown = pv && pv.cooldown_until && Date.parse(pv.cooldown_until) > props.now
+    ? `cooldown ${countdown(Date.parse(pv.cooldown_until) - props.now)}` : "cooldown: none";
+  if (part.accepted) {
+    return (
+      <section className="card">
+        <div className="title"><span>-- part {part.part} --</span></div>
+        <div><span className="gold">*</span> solved: {part.accepted}</div>
+      </section>
+    );
+  }
+  const wrong = pv?.wrong ?? [];
+  return (
+    <section className="card">
+      <div className="title"><span>-- submit part {part.part} --</span><kbd>s</kbd></div>
+      <label htmlFor="answer" className="field-label">answer{part.from_run && props.answer === part.default_answer ? ` (from run #${part.from_run})` : ""}</label>
+      <form className="field" onSubmit={(e) => { e.preventDefault(); props.onSubmit(); }}>
+        <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
+        <button className="primary" disabled={props.busy || props.answer.trim() === ""}>[Submit]</button>
+      </form>
+      <div className="hint">asks to confirm · {cooldown}</div>
+      {wrong.length > 0 && <div className="hint">wrong before: {wrong.map((w) => w.answer + (w.hint ? ` (${w.hint.replace("_", " ")})` : "")).join(", ")}</div>}
+      {pv?.bounds && <div className="hint">AoC said: answer {pv.bounds}</div>}
+    </section>
+  );
+}
+
+export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: NotificationPermission | "unsupported"; onNotify: () => void }) {
+  const r = props.ready;
+  const ok = (b: boolean, yes: string, no: string) => <span className={b ? "ok" : "warn"}>{b ? yes : no}</span>;
+  return (
+    <section className="card">
+      <div className="title">-- ready check --</div>
+      <div className="kv">
+        <div><span>session cookie</span>{r.cookie === "test" ? <span className="warn">fake (test mode)</span> : ok(r.cookie === "stored", "stored", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
+        <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
+        <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>
+        {Object.entries(r.executors).map(([n, has]) => (
+          <div key={n}><span>executor {n}</span>{ok(has, "ready", "not installed")}</div>
+        ))}
+        <div><span>auto-fetch</span>{ok(props.autoFetch, "on", "off")}</div>
+        <div><span>notifications</span>{props.notify === "granted" ? <span className="ok">on</span>
+          : props.notify === "unsupported" ? <span className="muted">unsupported</span>
+          : <button className="link-btn" onClick={props.onNotify}>[enable]</button>}</div>
+      </div>
+    </section>
+  );
+}
+
+export function Keys(props: { locked: boolean }) {
+  const rows: [string[], string][] = props.locked
+    ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
+    : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
+      [["t"], "run samples only"], [["s"], "submit"], [[":"], "command bar"]];
+  return (
+    <section className="card plain">
+      <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
+      <div className="keygrid">
+        {rows.map(([ks, what]) => [
+          <span key={what + "k"}>{ks.map((k, i) => <span key={k}>{i > 0 && " "}<kbd>{k}</kbd></span>)}</span>,
+          <span key={what}>{what}</span>,
+        ])}
+      </div>
+    </section>
+  );
+}
+
+export const allKeys: [string, string][] = [
+  ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
+  ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"],
+  ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
+  [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
+];

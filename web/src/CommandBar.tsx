@@ -1,0 +1,112 @@
+import { useEffect, useRef, useState } from "react";
+import type { Api, CommandResult, Completion } from "./api";
+
+const HISTORY_KEY = "aoc.history";
+
+function loadHistory(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(h: string[]) {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(-100))); } catch { /* per-viewer convenience only */ }
+}
+
+/**
+ * The `:` command bar. It sends exactly what was typed to the local service,
+ * which parses it with the aoc CLI grammar; there is no shell.
+ */
+export function CommandBar(props: {
+  api: Api; initial: string; onClose: () => void; onRun: (line: string) => Promise<CommandResult | null>;
+  last: CommandResult | null;
+}) {
+  const [line, setLine] = useState(props.initial);
+  const [items, setItems] = useState<Completion[]>([]);
+  const [sel, setSel] = useState(0);
+  const [hist] = useState(loadHistory);
+  const [hpos, setHpos] = useState(-1);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      props.api.complete(line).then((c) => { if (live) { setItems(c.slice(0, 8)); setSel(0); } }).catch(() => setItems([]));
+    }, 60);
+    return () => { live = false; clearTimeout(t); };
+  }, [line, props.api]);
+
+  async function run() {
+    const l = line.trim();
+    if (!l || busy) return;
+    if (hist[hist.length - 1] !== l) { hist.push(l); saveHistory(hist); }
+    setHpos(-1);
+    setBusy(true);
+    try {
+      const res = await props.onRun(l);
+      if (res && res.code === 0 && !res.confirm) setLine("");
+    } finally {
+      setBusy(false);
+      input.current?.focus();
+    }
+  }
+
+  function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    switch (e.key) {
+      case "Escape": e.preventDefault(); props.onClose(); return;
+      case "Enter": e.preventDefault(); void run(); return;
+      case "Tab":
+        e.preventDefault();
+        if (items.length) setLine(items[sel].text);
+        return;
+      case "ArrowDown":
+        e.preventDefault();
+        if (items.length) setSel((sel + 1) % items.length);
+        return;
+      case "ArrowUp": {
+        e.preventDefault();
+        if (!hist.length) return;
+        const p = hpos === -1 ? hist.length - 1 : Math.max(0, hpos - 1);
+        setHpos(p);
+        setLine(hist[p]);
+        return;
+      }
+    }
+  }
+
+  const last = props.last;
+  return (
+    <section aria-label="Command bar" className="cmdbar">
+      <div className="input-row">
+        <label htmlFor="cmd">:</label>
+        <input id="cmd" ref={input} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey}
+          autoComplete="off" spellCheck={false} aria-autocomplete="list" disabled={busy} />
+        <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
+      </div>
+      {items.length > 0 && (
+        <div role="listbox">
+          {items.map((c, i) => (
+            <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
+              onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus(); }}>
+              <span className="t">{c.text}</span><span className="muted">{c.help}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {busy && <pre className="output muted">running…</pre>}
+      {!busy && last && (last.stdout || last.stderr) && (
+        <pre className="output">
+          <span className="muted">:{last.args.join(" ")}{"\n"}</span>
+          {last.stdout}
+          {last.stderr && <span className="err">{last.stderr}</span>}
+        </pre>
+      )}
+      <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>
+    </section>
+  );
+}
