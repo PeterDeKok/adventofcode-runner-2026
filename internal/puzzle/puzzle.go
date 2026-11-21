@@ -1,0 +1,125 @@
+// Package puzzle derives story, samples and shown answers from a raw puzzle
+// page. Everything here is re-derivable from the raw response, so parsers can
+// improve without refetching. Standard library only: AoC pages are regular
+// enough for a small purpose-built scanner.
+package puzzle
+
+import (
+	"html"
+	"regexp"
+	"strings"
+)
+
+// Page is what we understand of a puzzle page.
+type Page struct {
+	Title    string   // e.g. "Invented Puzzle 3" (without the "--- Day N: … ---" frame)
+	Articles []string // inner HTML of each <article class="day-desc">, part 1 first
+	Answers  []string // "Your puzzle answer was …" values, in part order
+}
+
+// Parts reports how many parts of the story are visible.
+func (p Page) Parts() int { return len(p.Articles) }
+
+var (
+	articleRe = regexp.MustCompile(`(?s)<article class="day-desc">(.*?)</article>`)
+	titleRe   = regexp.MustCompile(`(?s)<h2>--- Day \d+: (.*?) ---</h2>`)
+	answerRe  = regexp.MustCompile(`(?s)Your puzzle answer was <code>(.*?)</code>`)
+	preRe     = regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`)
+	emCodeRe  = regexp.MustCompile(`(?s)<code><em>(.*?)</em></code>|<em><code>(.*?)</code></em>`)
+	tagRe     = regexp.MustCompile(`(?s)<[^>]*>`)
+	exampleRe = regexp.MustCompile(`(?i)example`)
+	blockEnd  = regexp.MustCompile(`(?s)</(p|pre|h2|li)>`)
+)
+
+// Parse reads a raw puzzle page.
+func Parse(raw []byte) Page {
+	s := string(raw)
+	var p Page
+	for _, m := range articleRe.FindAllStringSubmatch(s, -1) {
+		p.Articles = append(p.Articles, m[1])
+	}
+	if m := titleRe.FindStringSubmatch(s); m != nil {
+		p.Title = Text(m[1])
+	}
+	for _, m := range answerRe.FindAllStringSubmatch(s, -1) {
+		p.Answers = append(p.Answers, Text(m[1]))
+	}
+	return p
+}
+
+// Text strips tags and unescapes entities.
+func Text(fragment string) string {
+	return html.UnescapeString(tagRe.ReplaceAllString(fragment, ""))
+}
+
+// Sample is a suggested sample input and expected answer for one part. It is
+// only a suggestion: the user confirms it before it gates runs.
+type Sample struct {
+	Part   int
+	Input  string
+	Answer string // empty if none was found
+}
+
+// Samples suggests samples from the visible articles. Heuristic: the sample
+// input is the first <pre><code> block after a mention of "example" (else the
+// first block); the expected answer is the last <code><em> in the article.
+// Part 2 reuses part 1's input when its article has no block of its own.
+func (p Page) Samples() []Sample {
+	var out []Sample
+	prevInput := ""
+	for i, a := range p.Articles {
+		if i > 1 {
+			break
+		}
+		in := sampleInput(a)
+		if in == "" {
+			in = prevInput
+		}
+		ans := ""
+		if ms := emCodeRe.FindAllStringSubmatch(a, -1); len(ms) > 0 {
+			last := ms[len(ms)-1]
+			ans = strings.TrimSpace(Text(last[1] + last[2]))
+		}
+		if in != "" {
+			out = append(out, Sample{Part: i + 1, Input: in, Answer: ans})
+			prevInput = in
+		}
+	}
+	return out
+}
+
+func sampleInput(article string) string {
+	blocks := preRe.FindAllStringSubmatchIndex(article, -1)
+	if len(blocks) == 0 {
+		return ""
+	}
+	pick := blocks[0]
+	if loc := exampleRe.FindStringIndex(article); loc != nil {
+		for _, b := range blocks {
+			if b[0] > loc[0] {
+				pick = b
+				break
+			}
+		}
+	}
+	in := Text(article[pick[2]:pick[3]])
+	if !strings.HasSuffix(in, "\n") {
+		in += "\n"
+	}
+	return in
+}
+
+// StoryText renders the visible story as plain text for the terminal.
+func (p Page) StoryText() string {
+	var b strings.Builder
+	for i, a := range p.Articles {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		t := blockEnd.ReplaceAllString(a, "$0\n")
+		t = strings.ReplaceAll(t, "<li>", "  - ")
+		b.WriteString(strings.TrimSpace(Text(t)))
+		b.WriteString("\n")
+	}
+	return b.String()
+}

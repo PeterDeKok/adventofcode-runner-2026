@@ -1,0 +1,387 @@
+// Package inputs is the content-addressed input store:
+//
+//	inputs/<year>/d<DD>/<sha256>/input.txt
+//	inputs/<year>/d<DD>/<sha256>/answers.toml
+//
+// Inputs are not owned by a person. The tool only ever fetches the user's own
+// input; anything else in the directory was placed there by hand and is picked
+// up as-is. Samples use the same shape with kind = "sample".
+package inputs
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-2026/internal/tomlx"
+)
+
+// AnswersSchema is the current answers.toml schema.
+const AnswersSchema = 1
+
+// Kinds.
+const (
+	KindInput  = "input"
+	KindSample = "sample"
+)
+
+// Provenances. accepted and attested are proven answers (inputs); suggested
+// and confirmed apply to samples.
+const (
+	Accepted  = "accepted"  // AoC accepted the user's submission of this answer
+	Attested  = "attested"  // supplied with a shared input by its owner
+	Suggested = "suggested" // scraped from the puzzle page; not yet confirmed
+	Confirmed = "confirmed" // confirmed by the user; gates personal runs
+)
+
+// Answers is answers.toml.
+type Answers struct {
+	Schema   int     `toml:"schema" doc:"format version"`
+	Kind     string  `toml:"kind" doc:"input | sample"`
+	Personal bool    `toml:"personal,omitempty" doc:"true for the user's own input, fetched by the gateway"`
+	Owner    string  `toml:"owner,omitempty" doc:"optional free-form label for who the input belongs to"`
+	P1       *Answer `toml:"p1,omitempty" doc:"part 1 answer, if known"`
+	P2       *Answer `toml:"p2,omitempty" doc:"part 2 answer, if known"`
+}
+
+// Answer is the expected answer for one part.
+type Answer struct {
+	Value      string `toml:"value" doc:"the answer, exactly as submitted or expected"`
+	Provenance string `toml:"provenance" doc:"accepted | attested (inputs); suggested | confirmed (samples)"`
+	At         string `toml:"at,omitempty" doc:"when the provenance was recorded (RFC 3339)"`
+	Source     string `toml:"source,omitempty" doc:"raw AoC response it came from, relative to the data dir"`
+}
+
+// Proven reports whether a runs's output can be judged against this answer.
+// Whether attested answers count in rankings is a team setting, not decided here.
+func (a *Answer) Proven() bool {
+	return a != nil && (a.Provenance == Accepted || a.Provenance == Attested)
+}
+
+func init() {
+	formats.Register(formats.Format{
+		Name:     "answers",
+		Path:     "inputs/<year>/d<DD>/<sha256 of input.txt>/answers.toml (next to input.txt)",
+		Encoding: "TOML",
+		Schema:   AnswersSchema,
+		Doc: `Inputs are content-addressed: the directory name is the sha256 of input.txt, which never
+changes. answers.toml records what is known about it. Only accepted (and, per team setting,
+attested) answers make a run "correct"; there is no consensus fallback. Samples use the same
+layout with kind = "sample" and only gate personal runs once confirmed. Hand-placed inputs
+(e.g. shared privately by a teammate) are picked up as they are.`,
+		Example: Answers{},
+	})
+}
+
+// Part returns the answer for part 1 or 2.
+func (a *Answers) Part(n int) *Answer {
+	switch n {
+	case 1:
+		return a.P1
+	case 2:
+		return a.P2
+	}
+	return nil
+}
+
+// SetPart sets the answer for part 1 or 2.
+func (a *Answers) SetPart(n int, v *Answer) {
+	switch n {
+	case 1:
+		a.P1 = v
+	case 2:
+		a.P2 = v
+	}
+}
+
+// Entry is one stored input.
+type Entry struct {
+	Year, Day int
+	ID        string // sha256 hex
+	Dir       string
+	Answers   Answers
+}
+
+// InputPath is the path of input.txt.
+func (e Entry) InputPath() string { return filepath.Join(e.Dir, "input.txt") }
+
+// Short is the abbreviated ID shown to users.
+func (e Entry) Short() string { return e.ID[:10] }
+
+// Store is rooted at the data dir.
+type Store struct{ Root string }
+
+func (s Store) dayDir(year, day int) string {
+	return filepath.Join(s.Root, "inputs", fmt.Sprint(year), fmt.Sprintf("d%02d", day))
+}
+
+// ID returns the content address of an input.
+func ID(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
+var idRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Add stores content (once) and creates answers.toml from a if none exists.
+// It returns the entry as stored.
+func (s Store) Add(year, day int, content []byte, a Answers) (Entry, error) {
+	id := ID(content)
+	dir := filepath.Join(s.dayDir(year, day), id)
+	e := Entry{Year: year, Day: day, ID: id, Dir: dir}
+	if _, err := store.WriteFileOnce(e.InputPath(), content); err != nil {
+		return e, err
+	}
+	err := s.Update(e, func(cur *Answers, exists bool) error {
+		if exists {
+			// Never downgrade: an existing file wins, but a personal fetch
+			// marks a hand-placed copy of the same input as personal.
+			if a.Personal {
+				cur.Personal = true
+			}
+			return nil
+		}
+		*cur = a
+		return nil
+	})
+	if err != nil {
+		return e, err
+	}
+	return s.load(year, day, id)
+}
+
+// Update read-modify-writes an entry's answers.toml under a lock.
+func (s Store) Update(e Entry, fn func(a *Answers, exists bool) error) error {
+	path := filepath.Join(e.Dir, "answers.toml")
+	lock, err := store.LockFile(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	var a Answers
+	exists := false
+	if b, err := os.ReadFile(path); err == nil {
+		if err := tomlx.Unmarshal(b, &a); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if err := store.CheckSchema(path, a.Schema, AnswersSchema); err != nil {
+			return err
+		}
+		exists = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	before, _ := tomlx.Marshal(a)
+	if err := fn(&a, exists); err != nil {
+		return err
+	}
+	a.Schema = AnswersSchema
+	after, err := tomlx.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if exists && string(before) == string(after) {
+		return nil
+	}
+	return store.WriteFileAtomic(path, after)
+}
+
+func (s Store) load(year, day int, id string) (Entry, error) {
+	dir := filepath.Join(s.dayDir(year, day), id)
+	e := Entry{Year: year, Day: day, ID: id, Dir: dir}
+	if _, err := os.Stat(e.InputPath()); err != nil {
+		return e, err
+	}
+	path := filepath.Join(dir, "answers.toml")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Hand-placed input without answers: an input with nothing known.
+		e.Answers = Answers{Schema: AnswersSchema, Kind: KindInput}
+		return e, nil
+	}
+	if err != nil {
+		return e, err
+	}
+	if err := tomlx.Unmarshal(b, &e.Answers); err != nil {
+		return e, fmt.Errorf("%s: %w", path, err)
+	}
+	return e, store.CheckSchema(path, e.Answers.Schema, AnswersSchema)
+}
+
+// List returns every input of a day, personal input first, then by kind and
+// ID. Unreadable entries are reported, not fatal.
+func (s Store) List(year, day int) ([]Entry, []error) {
+	dirs, err := os.ReadDir(s.dayDir(year, day))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, []error{err}
+	}
+	var out []Entry
+	var errs []error
+	for _, d := range dirs {
+		if !d.IsDir() || !idRe.MatchString(d.Name()) {
+			continue
+		}
+		e, err := s.load(year, day, d.Name())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, e)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].Answers, out[j].Answers
+		if a.Personal != b.Personal {
+			return a.Personal
+		}
+		if a.Kind != b.Kind {
+			return a.Kind == KindInput
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, errs
+}
+
+// Find returns the entry whose ID starts with prefix (at least 4 characters).
+func (s Store) Find(year, day int, prefix string) (Entry, error) {
+	prefix = strings.ToLower(prefix)
+	if len(prefix) < 4 {
+		return Entry{}, errors.New("id prefix must be at least 4 characters")
+	}
+	all, _ := s.List(year, day)
+	var hit []Entry
+	for _, e := range all {
+		if strings.HasPrefix(e.ID, prefix) {
+			hit = append(hit, e)
+		}
+	}
+	switch len(hit) {
+	case 0:
+		return Entry{}, fmt.Errorf("no input %q for %d day %d", prefix, year, day)
+	case 1:
+		return hit[0], nil
+	}
+	return Entry{}, fmt.Errorf("id prefix %q is ambiguous", prefix)
+}
+
+// Personal returns the user's own input for a day.
+func (s Store) Personal(year, day int) (Entry, bool, error) {
+	all, errs := s.List(year, day)
+	for _, e := range all {
+		if e.Answers.Personal && e.Answers.Kind == KindInput {
+			return e, true, nil
+		}
+	}
+	return Entry{}, false, errors.Join(errs...)
+}
+
+// Samples returns the day's samples.
+func (s Store) Samples(year, day int) ([]Entry, error) {
+	all, errs := s.List(year, day)
+	var out []Entry
+	for _, e := range all {
+		if e.Answers.Kind == KindSample {
+			out = append(out, e)
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// Suggest records scraped samples as suggestions. It never touches a part
+// that already has a confirmed sample. (A rejected suggestion can come back
+// when the page is fetched again after part 1 is accepted.)
+func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
+	existing, err := s.Samples(year, day)
+	if err != nil {
+		return nil, err
+	}
+	confirmedParts := map[int]bool{}
+	for _, e := range existing {
+		for p := 1; p <= 2; p++ {
+			if a := e.Answers.Part(p); a != nil && a.Provenance == Confirmed {
+				confirmedParts[p] = true
+			}
+		}
+	}
+	var out []Entry
+	for _, sm := range samples {
+		if sm.Answer == "" || confirmedParts[sm.Part] {
+			continue
+		}
+		e, err := s.Add(year, day, []byte(sm.Input), Answers{Kind: KindSample})
+		if err != nil {
+			return out, err
+		}
+		err = s.Update(e, func(a *Answers, _ bool) error {
+			if a.Kind != KindSample {
+				return nil // identical to a real input; leave it alone
+			}
+			if cur := a.Part(sm.Part); cur == nil || cur.Provenance == Suggested {
+				a.SetPart(sm.Part, &Answer{Value: sm.Answer, Provenance: Suggested, At: now.UTC().Format(time.RFC3339), Source: source})
+			}
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+		if e, err = s.load(year, day, e.ID); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Confirm confirms a sample's expected answer for a part; value overrides the
+// suggestion when non-empty.
+func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {
+	if part != 1 && part != 2 {
+		return fmt.Errorf("part must be 1 or 2")
+	}
+	return s.Update(e, func(a *Answers, _ bool) error {
+		if a.Kind != KindSample {
+			return errors.New("only samples are confirmed; inputs get answers from accepted submissions")
+		}
+		cur := a.Part(part)
+		v := strings.TrimSpace(value)
+		if v == "" {
+			if cur == nil {
+				return fmt.Errorf("no suggested answer for part %d; pass one", part)
+			}
+			v = cur.Value
+		}
+		a.SetPart(part, &Answer{Value: v, Provenance: Confirmed, At: now.UTC().Format(time.RFC3339)})
+		return nil
+	})
+}
+
+// Reject drops a sample's suggestion for a part.
+func (s Store) Reject(e Entry, part int) error {
+	return s.Update(e, func(a *Answers, _ bool) error {
+		if a.Kind != KindSample {
+			return errors.New("not a sample")
+		}
+		a.SetPart(part, nil)
+		return nil
+	})
+}
+
+// Accept records an answer AoC accepted for the user's personal input.
+func (s Store) Accept(e Entry, part int, value, source string, now time.Time) error {
+	return s.Update(e, func(a *Answers, _ bool) error {
+		a.SetPart(part, &Answer{Value: value, Provenance: Accepted, At: now.UTC().Format(time.RFC3339), Source: source})
+		return nil
+	})
+}

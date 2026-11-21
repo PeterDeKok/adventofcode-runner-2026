@@ -3,7 +3,7 @@ GO      ?= go
 BIN     ?= bin/aoc
 PKGS    ?= ./...
 
-.PHONY: help build test vet check clean formats
+.PHONY: help build test vet fmt check clean formats
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -17,7 +17,10 @@ test: ## run all Go tests (never contacts adventofcode.com)
 vet: ## go vet
 	$(GO) vet $(PKGS)
 
-check: vet test ## vet + test
+fmt: ## fail if any Go file needs gofmt
+	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+
+check: fmt vet test ## gofmt + vet + test
 
 formats: build ## print the generated FORMATS.md
 	@$(BIN) formats

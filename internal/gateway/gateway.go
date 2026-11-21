@@ -552,4 +552,3 @@ func (g *Gateway) load(m Meta) (Response, error) {
 	}
 	return Response{Meta: m, BodyBytes: b}, nil
 }
-
