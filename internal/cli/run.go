@@ -257,7 +257,11 @@ func outcomeText(r submissions.Record) string {
 		return "★ accepted — that's the right answer"
 	case submissions.Wrong:
 		s := "✗ wrong"
-		if r.Hint != "" {
+		switch r.Hint {
+		case "someone_else":
+			s += ": it is the right answer for someone else's input (wrong account or input, or just unlucky)"
+		case "":
+		default:
 			s += ": " + strings.ReplaceAll(r.Hint, "_", " ")
 		}
 		return fmt.Sprintf("%s; wait %ds before the next submission", s, r.WaitSecs)

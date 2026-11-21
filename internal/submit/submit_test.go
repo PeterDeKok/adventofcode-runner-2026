@@ -113,6 +113,7 @@ func TestClassify(t *testing.T) {
 		"You gave an answer too recently; you have to wait after submitting an answer before trying again.  You have 1m 5s left to wait.": {Outcome: submissions.TooSoon, WaitSecs: 65},
 		"You don't seem to be solving the right level.  Did you already complete it?":                                                     {Outcome: submissions.WrongLevel},
 		"<html>something else</html>": {Outcome: submissions.Unknown},
+		"That's not the right answer.  Curiously, it's the right answer for someone else; you might be logged in to the wrong account or just unlucky. In any case, you need to be using your puzzle input.  Please wait one minute before trying again.": {Outcome: submissions.Wrong, Hint: "someone_else", WaitSecs: 60},
 	}
 	for body, want := range cases {
 		got := Classify([]byte(body))

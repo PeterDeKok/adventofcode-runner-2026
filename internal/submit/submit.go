@@ -184,6 +184,7 @@ var (
 	waitRe      = regexp.MustCompile(`(?i)wait (one|\d+) minutes? before trying again`)
 	tooHighRe   = regexp.MustCompile(`your answer is too high`)
 	tooLowRe    = regexp.MustCompile(`your answer is too low`)
+	otherRe     = regexp.MustCompile(`right answer for someone else`)
 	minutesWord = map[string]int{"one": 1}
 )
 
@@ -206,6 +207,10 @@ func Classify(body []byte) submissions.Record {
 			r.WaitSecs = n * 60
 		}
 		switch {
+		case otherRe.MatchString(s):
+			// "Curiously, it's the right answer for someone else": another
+			// account's input, or (small answer spaces) just unlucky.
+			r.Hint = "someone_else"
 		case tooHighRe.MatchString(s):
 			r.Hint = "too_high"
 		case tooLowRe.MatchString(s):

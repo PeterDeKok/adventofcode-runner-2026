@@ -32,7 +32,7 @@ type Record struct {
 	Part     int       `json:"part" doc:"1 or 2"`
 	Answer   string    `json:"answer" doc:"the submitted answer"`
 	Outcome  string    `json:"outcome" doc:"accepted | wrong | too_soon | wrong_level | unknown"`
-	Hint     string    `json:"hint,omitempty" doc:"too_high | too_low, when AoC says so"`
+	Hint     string    `json:"hint,omitempty" doc:"too_high | too_low | someone_else (the right answer for another input), when AoC says so"`
 	WaitSecs int       `json:"wait_secs,omitempty" doc:"cooldown AoC announced, in seconds"`
 	At       time.Time `json:"at" doc:"when the response arrived"`
 	Response string    `json:"response,omitempty" doc:"raw response body, relative to the data dir"`

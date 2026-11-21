@@ -269,7 +269,7 @@ export function SubmitCard(props: {
         <button className="primary" disabled={props.busy || props.answer.trim() === ""}>[Submit]</button>
       </form>
       <div className="hint">asks to confirm · {cooldown}</div>
-      {wrong.length > 0 && <div className="hint">wrong before: {wrong.map((w) => w.answer + (w.hint ? ` (${w.hint.replace("_", " ")})` : "")).join(", ")}</div>}
+      {wrong.length > 0 && <div className="hint">wrong before: {wrong.map((w) => w.answer + (w.hint ? ` (${w.hint === "someone_else" ? "right for someone else" : w.hint.replace("_", " ")})` : "")).join(", ")}</div>}
       {pv?.bounds && <div className="hint">AoC said: answer {pv.bounds}</div>}
     </section>
   );
