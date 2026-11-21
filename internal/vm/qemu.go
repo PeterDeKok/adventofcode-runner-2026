@@ -284,4 +284,3 @@ func (s *Session) kill() {
 		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
-
