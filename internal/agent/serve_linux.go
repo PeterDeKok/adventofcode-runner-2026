@@ -311,8 +311,9 @@ func cpuList(s string) []int {
 
 // perfProbe reports whether instruction counting works here: the cgroup
 // counters open, and a counter on this process sees a short loop. Some hosts
-// expose a virtual PMU whose counters never move (e.g. hybrid Intel CPUs
-// under older KVM); then instructions are reported missing, never as 0.
+// expose a virtual PMU whose counters never move (hybrid Intel CPUs under
+// KVM before Linux 6.2), others none at all (hybrid under 6.2+); either way
+// instructions are reported missing, never as 0.
 func perfProbe(root string) (bool, string) {
 	dir := filepath.Join(root, "probe")
 	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
@@ -326,7 +327,7 @@ func perfProbe(root string) (bool, string) {
 	defer unix.Close(fd)
 	fds, err := perfOpen(fd)
 	if err != nil {
-		return false, "performance counters: " + err.Error()
+		return false, perfMissing(err)
 	}
 	for _, f := range fds {
 		unix.Close(f)
@@ -338,7 +339,7 @@ func perfProbe(root string) (bool, string) {
 	}
 	self, err := unix.PerfEventOpen(&attr, 0, -1, -1, unix.PERF_FLAG_FD_CLOEXEC)
 	if err != nil {
-		return false, "performance counters: " + err.Error()
+		return false, perfMissing(err)
 	}
 	defer unix.Close(self)
 	unix.IoctlSetInt(self, unix.PERF_EVENT_IOC_ENABLE, 0)
@@ -349,9 +350,19 @@ func perfProbe(root string) (bool, string) {
 	unix.IoctlSetInt(self, unix.PERF_EVENT_IOC_DISABLE, 0)
 	var buf [8]byte
 	if n, err := unix.Read(self, buf[:]); err != nil || n != 8 || *(*uint64)(unsafe.Pointer(&buf[0])) == 0 || x == 0 {
-		return false, "performance counters read zero: the host does not virtualise its PMU (hybrid Intel CPUs need a newer host kernel)"
+		return false, "performance counters read zero: the host's virtual PMU does not count (older KVM on a hybrid Intel CPU)"
 	}
 	return true, ""
+}
+
+// perfMissing explains a failure to open hardware counters. No such event
+// means the VM has no PMU at all: KVM (Linux 6.2+) gives none to guests on
+// hybrid Intel CPUs, and QEMU's pmu=off does the same.
+func perfMissing(err error) string {
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENODEV) {
+		return "no performance counters in the VM: the host gives it no virtual PMU (KVM offers none on hybrid Intel CPUs)"
+	}
+	return "performance counters: " + err.Error()
 }
 
 func memTotalKB() int64 {

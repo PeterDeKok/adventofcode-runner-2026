@@ -66,3 +66,26 @@ func pinnedKernel(t *testing.T) string {
 	}
 	return v
 }
+
+// A host that gives the VM no PMU at all, as KVM does on hybrid Intel CPUs
+// from Linux 6.2 on (pmu=off reproduces it anywhere): runs still work, and
+// instructions are missing with the reason, never 0.
+func TestNoPMUInVM(t *testing.T) {
+	dir := assetsDir(t)
+	ctx := context.Background()
+	s, err := Start(ctx, SessionOptions{Assets: dir, Executor: "node", CPUs: 2, MemoryMB: 1024, cpu: "host,pmu=off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.Hello.Perf || !strings.Contains(s.Hello.PerfErr, "no virtual PMU") {
+		t.Fatalf("hello: %+v", s.Hello)
+	}
+	r, _, err := s.Exec(ctx, agent.Exec{Command: "echo ok", Dir: "/work"})
+	if err != nil || r.ExitCode != 0 || string(r.Stdout) != "ok\n" {
+		t.Fatalf("exec: %+v %v", r, err)
+	}
+	if r.Instructions != nil || r.PeakMemory == nil {
+		t.Fatalf("metrics: %+v", r)
+	}
+}

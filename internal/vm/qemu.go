@@ -36,6 +36,8 @@ type SessionOptions struct {
 	ProxyCmd  []string // network: command QEMU runs per proxied connection; nil: no network device
 	Boot      time.Duration
 	Pin       []int // host CPUs for QEMU (taskset); nil: unpinned
+
+	cpu string // QEMU -cpu (default "host"); tests use "host,pmu=off"
 }
 
 // Session is a running VM with its agent connection.
@@ -85,9 +87,12 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	}
 	defer ln.Close()
 
+	if o.cpu == "" {
+		o.cpu = "host"
+	}
 	cmdline := []string{"console=ttyS0", "root=/dev/vda", "ro", "rootfstype=ext4", "init=/aoc/agent", "quiet", "panic=-1", "random.trust_cpu=on"}
 	args := []string{
-		"-machine", "q35,accel=kvm", "-cpu", "host", "-smp", strconv.Itoa(o.CPUs), "-m", strconv.Itoa(o.MemoryMB),
+		"-machine", "q35,accel=kvm", "-cpu", o.cpu, "-smp", strconv.Itoa(o.CPUs), "-m", strconv.Itoa(o.MemoryMB),
 		"-nodefaults", "-no-user-config", "-nographic", "-no-reboot",
 		"-serial", "file:" + s.console,
 		"-kernel", kernel,
