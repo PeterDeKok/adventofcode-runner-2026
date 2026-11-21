@@ -27,7 +27,7 @@ vet: ## go vet
 	$(GO) vet $(PKGS)
 
 fmt: ## fail if any Go file needs gofmt
-	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+	@test -z "$$(gofmt -l cmd internal web/*.go)" || { gofmt -l cmd internal web/*.go; exit 1; }
 
 check: fmt vet test ## gofmt + vet + test
 
