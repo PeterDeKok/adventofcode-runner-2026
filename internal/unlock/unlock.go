@@ -109,6 +109,10 @@ func (w *Watcher) Sync(ctx context.Context, day int) (Result, error) {
 		res.FetchedInput = true
 	}
 
+	if _, err := RecordShown(w.Inputs, w.Year, day, page, w.Clock.Now()); err != nil {
+		return res, err
+	}
+
 	refresh, err := w.needsPart2(day, page)
 	if err != nil {
 		return res, err
@@ -123,8 +127,44 @@ func (w *Watcher) Sync(ctx context.Context, day int) (Result, error) {
 		if err != nil {
 			return res, err
 		}
+		if _, err := RecordShown(w.Inputs, w.Year, day, page, w.Clock.Now()); err != nil {
+			return res, err
+		}
 	}
 	return res, nil
+}
+
+// RecordShown records the answers a puzzle page shows as "Your puzzle answer
+// was …" (days solved in the browser, or imported pages) as accepted answers
+// of the personal input. It returns how many it recorded; answers already
+// recorded are left alone, and a different recorded answer is an error.
+func RecordShown(st inputs.Store, year, day int, page gateway.Response, now time.Time) (int, error) {
+	shown := puzzle.Parse(page.BodyBytes).Answers
+	if len(shown) == 0 {
+		return 0, nil
+	}
+	e, ok, err := st.Personal(year, day)
+	if err != nil || !ok {
+		return 0, err
+	}
+	n := 0
+	for i, v := range shown {
+		part := i + 1
+		if part > 2 || v == "" {
+			break
+		}
+		if cur := e.Answers.Part(part); cur != nil && cur.Proven() {
+			if cur.Value != v {
+				return n, fmt.Errorf("day %d part %d: the puzzle page shows %q but %q is recorded", day, part, v, cur.Value)
+			}
+			continue
+		}
+		if err := st.Accept(e, part, v, page.Body, now); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // needsPart2: part 1 was accepted, the cached page has no part 2 story, and

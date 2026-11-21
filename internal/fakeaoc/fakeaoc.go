@@ -173,7 +173,7 @@ func (s *Server) puzzlePage(w http.ResponseWriter, r *http.Request, raw string) 
 		}
 	}
 	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en-us\"><head><meta charset=\"utf-8\"/><title>Day %d - Fake Advent of Code %d</title></head><body>\n<header><h1 class=\"title-global\"><a href=\"/\">Fake Advent of Code</a></h1></header>\n<main>\n%s</main>\n</body></html>\n", d, s.Year, main.String())
+	fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en-us\"><head><meta charset=\"utf-8\"/><title>Day %d - Advent of Code %d</title></head><body>\n<header><h1 class=\"title-global\"><a href=\"/\">Fake Advent of Code</a></h1></header>\n<main>\n%s</main>\n</body></html>\n", d, s.Year, main.String())
 }
 
 func (s *Server) input(w http.ResponseWriter, r *http.Request, raw string) {

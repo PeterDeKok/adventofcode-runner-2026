@@ -202,6 +202,8 @@ func TestLintFindsCommittedInputs(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "data.txt"), []byte(f.content), 0o644)
 	os.WriteFile(filepath.Join(repo, "input.txt"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(repo, "ok.go"), []byte("package x"), 0o644)
+	os.MkdirAll(filepath.Join(repo, "fixtures"), 0o755)
+	os.WriteFile(filepath.Join(repo, "fixtures", "input.txt"), nil, 0o644) // empty test fixture: fine
 	git("add", ".")
 	w := LintRepo(repo, f.r.DataDir)
 	if len(w) != 2 || !strings.Contains(strings.Join(w, "\n"), "data.txt: identical to a stored puzzle input") {

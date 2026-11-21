@@ -55,9 +55,7 @@ func init() {
 					Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(*repo, c.Getenv("HOME")),
 					SamplesOnly: *samplesOnly, Inputs: ids,
 				})
-				for _, w := range out.Warnings {
-					fmt.Fprintf(c.Stderr, "warning: %s\n", w)
-				}
+				printWarnings(c, out.Warnings)
 				if err != nil {
 					return err
 				}
@@ -318,4 +316,16 @@ func metricsLine(r runs.Record) string {
 		s += "  [vm]"
 	}
 	return s
+}
+
+// printWarnings shows the first few repo warnings and counts the rest.
+func printWarnings(c *Ctx, ws []string) {
+	const show = 3
+	for i, w := range ws {
+		if i == show {
+			fmt.Fprintf(c.Stderr, "warning: … and %d more like these\n", len(ws)-show)
+			break
+		}
+		fmt.Fprintf(c.Stderr, "warning: %s\n", w)
+	}
 }

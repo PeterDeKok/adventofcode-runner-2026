@@ -1,0 +1,113 @@
+package cli
+
+import (
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+)
+
+// get fetches a page from the fake server as the test user would have saved
+// it from the browser.
+func (h *harness) get(t *testing.T, path string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest("GET", h.env["AOC_BASE_URL"]+path, nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "test-session"})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return b
+}
+
+func personal(t *testing.T, h *harness, day int) inputs.Entry {
+	t.Helper()
+	e, ok, err := inputs.Store{Root: h.env["AOC_DATA_DIR"]}.Personal(2026, day)
+	if err != nil || !ok {
+		t.Fatalf("no personal input for day %d: %v", day, err)
+	}
+	return e
+}
+
+// A day solved elsewhere (another tool, the browser) imports from files:
+// page, input and answers; nothing is requested from adventofcode.com.
+func TestImportADayFromFiles(t *testing.T) {
+	src := newHarness(t, calendar.Unlock(2026, 3).Add(time.Hour))
+	src.srv.Solve("test-session", 2, 1)
+	dir := t.TempDir()
+	page, input := filepath.Join(dir, "PROBLEM.html"), filepath.Join(dir, "input.txt")
+	os.WriteFile(page, src.get(t, "/2026/day/2"), 0o644)
+	os.WriteFile(input, src.get(t, "/2026/day/2/input"), 0o644)
+	other := filepath.Join(dir, "day3.html")
+	os.WriteFile(other, src.get(t, "/2026/day/3"), 0o644)
+
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Hour))
+	out, e, code := h.run("import", "2", "-page", page, "-input", input, "-p2", "41")
+	if code != 0 || !strings.Contains(out, "page (2 parts") || !strings.Contains(out, "1 answer shown on the page") || !strings.Contains(out, "part 2 answer") {
+		t.Fatalf("import: %d %s %s", code, out, e)
+	}
+	if n := len(h.srv.Requests()); n != 0 {
+		t.Fatalf("import made %d requests", n)
+	}
+	got := personal(t, h, 2)
+	p1, p2 := got.Answers.Part(1), got.Answers.Part(2)
+	if p1 == nil || p1.Provenance != inputs.Accepted || !strings.Contains(p1.Source, "puzzle") || p2 == nil || p2.Value != "41" || p2.Source != "import" {
+		t.Fatalf("answers: %+v %+v", p1, p2)
+	}
+	if out, _, _ := h.run("samples", "2"); !strings.Contains(out, "suggested") {
+		t.Fatalf("samples:\n%s", out)
+	}
+	if out, _, _ := h.run("story", "2"); !strings.Contains(out, "Invented Puzzle 2") {
+		t.Fatalf("story:\n%s", out)
+	}
+
+	// Again: nothing new. Conflicts are refused.
+	if out, _, code := h.run("import", "2", "-page", page, "-input", input); code != 0 || !strings.Contains(out, "page already imported") {
+		t.Fatalf("re-import: %d %s", code, out)
+	}
+	if _, e, code := h.run("import", "2", "-p2", "42"); code == 0 || !strings.Contains(e, "already recorded") {
+		t.Fatalf("conflicting answer: %d %s", code, e)
+	}
+	os.WriteFile(input, []byte("another input\n"), 0o644)
+	if _, e, code := h.run("import", "2", "-input", input); code == 0 || !strings.Contains(e, "different personal input") {
+		t.Fatalf("conflicting input: %d %s", code, e)
+	}
+	if _, e, code := h.run("import", "2", "-page", other); code == 0 || !strings.Contains(e, "not 2026 day 2") {
+		t.Fatalf("page of another day: %d %s", code, e)
+	}
+	os.WriteFile(other, []byte("<html>hello</html>"), 0o644)
+	if _, e, code := h.run("import", "3", "-page", other); code == 0 || !strings.Contains(e, "not an adventofcode.com puzzle page") {
+		t.Fatalf("not a page: %d %s", code, e)
+	}
+	if _, e, code := h.run("import", "4", "-input", input); code == 0 || !strings.Contains(e, "not unlocked") {
+		t.Fatalf("locked day: %d %s", code, e)
+	}
+	if _, e, code := h.run("import", "3", "-p1", "1"); code == 0 || !strings.Contains(e, "no personal input") {
+		t.Fatalf("answer without input: %d %s", code, e)
+	}
+}
+
+// A day solved in the browser: the fetched page shows the answers, and they
+// are recorded as accepted.
+func TestFetchedPageRecordsAnswersSolvedInTheBrowser(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Hour))
+	h.srv.Solve("test-session", 2, 1)
+	h.srv.Solve("test-session", 2, 2)
+	if _, e, code := h.run("fetch", "2"); code != 0 {
+		t.Fatal(e)
+	}
+	got := personal(t, h, 2)
+	for p := 1; p <= 2; p++ {
+		if a := got.Answers.Part(p); a == nil || a.Provenance != inputs.Accepted {
+			t.Fatalf("part %d: %+v", p, a)
+		}
+	}
+}

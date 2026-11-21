@@ -27,14 +27,17 @@ func LintRepo(repoDir, dataDir string) []string {
 		if name == "" {
 			continue
 		}
+		p := filepath.Join(repoDir, name)
+		st, err := os.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			continue // an empty file (e.g. a test fixture) holds no puzzle data
+		}
 		base := strings.ToLower(filepath.Base(name))
 		if base == "input.txt" || strings.HasSuffix(base, ".input") || strings.HasPrefix(base, "input") && strings.HasSuffix(base, ".txt") {
 			warnings = append(warnings, name+": looks like a puzzle input; inputs must not be committed")
 			continue
 		}
-		p := filepath.Join(repoDir, name)
-		st, err := os.Lstat(p)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
+		if st.Size() > 1<<20 {
 			continue
 		}
 		b, err := os.ReadFile(p)

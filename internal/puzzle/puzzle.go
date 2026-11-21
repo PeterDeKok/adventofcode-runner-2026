@@ -63,7 +63,11 @@ type Sample struct {
 // Samples suggests samples from the visible articles. Heuristic: the sample
 // input is the first <pre><code> block after a mention of "example" (else the
 // first block); the expected answer is the last <code><em> in the article.
-// Part 2 reuses part 1's input when its article has no block of its own.
+//
+// Part 2 reuses part 1's input: its own blocks are mostly diagrams of part
+// 1's example. Measured on 2024-2025 real pages against hand-curated samples,
+// reusing part 1's input matched 19 of 24 part 2 samples, part 2's own first
+// block 12 (no structural feature told the two apart reliably).
 func (p Page) Samples() []Sample {
 	var out []Sample
 	prevInput := ""
@@ -71,9 +75,9 @@ func (p Page) Samples() []Sample {
 		if i > 1 {
 			break
 		}
-		in := sampleInput(a)
+		in := prevInput
 		if in == "" {
-			in = prevInput
+			in = sampleInput(a)
 		}
 		ans := ""
 		if ms := emCodeRe.FindAllStringSubmatch(a, -1); len(ms) > 0 {

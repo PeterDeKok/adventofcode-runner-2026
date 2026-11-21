@@ -64,3 +64,20 @@ func TestSanitizeHTML(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// Part 2's own blocks are usually diagrams of part 1's example: its sample
+// reuses part 1's input, with part 2's answer. (Invented page.)
+func TestPart2ReusesPart1Input(t *testing.T) {
+	raw := `<article class="day-desc"><h2>--- Day 9: Invented ---</h2>
+<p>For example:</p><pre><code>1 2
+3 4
+</code></pre><p>The answer is <code><em>10</em></code>.</p></article>
+<article class="day-desc"><h2 id="part2">--- Part Two ---</h2>
+<p>For example, the same grid now looks like this:</p><pre><code>1 2 *
+3 4 *
+</code></pre><p>Now the answer is <code><em>24</em></code>.</p></article>`
+	s := Parse([]byte(raw)).Samples()
+	if len(s) != 2 || s[1].Input != "1 2\n3 4\n" || s[1].Answer != "24" || s[0].Answer != "10" {
+		t.Fatalf("%+v", s)
+	}
+}

@@ -220,6 +220,7 @@ type Meta struct {
 	FetchedAt time.Time `json:"fetched_at" doc:"when the response arrived"`
 	Body      string    `json:"body" doc:"body file, relative to the data dir"`
 	Error     string    `json:"error,omitempty" doc:"transport error, if the request failed"`
+	Imported  string    `json:"imported,omitempty" doc:"set when the body came from aoc import (a page saved before), not a request: the source file's name"`
 }
 
 // MetaSchema is the current Meta schema version.
@@ -514,7 +515,7 @@ func bodyExt(kind string) string {
 	}
 }
 
-func (g *Gateway) save(m Meta, body []byte) (Response, error) {
+func (g Cache) save(m Meta, body []byte) (Response, error) {
 	dir := g.dir(m.Kind, m.Year, m.Day)
 	stem := m.FetchedAt.Format("20060102T150405.000000000Z") + "-" + m.Kind
 	bodyPath := filepath.Join(dir, stem+bodyExt(m.Kind))
@@ -531,6 +532,21 @@ func (g *Gateway) save(m Meta, body []byte) (Response, error) {
 		return Response{}, err
 	}
 	return Response{Meta: m, BodyBytes: body}, nil
+}
+
+// Import stores a page that was saved before (aoc import) as a cached
+// response, exactly as if fetched at `at`, marked with its source file name.
+// It contacts nothing.
+func (g Cache) Import(kind string, year, day int, at time.Time, from string, body []byte) (Response, error) {
+	if kind != "puzzle" {
+		return Response{}, fmt.Errorf("gateway: cannot import %s responses", kind)
+	}
+	m := Meta{
+		Schema: MetaSchema, Kind: kind, Year: year, Day: day, Method: http.MethodGet,
+		URL: fmt.Sprintf("%s/%d/day/%d", RealBaseURL, year, day), Status: http.StatusOK,
+		FetchedAt: at.UTC(), Imported: from,
+	}
+	return g.save(m, body)
 }
 
 func (g Cache) list(kind string, year, day int) ([]Meta, error) {

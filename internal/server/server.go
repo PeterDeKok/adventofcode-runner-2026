@@ -209,10 +209,11 @@ func (s *Server) year(r *http.Request) int {
 
 // Commands the dashboard may not run: they block or need a terminal.
 var notFromDashboard = map[string]string{
-	"watch": "auto-fetch already runs inside `aoc serve`",
-	"serve": "already serving",
-	"dev":   "developer tools are CLI-only",
-	"setup": "it asks questions and writes the profile; run it in a terminal",
+	"watch":  "auto-fetch already runs inside `aoc serve`",
+	"serve":  "already serving",
+	"dev":    "developer tools are CLI-only",
+	"setup":  "it asks questions and writes the profile; run it in a terminal",
+	"import": "it reads files from your disk; run it in a terminal",
 	// Two-word keys refuse one subcommand.
 	"team timer": "it installs systemd units; run it in a terminal",
 }
