@@ -1,0 +1,7 @@
+/bin/
+/web/node_modules/
+/web/dist/
+# Puzzle data never belongs in this repo (see README). Belt and braces:
+input.txt
+answers.toml
+*.input
