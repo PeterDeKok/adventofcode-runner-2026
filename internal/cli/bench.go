@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,10 +116,7 @@ func init() {
 						if err != nil {
 							return err
 						}
-						seen, err := benchPoll(c, a, year)
-						if err != nil {
-							return err
-						}
+						seen := bench.LoadSeen(a.DataDir())
 						if now := a.Clock.Now(); now.Sub(seen.LastTimer) >= fullJobEvery {
 							j, err := a.BenchQueue().Add(bench.Job{Created: now, Trigger: bench.TriggerTimer, Year: year})
 							if err != nil {
@@ -129,6 +127,10 @@ func init() {
 								return err
 							}
 							c.Printf("queued %s\n", j)
+						}
+						// Poll after queuing the full job, so it covers new commits.
+						if _, err := benchPoll(c, a, year); err != nil {
+							return err
 						}
 						return benchWork(c, a)
 					}
@@ -229,7 +231,20 @@ func benchPoll(c *Ctx, a *app.App, year int) (bench.Seen, error) {
 	for _, p := range problems {
 		c.Printf("poll: %s\n", p)
 	}
+	queued, _ := a.BenchQueue().List(bench.Queued)
+	covered := func(h string) bool {
+		for _, j := range queued {
+			if j.Year == year && (len(j.Days) == 0) && (len(j.Members) == 0 || slices.Contains(j.Members, h)) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, h := range changed {
+		if covered(h) {
+			c.Printf("new commits from %s: a queued job already covers them\n", h)
+			continue
+		}
 		j, err := a.BenchQueue().Add(bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerCommit, Year: year, Members: []string{h}})
 		if err != nil {
 			return seen, err

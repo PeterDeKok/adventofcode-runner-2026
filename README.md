@@ -198,6 +198,28 @@ The poller needs only the profile, the session cookie and git push access, so
 it can run elsewhere (CI) with `AOC_CONFIG_DIR` / `AOC_DATA_DIR` pointing at
 them.
 
+### Benchmarks (maintainers, on the benchmark machine)
+
+```sh
+aoc bench run [-member a,b] [-day 1,2] [-force]   # queue a job and run it now
+aoc bench jobs                                    # queued, running, done
+aoc bench timer                                   # every 30 min: new commits, plus a full job daily
+```
+
+Every member's code (`repo` in `team.toml`) runs in VMs only, against every
+input on this machine with a proven answer: a qualifying run, then 2 warmups
+and 10 measured runs in randomized order, each in a fresh copy of the build
+(nothing a run writes survives into the next). Entries whose cache key
+(commit, VM image, input, part, VM profile, measurement version) already has a
+result are skipped. Results, with the raw samples, go to
+`bench/<machine>/<year>/<member>/dDD.json` in the stats repo; they never
+contain inputs, answers or solution output. Scheduled jobs wait while the
+benchmark gate (`aoc vm status`) fails; manual ones run and are marked
+non-canonical.
+
+Old years you solved elsewhere come in with `aoc import DAY -page PROBLEM.html
+-input input.txt -p1 A -p2 B` (nothing is fetched).
+
 ## Develop
 
 ```sh
