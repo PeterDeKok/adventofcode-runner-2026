@@ -5,3 +5,4 @@
 # Check a key with `aoc dev release-key -pub FILE`. To rotate: add the new
 # key, release (signed with the old one), then sign with the new key and
 # remove the old line.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINEZsSvSbk1ZpeyVrc1XeaB4a1J/EQDMujl2+nq5/+0J aoc-runner-2026-release-signingkey
