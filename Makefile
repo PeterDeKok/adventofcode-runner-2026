@@ -1,16 +1,24 @@
-# aoc runner — see README.md.
+# aoc runner — see README.md (and RELEASING.md for release binaries).
 GO      ?= go
 BIN     ?= bin/aoc
 PKGS    ?= ./...
 FRESH   := bin/fresh-clone
+DIST    := bin/dist
+PREFIX  ?= $(HOME)/.local
 
-.PHONY: help build release web web-test test vet fmt check fresh-clone clean formats
+MODULE    := github.com/PeterDeKok/adventofcode-runner-2026
+VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT    ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+LDFLAGS   := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)/internal/version.Commit=$(COMMIT)
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+.PHONY: help build release install dist web web-test test vet fmt check fresh-clone clean formats
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 build: ## build the aoc binary into bin/
-	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN) ./cmd/aoc
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/aoc
 
 web: ## build the dashboard into web/dist (needs Node; only for building)
 	cd web && npm ci --no-audit --no-fund && npm run build
@@ -20,6 +28,33 @@ web-test: ## dashboard unit tests (vitest)
 	cd web && npm run test
 
 release: web build ## dashboard + binary; the result runs without Node
+
+# From a clone: one command to a working setup. SETUP= skips `aoc setup`.
+SETUP ?= 1
+install: release ## install bin/aoc into $(PREFIX)/bin, then run `aoc setup`
+	install -d $(PREFIX)/bin
+	install -m 0755 $(BIN) $(PREFIX)/bin/aoc
+	@echo "installed $(PREFIX)/bin/aoc"
+	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: add $(PREFIX)/bin to your PATH";; esac
+	@if [ -n "$(SETUP)" ]; then $(PREFIX)/bin/aoc setup; fi
+
+# Release archives for GitHub, built by hand (you are the CI): one
+# aoc_<os>_<arch>.tar.gz per platform (version-less names, so the install
+# script can use releases/latest), SHA256SUMS and install.sh.
+dist: web ## build release archives + SHA256SUMS + install.sh into bin/dist
+	@case "$(VERSION)" in *dirty*) [ -n "$(ALLOW_DIRTY)" ] || { echo "refusing a dirty tree ($(VERSION)); commit first or set ALLOW_DIRTY=1"; exit 1; };; esac
+	@rm -rf $(DIST) && mkdir -p $(DIST)
+	@for p in $(PLATFORMS); do \
+	  os=$${p%/*}; arch=$${p#*/}; d=$(DIST)/aoc_$${os}_$${arch}; \
+	  echo "build $$os/$$arch"; mkdir -p $$d; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $$d/aoc ./cmd/aoc || exit 1; \
+	  cp README.md $$d/; \
+	  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $$d -cf - aoc README.md | gzip -n > $$d.tar.gz; \
+	  rm -rf $$d; \
+	done
+	cp scripts/install.sh $(DIST)/install.sh
+	cd $(DIST) && sha256sum *.tar.gz install.sh > SHA256SUMS
+	@echo "$(VERSION): $$(ls $(DIST) | tr '\n' ' ')"
 
 test: ## run all Go tests (never contacts adventofcode.com)
 	$(GO) test -race -count=1 $(PKGS)

@@ -14,18 +14,37 @@ holds just an `aoc.toml` and code; point the profile's `repo` at it. The
 (`aoc formats` prints it). Test fixtures are invented data, and the tests run
 against a fake AoC server; the gateway refuses the real host under `go test`.
 
-## Set up
+## Install and set up
+
+One command, from a GitHub release (linux and macOS, amd64 and arm64):
 
 ```sh
-make build                      # bin/aoc
-mkdir -p ~/.config/aoc
-cat > ~/.config/aoc/profile.toml <<'EOF'
-schema  = 1
-contact = "you@example.com"     # sent in the User-Agent; required
-year    = 2026
-EOF
-bin/aoc cookie set              # paste the `session` cookie value
+curl -fsSL https://github.com/PeterDeKok/adventofcode-runner-2026/releases/latest/download/install.sh | sh
 ```
+
+or from a clone (needs Go and Node): `make install`. Both install `aoc` into
+`~/.local/bin` and run `aoc setup`, which asks for:
+
+- your contact address, which is sent to adventofcode.com in the User-Agent (required);
+- how much handholding you want;
+- where your solution repo lives (default `~/adventofcode-YEAR`; created and git-initialised if missing);
+- the template language (go or node);
+- your session cookie (hidden, optional).
+
+It writes `~/.config/aoc/profile.toml` and scaffolds the latest unlocked day
+(or day 1). If that day is unlocked, it fetches the story and input so
+`aoc run` works straight away. Every question is also a flag: `aoc setup -h`.
+Use `-yes` for no questions.
+
+Handholding levels:
+
+| `-level` | The tool… |
+| --- | --- |
+| `managed` (default) | creates the repo (`aoc.toml`, `go.mod` or `package.json`, an allow-list `.gitignore`, README) and each day from templates: `aoc new N` makes `dNN/main.go` + `main_test.go` (or `main.ts` + `main.test.ts`) |
+| `assisted` | writes your build/run/test command templates to `aoc.toml` (also kept in the profile) |
+| `byo` | uses your existing `aoc.toml` or `Makefile` as is |
+
+Release builds: see [RELEASING.md](RELEASING.md).
 
 ## Use
 
@@ -38,6 +57,8 @@ aoc samples 3            # list scraped sample suggestions
 aoc samples confirm -day 3 ID [-part P -answer X]
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
+aoc new 3                # scaffold day 3 from the templates (managed; never overwrites)
+aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
 ```
@@ -74,6 +95,7 @@ day until `aoc cookie set`; `aoc status` and the dashboard say so.
 make build   # bin/aoc
 make test    # go test -race; never contacts adventofcode.com
 make check   # gofmt + vet + test + fresh-clone
+make dist    # release archives + SHA256SUMS + install.sh (RELEASING.md)
 make fresh-clone  # build, vet and test only the tracked files, as a clone would
 ```
 
@@ -102,6 +124,9 @@ skip without it; never commit real pages.
 | `internal/puzzle` | story, samples and shown answers derived from raw pages |
 | `internal/store` | atomic writes, append-only JSON Lines, flock |
 | `internal/formats` | registry that generates `FORMATS.md` |
+| `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
+| `internal/version` | version stamped by `make build`/`make dist`; `aoc version` |
+| `scripts/install.sh` | release installer: checksum-verified download, then `aoc setup` |
 | `internal/realpages` | opt-in real-page regression tests (reads your own cache; never committed) |
 | `internal/fakeaoc` | fake AoC server (invented puzzles) for tests and `aoc dev fake-server` |
 | `internal/contract` | `aoc.toml` / Makefile contract, layering |
