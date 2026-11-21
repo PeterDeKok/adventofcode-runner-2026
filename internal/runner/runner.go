@@ -189,7 +189,11 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
 		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
 	}
-	plan, err := b.c.Resolve(b.req.Day, b.req.Part, e.InputPath())
+	inputArg := e.InputPath()
+	if g, ok := b.r.Exec.(executor.GuestPaths); ok {
+		inputArg = g.GuestInput()
+	}
+	plan, err := b.c.Resolve(b.req.Day, b.req.Part, inputArg)
 	rec.Executor = plan.Executor
 	if err != nil {
 		rec.Verdict, rec.Reason = runs.Failed, err.Error()
@@ -203,7 +207,8 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 		res, ok := b.built[plan.BuildKey]
 		if !ok {
 			b.r.progress("build: %s\n", plan.Build)
-			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout()})
+			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout(),
+				Phase: "build", BuildKey: plan.BuildKey})
 			res = &r
 			b.built[plan.BuildKey] = res
 		}
@@ -213,7 +218,8 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 			return rec
 		}
 	}
-	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout()})
+	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath()})
 	m := &rec.Metrics
 	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(res.Wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
 	if res.PeakRSS > 0 {
@@ -222,6 +228,10 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 	if res.HasSelf {
 		m.SelfNS = runs.I64(int64(res.Self))
 	}
+	if res.Instructions != nil {
+		m.Instructions = runs.I64(*res.Instructions)
+	}
+	rec.Bench = res.Bench
 	switch {
 	case res.TimedOut:
 		rec.Verdict, rec.Reason = runs.TimedOut, fmt.Sprintf("time limit %s", b.timeout())

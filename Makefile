@@ -16,7 +16,8 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.key
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
-.PHONY: help build release install dist web web-test test vet fmt check fresh-clone clean formats
+.PHONY: help build release install dist web web-test test vet fmt check fresh-clone clean formats vm-agent vm test-vm
+VM_ASSETS ?= $(HOME)/.cache/aoc/vm
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -58,9 +59,22 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	  rm -rf $$d; \
 	done
 	cp scripts/install.sh $(DIST)/install.sh
-	cd $(DIST) && sha256sum *.tar.gz install.sh > SHA256SUMS
+	@echo "VM assets (Docker; linux/amd64)"
+	$(MAKE) --no-print-directory vm-agent
+	$(GO) run ./cmd/aoc vm build -agent bin/vm/aoc-agent -dir bin/vm/dist-assets
+	$(GO) run ./cmd/aoc vm pack -dir bin/vm/dist-assets -out $(DIST)
+	cd $(DIST) && sha256sum *.tar.gz *.gz install.sh | sort -u -k2 > SHA256SUMS
 	$(GO) run ./cmd/aoc dev sign-release -key $(RELEASE_KEY) $(DIST)/SHA256SUMS
 	@echo "$(VERSION): $$(ls $(DIST) | tr '\n' ' ')"
+
+vm-agent: ## build the guest agent (linux/amd64, static) into bin/vm/aoc-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags '-s -w' -o bin/vm/aoc-agent ./cmd/aoc-agent
+
+vm: build vm-agent ## build the VM kernel and executor images with Docker into $(VM_ASSETS)
+	$(BIN) vm build -agent bin/vm/aoc-agent -dir $(VM_ASSETS)
+
+test-vm: ## the VM tests (KVM + assets from make vm): example repos in VMs, cookie and network invariants
+	AOC_VM_ASSETS=$(abspath $(VM_ASSETS)) $(GO) test -count=1 -run 'VM|Boot' ./internal/vm ./internal/runner
 
 test: ## run all Go tests (never contacts adventofcode.com)
 	$(GO) test -race -count=1 $(PKGS)

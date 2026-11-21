@@ -100,6 +100,39 @@ aoc update               # install the latest release now (release binaries)
 aoc version
 ```
 
+## Benchmark-grade runs in VMs
+
+`aoc run 3 -vm` runs the same contract in QEMU/KVM virtual machines instead
+of natively:
+
+- **Build:** the build happens in a build VM. Its only route out is a host
+  proxy that allows HTTPS to the executor's package registries
+  (`proxy.golang.org`, `sum.golang.org`, `registry.npmjs.org`). A per-executor
+  dependency cache persists between builds.
+- **Run:** each input runs in a fresh run VM with no network device.
+- **Isolation:** the code and the input are copied in through the guest agent.
+  Nothing else from your machine is visible, including the session cookie.
+- **Metrics:** wall time is measured on the host. User and system CPU time and
+  peak memory (cgroup `memory.peak`) come from the guest, plus instruction
+  counts where the host virtualises its performance counters.
+- **Benchmark gate:** a run on a machine that fails the gate (AC power,
+  governor `performance`, turbo off, vCPUs pinned to physical cores) is
+  recorded as non-canonical.
+
+```sh
+aoc vm status            # assets, KVM/QEMU, benchmark gate
+aoc vm fetch             # release binaries: download this release's kernel + images (signed)
+make vm                  # from source: build them with Docker
+make test-vm             # the VM tests against those assets
+```
+
+Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
+binaries fetch the assets on the first `-vm` run. A source build makes them
+with Docker, which is needed only on the machine that builds them. The guest
+kernel (pinned Linux LTS, everything built in) and the executor images (plain
+pinned Dockerfiles in `internal/vm/files/`, plus the injected agent) are
+described in `aoc formats`.
+
 ## Dashboard
 
 ```sh
@@ -163,6 +196,7 @@ skip without it; never commit real pages.
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
+| `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |
 | `internal/version` | version stamped by `make build`/`make dist`; `aoc version` |
 | `scripts/install.sh` | release installer: checksum-verified download, then `aoc setup` |
 | `internal/realpages` | opt-in real-page regression tests (reads your own cache; never committed) |

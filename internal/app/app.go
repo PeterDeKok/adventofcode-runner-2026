@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
 // App is the shared core.
@@ -151,6 +153,14 @@ func (a *App) Runner(timeout time.Duration, progress func(string, ...any)) *runn
 		DataDir: a.DataDir(), Timeout: timeout, Progress: progress,
 	}
 }
+
+// VMExecutor runs phases in VMs with the assets in the cache dir.
+func (a *App) VMExecutor(log io.Writer) *vm.Executor {
+	return &vm.Executor{Assets: a.VMAssets(), Log: log}
+}
+
+// VMAssets is where the VM kernel and images live.
+func (a *App) VMAssets() string { return filepath.Join(a.Config.Dirs.Cache, "vm") }
 
 // Submitter builds the submitter; accepted answers re-sync the day so the
 // part 2 story is fetched.

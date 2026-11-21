@@ -35,8 +35,9 @@ git tag -s v0.1.0 -m v0.1.0      # signed tag; the version comes from git descri
 make dist                        # refuses a dirty tree
 ```
 
-`make dist` builds the dashboard and then four static release binaries with
-the dashboard embedded: linux and darwin, each for amd64 and arm64. It signs
+`make dist` builds the dashboard, then four static release binaries with
+the dashboard embedded (linux and darwin, each for amd64 and arm64), then the
+VM assets with Docker (kernel and executor images, linux/amd64). It signs
 `SHA256SUMS` with `RELEASE_KEY` (default `~/.config/aoc-release/release.key`)
 and writes everything to `bin/dist/`:
 
@@ -46,6 +47,7 @@ and writes everything to `bin/dist/`:
 | `SHA256SUMS` | checksums of the archives and `install.sh`; the install script refuses an archive that does not match |
 | `SHA256SUMS.sig` | Ed25519 signature over `SHA256SUMS`; installed binaries update only when it verifies |
 | `install.sh` | copy of `scripts/install.sh` |
+| `aoc-vm_kernel_amd64.gz`, `aoc-vm_<executor>_amd64.ext4.gz`, `aoc-vm_cache_amd64.ext4.gz` | VM kernel, executor images, empty dependency cache. Release binaries download them on the first `aoc run -vm` (or `aoc vm fetch`) and check them against the signed `SHA256SUMS`. The images are large (hundreds of MB compressed); upload them with the rest. |
 
 Check before uploading:
 

@@ -75,6 +75,7 @@ type Record struct {
 
 	Metrics            Metrics `json:"metrics" doc:"measurements; absent means unavailable, never faked"`
 	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes"`
+	Bench              string  `json:"bench,omitempty" doc:"VM runs: canonical (benchmark gate passed) or non-canonical: <failed checks>"`
 	ToolVersion        string  `json:"tool_version,omitempty" doc:"aoc version that made the run (release tag, or a git description for source builds)"`
 }
 

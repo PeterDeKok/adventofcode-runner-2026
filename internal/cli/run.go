@@ -31,6 +31,7 @@ func init() {
 			samplesOnly := fs.Bool("samples", false, "run the samples only")
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit per phase")
+			inVM := fs.Bool("vm", false, "run in VMs (benchmark grade: no network, instruction counts) instead of natively")
 			var ids multiFlag
 			fs.Var(&ids, "input", "run against this stored input (ID prefix) instead of your own; repeatable")
 			return func(args []string) error {
@@ -44,6 +45,12 @@ func init() {
 					return err
 				}
 				r := a.Runner(*timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
+				if *inVM {
+					if err := ensureVM(c, a); err != nil {
+						return err
+					}
+					r.Exec = a.VMExecutor(c.Stderr)
+				}
 				out, err := r.Run(c, runner.Request{
 					Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(*repo, c.Getenv("HOME")),
 					SamplesOnly: *samplesOnly, Inputs: ids,
@@ -71,6 +78,9 @@ func init() {
 					return errors.New("a confirmed sample failed; not running your input")
 				}
 				for _, rec := range out.Main {
+					if strings.HasPrefix(rec.Bench, "non-canonical") {
+						fmt.Fprintf(c.Stderr, "note: %s (timings are not comparable with benchmark runs)\n", rec.Bench)
+					}
 					c.Printf("day %d part %d: %s  [%s]  %s\n", d, p, orDash(rec.Answer), rec.Verdict, metricsLine(rec))
 					if rec.Reason != "" {
 						c.Printf("  %s\n", rec.Reason)
@@ -298,8 +308,14 @@ func mem(b *int64) string {
 
 func metricsLine(r runs.Record) string {
 	s := fmt.Sprintf("wall %s  cpu %s  mem %s", dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
+	if r.Metrics.Instructions != nil {
+		s += fmt.Sprintf("  instr %.3gG", float64(*r.Metrics.Instructions)/1e9)
+	}
 	if r.Metrics.SelfNS != nil {
 		s += "  self " + dur(r.Metrics.SelfNS)
+	}
+	if r.Mode == "vm" {
+		s += "  [vm]"
 	}
 	return s
 }
