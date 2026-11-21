@@ -337,7 +337,9 @@ func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, 
 	s.cmdMu.Unlock()
 	if stopped {
 		resp.Cancel, resp.Code = true, 130
-		resp.Stderr += "cancelled\n"
+		if !strings.Contains(resp.Stderr, "cancelled") {
+			resp.Stderr += "cancelled\n"
+		}
 	}
 	if ask != nil && !stopped {
 		resp.Confirm, resp.Code, resp.Stderr = ask, 0, ""
