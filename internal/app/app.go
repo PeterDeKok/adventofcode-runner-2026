@@ -52,6 +52,9 @@ type App struct {
 	// another releases URL (a fake one in tests and rehearsals).
 	UpdateURL string
 
+	// BenchModePath is the aoc-bench-mode helper (AOC_BENCH_MODE overrides).
+	BenchModePath string
+
 	// GitEnv is the environment git runs with for the stats repo (nil: the
 	// process environment).
 	GitEnv []string
@@ -110,6 +113,10 @@ func Open(o Options) (*App, error) {
 		BaseURL:     o.Getenv("AOC_BASE_URL"),
 		UpdateURL:   o.Getenv("AOC_UPDATE_URL"),
 		home:        o.Getenv("HOME"),
+	}
+	a.BenchModePath = bench.DefaultModePath
+	if p := o.Getenv("AOC_BENCH_MODE"); p != "" {
+		a.BenchModePath = p
 	}
 	if p := o.Getenv("AOC_PERF_HELPER"); p != "" {
 		vm.PerfHelper = p
@@ -234,6 +241,7 @@ func (a *App) BenchEngine(log io.Writer) *bench.Engine {
 		ReposRoot: filepath.Join(a.Config.Dirs.Cache, "bench", "repos"), GitEnv: a.GitEnv,
 		Calendar: a.Calendar, Clock: a.Clock, Log: log,
 		Warmups: bench.DefaultWarmups, Reps: bench.DefaultReps,
+		Mode: bench.WithMode(a.BenchModePath),
 	}
 }
 

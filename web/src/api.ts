@@ -72,7 +72,7 @@ export interface SyncState {
 }
 export interface BenchPart {
   part: number; inputs: number; correct: number; verdict: Verdict; median_ns?: number;
-  /** Spread over the raw samples (derived, not stored). */
+  /** Range of the raw samples without the single fastest and slowest run (derived, not stored). */
   min_ns?: number; max_ns?: number; runs?: number;
 }
 export interface BenchCell { day: number; commit: string; at: string; canonical: boolean; bench?: string; parts: BenchPart[] }

@@ -15,6 +15,23 @@ func (e *Engine) Work(ctx context.Context, q Queue, onJob func(Job)) error {
 		return err
 	}
 	defer w.Unlock()
+	if e.Mode != nil {
+		if queued, _ := q.List(Queued); len(queued) > 0 {
+			if err := e.Mode.On(ctx); err != nil {
+				e.logf("benchmark mode: %v\n", err)
+			} else {
+				e.logf("benchmark mode on\n")
+				defer func() {
+					// Restore even when interrupted.
+					if err := e.Mode.Off(context.Background()); err != nil {
+						e.logf("benchmark mode: %v\n", err)
+					} else {
+						e.logf("benchmark mode off\n")
+					}
+				}()
+			}
+		}
+	}
 	skip := map[string]bool{}
 	for {
 		j, ok, err := w.Next(e.Clock.Now(), skip)

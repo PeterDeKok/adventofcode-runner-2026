@@ -24,7 +24,7 @@ function BenchTd({ cell }: { cell?: BenchCell }) {
     <td className="num" title={`commit ${cell.commit.slice(0, 12)} · ${new Date(cell.at).toLocaleString()}${where}`}>
       {cell.parts.map((p) => (
         <div key={p.part} className={verdictCls(p.verdict)}
-          title={`part ${p.part}: ${p.correct}/${p.inputs} inputs correct` + (p.runs ? ` · ${p.runs} runs, fastest ${duration(p.min_ns)}, slowest ${duration(p.max_ns)}` : "")}>
+          title={`part ${p.part}: ${p.correct}/${p.inputs} inputs correct` + (p.runs ? ` · ${p.runs} runs · range ${duration(p.min_ns)}–${duration(p.max_ns)} (without the single fastest and slowest)` : "")}>
           <span className="muted">p{p.part}</span> {p.verdict === "correct" ? duration(p.median_ns) : p.verdict.replace("_", " ")}
           {!cell.canonical && <span className="warn" aria-label="non-canonical"> ≈</span>}
           {p.inputs > 1 && <span className="muted"> {p.correct}/{p.inputs}</span>}
@@ -231,7 +231,7 @@ export function Team(props: {
                 </div>
               )}
               <BenchPanel view={v} bench={props.bench} onQueue={props.onQueue} onCancel={props.onCancel} />
-              <div className="note">median wall time of correct runs (hover: spread) · benchmark machine only · ≈ the benchmark gate failed (not comparable) · nothing self-reported</div>
+              <div className="note">median wall time of correct runs (hover: range without outliers) · benchmark machine only · ≈ the benchmark gate failed (not comparable) · nothing self-reported</div>
             </section>
           </>
         )}

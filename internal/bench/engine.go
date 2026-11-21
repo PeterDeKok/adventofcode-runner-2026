@@ -73,6 +73,8 @@ type Engine struct {
 	Rand      *rand.Rand
 	// BuildTimeout bounds each build (default 10 minutes).
 	BuildTimeout time.Duration
+	// Mode, when set, switches benchmark mode on while jobs run.
+	Mode Mode
 }
 
 // ErrDeferred means a scheduled job waits: the benchmark gate failed.

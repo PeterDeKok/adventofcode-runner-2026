@@ -4,7 +4,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -112,6 +114,19 @@ func init() {
 							return usageErr("want SOCKET")
 						}
 						return vm.Pipe(args[0], os.Stdin, os.Stdout)
+					}
+				},
+			},
+			{
+				Name: "bench-mode", Summary: "benchmark mode around jobs (turbo off, performance governor): status and install steps",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						printBenchMode(c, a.BenchModePath)
+						return nil
 					}
 				},
 			},
@@ -261,4 +276,54 @@ func helperSource() string {
 		}
 	}
 	return "./aoc-perf"
+}
+
+// printBenchMode explains the bench-mode helper. aoc never runs sudo to
+// install anything: the owner runs the printed commands.
+func printBenchMode(c *Ctx, path string) {
+	state, problem := bench.ModeStatus(c, path)
+	switch {
+	case problem != "":
+		c.Printf("aoc-bench-mode: %s, %s\n", path, problem)
+	default:
+		c.Printf("aoc-bench-mode: %s, ready (benchmark mode is %s)\n", path, state)
+	}
+	g := vm.CheckGate(bench.Profile.CPUs)
+	if g.OK() {
+		c.Printf("benchmark gate: passes\n")
+	} else {
+		c.Printf("benchmark gate: fails: %s\n", g.Failures())
+	}
+	who := "$USER"
+	if u, err := user.Current(); err == nil {
+		who = u.Username
+	}
+	c.Printf(`
+Benchmark jobs need turbo off and the performance governor (and mains power).
+aoc-bench-mode switches exactly that on while jobs run and restores the
+previous settings afterwards. It is a small root-owned script; one sudoers
+rule lets %[3]s run it with on, off or status and nothing else.
+
+To install it (from a release archive, or this repo's scripts/):
+
+  sudo install -D -o root -g root -m 0755 %[1]s %[2]s
+  echo '%[3]s ALL=(root) NOPASSWD: %[2]s on, %[2]s off, %[2]s status' | sudo tee /etc/sudoers.d/aoc-bench-mode
+  sudo chmod 0440 /etc/sudoers.d/aoc-bench-mode && sudo visudo -c
+
+To remove it: sudo rm %[2]s /etc/sudoers.d/aoc-bench-mode
+`, scriptSource("aoc-bench-mode"), path, who)
+}
+
+// scriptSource guesses where a shipped script is: next to aoc (release
+// archives) or in the repo's scripts/ (source builds: bin/aoc).
+func scriptSource(name string) string {
+	if exe, err := os.Executable(); err == nil {
+		for _, p := range []string{filepath.Join(filepath.Dir(exe), name), filepath.Join(filepath.Dir(exe), "..", "scripts", name)} {
+			if _, err := os.Stat(p); err == nil {
+				abs, _ := filepath.Abs(p)
+				return abs
+			}
+		}
+	}
+	return "./" + name
 }

@@ -86,8 +86,9 @@ type BenchPart struct {
 	Correct  int    `json:"correct"`
 	Verdict  string `json:"verdict"`             // correct only when every input was; else the worst
 	MedianNS int64  `json:"median_ns,omitempty"` // median of the per-input medians of correct runs
-	// Spread, derived from the raw samples (never stored): the fastest and
-	// slowest measured run over all inputs, and the number of runs.
+	// Spread, derived from the raw samples (never stored), robust to a
+	// single outlier: the measured runs without the single fastest and
+	// slowest (with 10 runs: p10 and p90; with fewer than 5, all of them).
 	MinNS int64 `json:"min_ns,omitempty"`
 	MaxNS int64 `json:"max_ns,omitempty"`
 	Runs  int   `json:"runs,omitempty"`
@@ -223,6 +224,7 @@ func benchCells(days map[int]BenchDay) []BenchCell {
 		cell := BenchCell{Day: d, Commit: bd.Commit, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical"}
 		parts := map[int]*BenchPart{}
 		medians := map[int][]int64{}
+		walls := map[int][]int64{}
 		for _, r := range bd.Results {
 			p := parts[r.Part]
 			if p == nil {
@@ -235,13 +237,7 @@ func benchCells(days map[int]BenchDay) []BenchCell {
 				if m := r.Median(); m > 0 {
 					medians[r.Part] = append(medians[r.Part], m)
 				}
-				for _, w := range r.WallNS {
-					if p.MinNS == 0 || w < p.MinNS {
-						p.MinNS = w
-					}
-					p.MaxNS = max(p.MaxNS, w)
-					p.Runs++
-				}
+				walls[r.Part] = append(walls[r.Part], r.WallNS...)
 			}
 			rank, ok := verdictRank[r.Verdict]
 			if !ok {
@@ -256,6 +252,7 @@ func benchCells(days map[int]BenchDay) []BenchCell {
 		}
 		for _, p := range parts {
 			p.MedianNS = BenchResult{WallNS: medians[p.Part]}.Median()
+			p.MinNS, p.MaxNS, p.Runs = trimmedRange(walls[p.Part])
 			cell.Parts = append(cell.Parts, *p)
 		}
 		sort.Slice(cell.Parts, func(i, j int) bool { return cell.Parts[i].Part < cell.Parts[j].Part })
@@ -277,4 +274,18 @@ func need(min, current string) bool {
 		return false
 	}
 	return have.Less(want)
+}
+
+// trimmedRange returns the range of samples without the single fastest and
+// slowest one (all of them when there are fewer than 5), and the count.
+func trimmedRange(ws []int64) (lo, hi int64, n int) {
+	if len(ws) == 0 {
+		return 0, 0, 0
+	}
+	s := append([]int64(nil), ws...)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	if len(s) >= 5 {
+		return s[1], s[len(s)-2], len(s)
+	}
+	return s[0], s[len(s)-1], len(s)
 }

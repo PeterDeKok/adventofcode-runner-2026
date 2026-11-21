@@ -1,0 +1,72 @@
+#!/bin/sh
+# aoc-bench-mode: benchmark mode for aoc's benchmark jobs (runs as root).
+#
+#   on      performance governor on every CPU, turbo off; saves what it changes
+#   off     restores exactly what "on" saved
+#   status  prints on or off
+#
+# Installed root-owned at /usr/local/libexec/aoc/aoc-bench-mode and allowed
+# for one user by a sudoers rule for exactly these three arguments (see
+# `aoc vm bench-mode`). It writes nothing but the CPU frequency settings
+# under /sys/devices/system/cpu and its own state file.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+# Overrides exist for the tests only; sudo resets the environment.
+cpu=${AOC_BENCH_MODE_CPU:-/sys/devices/system/cpu}
+state=${AOC_BENCH_MODE_STATE:-/run/aoc-bench-mode.state}
+
+save() { # save PATH: remember the current value of a writable setting
+	if [ -w "$1" ]; then
+		printf '%s %s\n' "$1" "$(cat "$1")" >>"$state.tmp"
+	fi
+}
+
+set_to() { # set_to VALUE PATH
+	if [ -w "$2" ]; then
+		printf '%s\n' "$1" >"$2"
+	fi
+}
+
+case "${1:-}" in
+on)
+	if [ -e "$state" ]; then
+		echo on
+		exit 0
+	fi
+	: >"$state.tmp"
+	for f in "$cpu"/cpu[0-9]*/cpufreq/scaling_governor; do save "$f"; done
+	for f in "$cpu"/cpu[0-9]*/cpufreq/energy_performance_preference; do save "$f"; done
+	save "$cpu/intel_pstate/no_turbo"
+	save "$cpu/cpufreq/boost"
+	mv "$state.tmp" "$state"
+	for f in "$cpu"/cpu[0-9]*/cpufreq/scaling_governor; do set_to performance "$f"; done
+	set_to 1 "$cpu/intel_pstate/no_turbo"
+	set_to 0 "$cpu/cpufreq/boost"
+	echo on
+	;;
+off)
+	if [ ! -e "$state" ]; then
+		echo off
+		exit 0
+	fi
+	# Restore in the order saved: governors before their preferences.
+	while read -r path value; do
+		case "$path" in
+		"$cpu"/*) ;;
+		*) continue ;; # only settings this script saved
+		esac
+		set_to "$value" "$path" || true
+	done <"$state"
+	rm -f "$state"
+	echo off
+	;;
+status)
+	if [ -e "$state" ]; then echo on; else echo off; fi
+	;;
+*)
+	echo "usage: aoc-bench-mode on|off|status" >&2
+	exit 2
+	;;
+esac

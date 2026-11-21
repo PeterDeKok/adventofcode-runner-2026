@@ -347,3 +347,79 @@ func TestPollCommits(t *testing.T) {
 		t.Fatalf("after a commit: %v", changed)
 	}
 }
+
+// fakeMode makes the test machine pass the gate while benchmark mode is on.
+type fakeMode struct {
+	m       *testMachine
+	on, off int
+}
+
+func (f *fakeMode) On(context.Context) error  { f.on++; f.m.gateOK = true; return nil }
+func (f *fakeMode) Off(context.Context) error { f.off++; f.m.gateOK = false; return nil }
+
+// With benchmark mode, a scheduled job passes the gate on a machine that
+// fails it otherwise, and the mode is switched back afterwards.
+func TestBenchModeAroundScheduledJobs(t *testing.T) {
+	r := newRig(t)
+	r.m.gateOK = false
+	q := Queue{Root: t.TempDir()}
+	q.Add(Job{Created: r.e.Clock.Now(), Trigger: TriggerTimer, Year: 2026, Members: []string{"ada"}, Days: []int{1}})
+	mode := &fakeMode{m: r.m}
+	r.e.Mode = mode
+	var got []Job
+	if err := r.e.Work(context.Background(), q, func(j Job) { got = append(got, j) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Deferred != "" || got[0].Summary == nil || got[0].Summary.Ran != 4 || got[0].Summary.Bench != "canonical" {
+		t.Fatalf("job: %+v", got)
+	}
+	if mode.on != 1 || mode.off != 1 || r.m.gateOK {
+		t.Fatalf("mode on %d off %d, gate %v", mode.on, mode.off, r.m.gateOK)
+	}
+	// An empty queue does not touch the machine.
+	r.e.Work(context.Background(), q, nil)
+	if mode.on != 1 {
+		t.Fatal("benchmark mode switched on for an empty queue")
+	}
+}
+
+func TestBenchModeScript(t *testing.T) {
+	script, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "aoc-bench-mode"))
+	dir := t.TempDir()
+	cpu := filepath.Join(dir, "cpu")
+	for _, c := range []string{"cpu0", "cpu1"} {
+		os.MkdirAll(filepath.Join(cpu, c, "cpufreq"), 0o755)
+		os.WriteFile(filepath.Join(cpu, c, "cpufreq", "scaling_governor"), []byte("powersave\n"), 0o644)
+		os.WriteFile(filepath.Join(cpu, c, "cpufreq", "energy_performance_preference"), []byte("balance_power\n"), 0o644)
+	}
+	os.MkdirAll(filepath.Join(cpu, "intel_pstate"), 0o755)
+	os.WriteFile(filepath.Join(cpu, "intel_pstate", "no_turbo"), []byte("0\n"), 0o644)
+	run := func(arg string) string {
+		cmd := exec.Command(script, arg)
+		cmd.Env = append(os.Environ(), "AOC_BENCH_MODE_CPU="+cpu, "AOC_BENCH_MODE_STATE="+filepath.Join(dir, "state"))
+		out, err := cmd.CombinedOutput()
+		if err != nil && arg != "bad" {
+			t.Fatalf("%s: %v %s", arg, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	read := func(p ...string) string {
+		b, _ := os.ReadFile(filepath.Join(append([]string{cpu}, p...)...))
+		return strings.TrimSpace(string(b))
+	}
+	if run("status") != "off" || run("on") != "on" || run("on") != "on" {
+		t.Fatal("on/status")
+	}
+	if read("cpu1", "cpufreq", "scaling_governor") != "performance" || read("intel_pstate", "no_turbo") != "1" {
+		t.Fatal("not switched")
+	}
+	if run("off") != "off" || run("status") != "off" {
+		t.Fatal("off")
+	}
+	if read("cpu1", "cpufreq", "scaling_governor") != "powersave" || read("cpu0", "cpufreq", "energy_performance_preference") != "balance_power" || read("intel_pstate", "no_turbo") != "0" {
+		t.Fatal("not restored")
+	}
+	if !strings.Contains(run("bad"), "usage") {
+		t.Fatal("bad argument accepted")
+	}
+}
