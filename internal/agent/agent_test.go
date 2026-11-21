@@ -1,0 +1,141 @@
+package agent
+
+import (
+	"archive/tar"
+	"bytes"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// serveRig runs Serve (without cgroups: not PID 1 here) on one end of a
+// pipe and returns the host end, past the hello.
+func serveRig(t *testing.T) (*Conn, Hello) {
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	go Serve(NewConn(b), Options{BaseEnv: []string{"PATH=/usr/bin:/bin", "FROM_IMAGE=1"}})
+	c := NewConn(a)
+	m, err := c.Recv()
+	if err != nil || m.Kind != "hello" || m.Hello.Protocol != Version {
+		t.Fatalf("hello: %+v %v", m, err)
+	}
+	return c, *m.Hello
+}
+
+func put(t *testing.T, c *Conn, dir string, files map[string]string) {
+	t.Helper()
+	if err := c.Send(Msg{Kind: "put", Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	err := c.SendTree(func(tw *tar.Writer) error {
+		for name, content := range files {
+			tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg})
+			tw.Write([]byte(content))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := c.Recv(); err != nil || m.Kind != "ok" {
+		t.Fatalf("put: %+v %v", m, err)
+	}
+}
+
+func execute(t *testing.T, c *Conn, x Exec) Result {
+	t.Helper()
+	if err := c.Send(Msg{Kind: "exec", Exec: &x}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Recv()
+	if err != nil || m.Kind != "result" {
+		t.Fatalf("exec: %+v %v", m, err)
+	}
+	return *m.Result
+}
+
+func TestPutExecGet(t *testing.T) {
+	c, h := serveRig(t)
+	if h.Perf || h.CPUs < 1 {
+		t.Fatalf("hello: %+v", h)
+	}
+	work := t.TempDir()
+	put(t, c, work, map[string]string{"solve.sh": "#!/bin/sh\necho \"$FROM_IMAGE $EXTRA\"\nwc -l < \"$1\"\n", "sub/x.txt": "x"})
+	in := t.TempDir()
+	put(t, c, in, map[string]string{"input.txt": "1\n2\n3\n"})
+	r := execute(t, c, Exec{Command: "./solve.sh " + in + "/input.txt > /dev/stderr; ./solve.sh " + in + "/input.txt", Dir: work, Env: []string{"EXTRA=2"}})
+	if r.Err != "" || r.ExitCode != 0 || strings.TrimSpace(string(r.Stdout)) != "1 2\n3" || r.UserNS == nil {
+		t.Fatalf("%+v (stdout %q)", r, r.Stdout)
+	}
+	// Build artifacts come back as a tar of the workspace.
+	execute(t, c, Exec{Command: "echo built > out.bin", Dir: work})
+	c.Send(Msg{Kind: "get", Dir: work})
+	var buf bytes.Buffer
+	if err := c.RecvTreeRaw(&buf); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := Extract(tar.NewReader(&buf), dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "out.bin")); string(b) != "built\n" {
+		t.Fatalf("artifact: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "sub", "x.txt")); string(b) != "x" {
+		t.Fatal("nested file lost")
+	}
+	c.Send(Msg{Kind: "shutdown"})
+	if m, err := c.Recv(); err != nil || m.Kind != "ok" {
+		t.Fatalf("shutdown: %+v %v", m, err)
+	}
+}
+
+func TestExecLimits(t *testing.T) {
+	c, _ := serveRig(t)
+	start := time.Now()
+	r := execute(t, c, Exec{Command: "sleep 30", Dir: t.TempDir(), TimeoutNS: int64(200 * time.Millisecond)})
+	if !r.TimedOut || time.Since(start) > 10*time.Second {
+		t.Fatalf("timeout: %+v", r)
+	}
+	r = execute(t, c, Exec{Command: "yes aaaa", Dir: t.TempDir(), StdoutMax: 1 << 20})
+	if !r.StdoutOverflow || len(r.Stdout) > 1<<20 || !strings.Contains(r.Err, "stdout limit") {
+		t.Fatalf("overflow: %v %d %q", r.StdoutOverflow, len(r.Stdout), r.Err)
+	}
+	r = execute(t, c, Exec{Command: "echo oops >&2; exit 3", Dir: t.TempDir()})
+	if r.ExitCode != 3 || !strings.Contains(string(r.Stderr), "oops") || r.Err == "" {
+		t.Fatalf("failure: %+v", r)
+	}
+}
+
+func TestExtractStaysInside(t *testing.T) {
+	for _, h := range []tar.Header{
+		{Name: "../../escape", Typeflag: tar.TypeReg},
+		{Name: "/abs/escape", Typeflag: tar.TypeReg},
+	} {
+		dir := t.TempDir()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		h.Mode, h.Size = 0o644, 1
+		tw.WriteHeader(&h)
+		tw.Write([]byte("x"))
+		tw.Close()
+		if err := Extract(tar.NewReader(&buf), filepath.Join(dir, "in")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "escape")); err == nil {
+			t.Fatalf("%s escaped", h.Name)
+		}
+	}
+	for _, target := range []string{"/etc/passwd", "../../x", "a/../../.."} {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		tw.WriteHeader(&tar.Header{Name: "link", Linkname: target, Typeflag: tar.TypeSymlink})
+		tw.Close()
+		if err := Extract(tar.NewReader(&buf), t.TempDir()); err == nil {
+			t.Errorf("symlink to %s accepted", target)
+		}
+	}
+}
