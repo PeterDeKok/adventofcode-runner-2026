@@ -45,7 +45,9 @@ aoc serve                # http://127.0.0.1:8026/ — Mine view, auto-fetch whil
 
 Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
 `s` submit, `c` confirm sample, `j`/`k` runs, `?` help, `:` command bar (the
-same grammar as the CLI, no shell). `aoc serve` listens on loopback only,
+same grammar as the CLI, no shell). Commands run one at a time: the status
+line shows what is running, another command is refused at once, and `x` or
+`ctrl-c` cancels it (killing the solution). `aoc serve` listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
 
@@ -55,14 +57,18 @@ inside the repo.
 
 Requests to adventofcode.com go only through the gateway: at most one every
 5 seconds across all `aoc` processes, cached permanently, nothing before
-unlock, leaderboards at most every 15 minutes.
+unlock, leaderboards at most every 15 minutes. A failed automatic fetch is
+retried with backoff (1 minute, doubling, up to 30). If adventofcode.com
+rejects the session cookie (it expired), automatic fetching stops for every
+day until `aoc cookie set`; `aoc status` and the dashboard say so.
 
 ## Develop
 
 ```sh
 make build   # bin/aoc
 make test    # go test -race; never contacts adventofcode.com
-make check   # gofmt + vet + test
+make check   # gofmt + vet + test + fresh-clone
+make fresh-clone  # build, vet and test only the tracked files, as a clone would
 ```
 
 Requires Go 1.27; Node 24 only to build the dashboard (`make web`, `make web-test`). Rehearse an unlock against the fake server with scratch dirs:
@@ -76,14 +82,21 @@ AOC_DATA_DIR=/tmp/aoc-dev AOC_CONFIG_DIR=/tmp/aoc-dev-cfg bin/aoc watch
 `AOC_BASE_URL` puts the gateway in test mode: it then talks only to loopback
 hosts, never to adventofcode.com, and never reads the real session cookie.
 
+Tests use invented puzzles only. To check the page parser and the answer
+classifier against real pages, copy your own response cache into the
+gitignored `testdata/real/` (or set `AOC_REAL_PAGES` to a data dir's `http/`)
+and run `go test ./internal/puzzle ./internal/submit -run Real -v`. The tests
+skip without it; never commit real pages.
+
 | Package | Role |
 | --- | --- |
 | `internal/gateway` | the only path to adventofcode.com; raw response cache, throttle, unlock check |
 | `internal/unlock` | fetches story and input after unlock, part 2 story after part 1 is accepted |
-| `internal/inputs` | content-addressed inputs and samples with `answers.toml` |
+| `internal/inputs` | content-addressed inputs and samples with `answers.toml` (history in `answers.jsonl`) |
 | `internal/puzzle` | story, samples and shown answers derived from raw pages |
 | `internal/store` | atomic writes, append-only JSON Lines, flock |
 | `internal/formats` | registry that generates `FORMATS.md` |
+| `internal/realpages` | opt-in real-page regression tests (reads your own cache; never committed) |
 | `internal/fakeaoc` | fake AoC server (invented puzzles) for tests and `aoc dev fake-server` |
 | `internal/contract` | `aoc.toml` / Makefile contract, layering |
 | `internal/executor` | native executor (VM executor later) |
