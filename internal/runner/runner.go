@@ -1,0 +1,256 @@
+// Package runner implements `aoc run`: build once, run the day's samples,
+// block on any failing confirmed sample, then run the personal input and
+// record every run with its verdict and metrics.
+package runner
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+)
+
+// Runner runs solutions.
+type Runner struct {
+	Inputs   inputs.Store
+	Runs     runs.Log
+	Exec     executor.Executor
+	Clock    clock.Clock
+	DataDir  string
+	Timeout  time.Duration // per phase; default 10 minutes
+	Progress func(format string, args ...any)
+}
+
+// Request is one `aoc run`.
+type Request struct {
+	Year, Day, Part int
+	RepoDir         string
+	SamplesOnly     bool
+	Inputs          []string // explicit input ID prefixes instead of the personal input
+}
+
+// Outcome of a request.
+type Outcome struct {
+	Contract *contract.Contract
+	Warnings []string
+	Samples  []runs.Record
+	Main     []runs.Record
+	// Blocked is set when a confirmed sample failed; the main runs were skipped.
+	Blocked bool
+	// Unconfirmed counts sample runs against unconfirmed suggestions that did
+	// not match (warn only).
+	Unconfirmed int
+}
+
+// ErrNoInput means the personal input has not been fetched.
+var ErrNoInput = errors.New("personal input not fetched yet (run `aoc fetch` or `aoc watch`)")
+
+func (r *Runner) progress(format string, args ...any) {
+	if r.Progress != nil {
+		r.Progress(format, args...)
+	}
+}
+
+// Run executes a request.
+func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
+	var out Outcome
+	if req.Part != 1 && req.Part != 2 {
+		return out, fmt.Errorf("part must be 1 or 2")
+	}
+	c, err := contract.Find(req.RepoDir)
+	if err != nil {
+		return out, err
+	}
+	out.Contract = c
+	out.Warnings = LintRepo(c.Dir, r.DataDir)
+
+	samples, err := r.Inputs.Samples(req.Year, req.Day)
+	if err != nil {
+		return out, err
+	}
+	var main []inputs.Entry
+	if !req.SamplesOnly {
+		if len(req.Inputs) > 0 {
+			for _, id := range req.Inputs {
+				e, err := r.Inputs.Find(req.Year, req.Day, id)
+				if err != nil {
+					return out, err
+				}
+				main = append(main, e)
+			}
+		} else {
+			e, ok, err := r.Inputs.Personal(req.Year, req.Day)
+			if err != nil {
+				return out, err
+			}
+			if !ok {
+				return out, ErrNoInput
+			}
+			main = append(main, e)
+		}
+	}
+
+	commit, dirty := gitState(c.Dir)
+	b := &batch{r: r, req: req, c: c, commit: commit, dirty: dirty, built: map[string]*executor.Result{}}
+
+	for _, s := range samples {
+		exp := s.Answers.Part(req.Part)
+		if exp == nil {
+			continue
+		}
+		rec := b.run(ctx, s)
+		rec.Gate = exp.Provenance == inputs.Confirmed
+		if err := r.Runs.Append(rec); err != nil {
+			return out, err
+		}
+		out.Samples = append(out.Samples, rec)
+		ok := rec.Verdict == runs.Correct
+		switch {
+		case !ok && rec.Gate:
+			out.Blocked = true
+		case !ok:
+			out.Unconfirmed++
+		}
+		r.progress("sample %s part %d: %s %s\n", s.Short(), req.Part, rec.Verdict, describe(rec))
+	}
+	if out.Blocked {
+		return out, nil
+	}
+	for _, e := range main {
+		rec := b.run(ctx, e)
+		if err := r.Runs.Append(rec); err != nil {
+			return out, err
+		}
+		out.Main = append(out.Main, rec)
+	}
+	return out, nil
+}
+
+func describe(rec runs.Record) string {
+	switch rec.Verdict {
+	case runs.Correct:
+		return fmt.Sprintf("(%s)", rec.Answer)
+	case runs.Wrong:
+		return fmt.Sprintf("(got %q, want %q)", rec.Answer, rec.Expected)
+	case runs.Failed, runs.TimedOut:
+		return "(" + rec.Reason + ")"
+	}
+	return ""
+}
+
+type batch struct {
+	r      *Runner
+	req    Request
+	c      *contract.Contract
+	commit string
+	dirty  bool
+	built  map[string]*executor.Result
+}
+
+func (b *batch) timeout() time.Duration {
+	if b.r.Timeout > 0 {
+		return b.r.Timeout
+	}
+	return 10 * time.Minute
+}
+
+func (b *batch) run(ctx context.Context, e inputs.Entry) runs.Record {
+	rec := runs.Record{
+		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part,
+		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
+		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
+		MeasurementVersion: runs.MeasurementVersion,
+	}
+	defer func() { rec.At = b.r.Clock.Now().UTC() }()
+
+	plan, err := b.c.Resolve(b.req.Day, b.req.Part, e.InputPath())
+	rec.Executor = plan.Executor
+	if err != nil {
+		rec.Verdict, rec.Reason = runs.Failed, err.Error()
+		return rec
+	}
+	if !b.r.Exec.Supports(plan.Executor) {
+		rec.Verdict, rec.Reason = runs.Failed, fmt.Sprintf("no executor for %q", plan.Executor)
+		return rec
+	}
+	if plan.Build != "" {
+		res, ok := b.built[plan.BuildKey]
+		if !ok {
+			b.r.progress("build: %s\n", plan.Build)
+			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout()})
+			res = &r
+			b.built[plan.BuildKey] = res
+		}
+		rec.Metrics.BuildNS = runs.I64(int64(res.Wall))
+		if res.Err != nil {
+			rec.Verdict, rec.Reason = runs.Failed, "build error: "+errText(*res)
+			return rec
+		}
+	}
+	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout()})
+	m := &rec.Metrics
+	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(res.Wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
+	if res.PeakRSS > 0 {
+		m.PeakRSS = runs.I64(res.PeakRSS)
+	}
+	if res.HasSelf {
+		m.SelfNS = runs.I64(int64(res.Self))
+	}
+	switch {
+	case res.TimedOut:
+		rec.Verdict, rec.Reason = runs.TimedOut, fmt.Sprintf("time limit %s", b.timeout())
+		return rec
+	case res.Err != nil:
+		rec.Verdict, rec.Reason = runs.Failed, errText(res)
+		return rec
+	}
+	rec.Answer = executor.Answer(res.Stdout)
+	if rec.Answer == "" {
+		rec.Verdict, rec.Reason = runs.Failed, "no answer on stdout"
+		return rec
+	}
+	rec.Verdict, rec.Expected, rec.ExpectedProvenance = runs.Judge(rec.Answer, e.Answers, b.req.Part)
+	return rec
+}
+
+func errText(r executor.Result) string {
+	msg := r.Err.Error()
+	if tail := lastLines(string(r.Stderr), 3); tail != "" {
+		msg += ": " + tail
+	}
+	return msg
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
+
+func gitState(dir string) (commit string, dirty bool) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "", false
+	}
+	commit = strings.TrimSpace(string(out))
+	st, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
+	return commit, err == nil && len(strings.TrimSpace(string(st))) > 0
+}
+
+func newID() string {
+	var b [8]byte
+	rand.Read(b[:])
+	return time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b[:])
+}

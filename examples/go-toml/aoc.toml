@@ -1,0 +1,4 @@
+schema   = 1
+executor = "go"
+build    = "go build -o bin/solve ."
+run      = "bin/solve {day} {part} {input}"

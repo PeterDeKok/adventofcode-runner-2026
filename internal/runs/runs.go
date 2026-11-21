@@ -1,0 +1,155 @@
+// Package runs is the append-only run log: runs/<year>/d<DD>.jsonl, one run
+// per line, with verdict and metrics.
+package runs
+
+import (
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+)
+
+// Schema is the current run record schema.
+const Schema = 1
+
+// MeasurementVersion changes whenever how anything is measured changes.
+const MeasurementVersion = 1
+
+// Verdicts.
+const (
+	Correct    = "correct"    // output matches a proven answer
+	Wrong      = "wrong"      // output differs from a proven answer
+	Unverified = "unverified" // no proven answer exists for this input
+	TimedOut   = "timed_out"  // hit the time limit
+	Failed     = "failed"     // build error, crash, or no executor
+)
+
+// Tiers say how comparable a metric is.
+const (
+	TierComparable = "comparable"
+	TierIndicative = "indicative"
+	TierFun        = "fun"
+)
+
+// MetricTiers maps each metric key to its tier, so no UI presents a fun
+// number as a comparable one.
+var MetricTiers = map[string]string{
+	"wall_ns":      TierComparable,
+	"user_ns":      TierComparable,
+	"sys_ns":       TierComparable,
+	"peak_rss":     TierComparable,
+	"instructions": TierComparable,
+	"self_ns":      TierIndicative,
+	"build_ns":     TierIndicative,
+}
+
+// Record is one run.
+type Record struct {
+	Schema int       `json:"schema" doc:"format version"`
+	ID     string    `json:"id" doc:"unique run id"`
+	At     time.Time `json:"at" doc:"when the run finished"`
+	Year   int       `json:"year" doc:"event year"`
+	Day    int       `json:"day" doc:"puzzle day"`
+	Part   int       `json:"part" doc:"1 or 2"`
+
+	Input     string `json:"input" doc:"sha256 of the input (its directory under inputs/)"`
+	InputKind string `json:"input_kind" doc:"input | sample"`
+	Personal  bool   `json:"personal,omitempty" doc:"the user's own input"`
+
+	Answer             string `json:"answer,omitempty" doc:"what the solution printed (last non-empty stdout line)"`
+	Expected           string `json:"expected,omitempty" doc:"the answer it was judged against"`
+	ExpectedProvenance string `json:"expected_provenance,omitempty" doc:"provenance of expected: accepted | attested | confirmed | suggested"`
+	Verdict            string `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed"`
+	Reason             string `json:"reason,omitempty" doc:"why a run failed"`
+	Gate               bool   `json:"gate,omitempty" doc:"a confirmed sample: failing it blocks the personal run"`
+
+	Executor string `json:"executor,omitempty" doc:"declared executor (go, node)"`
+	Mode     string `json:"mode" doc:"native | vm"`
+	Repo     string `json:"repo,omitempty" doc:"solution repo path"`
+	Form     string `json:"form,omitempty" doc:"aoc.toml | Makefile"`
+	Commit   string `json:"commit,omitempty" doc:"git commit of the solution repo"`
+	Dirty    bool   `json:"dirty,omitempty" doc:"the working tree had uncommitted changes"`
+
+	Metrics            Metrics `json:"metrics" doc:"measurements; absent means unavailable, never faked"`
+	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes"`
+}
+
+// Metrics are best effort: a nil field was not available.
+type Metrics struct {
+	WallNS       *int64 `json:"wall_ns,omitempty" doc:"run wall time, measured by the host (comparable)"`
+	UserNS       *int64 `json:"user_ns,omitempty" doc:"user CPU time (comparable)"`
+	SysNS        *int64 `json:"sys_ns,omitempty" doc:"system CPU time (comparable)"`
+	PeakRSS      *int64 `json:"peak_rss,omitempty" doc:"peak memory in bytes (native: max RSS; vm: cgroup memory.peak) (comparable)"`
+	Instructions *int64 `json:"instructions,omitempty" doc:"instruction count from perf counters (comparable; vm only)"`
+	SelfNS       *int64 `json:"self_ns,omitempty" doc:"the solution's own reported timing (indicative)"`
+	BuildNS      *int64 `json:"build_ns,omitempty" doc:"build phase wall time (indicative)"`
+}
+
+func init() {
+	formats.Register(formats.Format{
+		Name:     "runs",
+		Path:     "runs/<year>/d<DD>.jsonl",
+		Encoding: "JSON Lines",
+		Schema:   Schema,
+		Doc: `One line per run of a solution against one input. "correct" only ever means "matches an
+answer AoC accepted" (or an attested one); there is no consensus fallback. Runs recorded as
+unverified can be re-judged later against answers that became proven since. Contains answers:
+keep it local.`,
+		Example: Record{},
+	})
+}
+
+// I64 returns a pointer for metric fields.
+func I64(v int64) *int64 { return &v }
+
+// Log is rooted at the data dir.
+type Log struct{ Root string }
+
+func (l Log) path(year, day int) string {
+	return filepath.Join(l.Root, "runs", fmt.Sprint(year), fmt.Sprintf("d%02d.jsonl", day))
+}
+
+// Append adds a record.
+func (l Log) Append(r Record) error {
+	r.Schema = Schema
+	return store.AppendJSON(l.path(r.Year, r.Day), r)
+}
+
+// Read returns a day's runs, oldest first.
+func (l Log) Read(year, day int) ([]Record, []store.Issue, error) {
+	return store.ReadJSONL[Record](l.path(year, day), Schema)
+}
+
+// Judge returns the verdict of an answer against an input's answers for a
+// part, plus what it was judged against. Samples are judged against confirmed
+// or suggested answers; inputs only against proven ones.
+func Judge(answer string, a inputs.Answers, part int) (verdict, expected, provenance string) {
+	exp := a.Part(part)
+	if exp == nil {
+		return Unverified, "", ""
+	}
+	if a.Kind == inputs.KindInput && !exp.Proven() {
+		return Unverified, "", ""
+	}
+	if answer == exp.Value {
+		return Correct, exp.Value, exp.Provenance
+	}
+	return Wrong, exp.Value, exp.Provenance
+}
+
+// Rejudge returns a record's verdict in the light of current answers: an
+// unverified run becomes correct or wrong once its input has a proven answer.
+// The log itself is never edited.
+func Rejudge(r Record, a inputs.Answers) Record {
+	if r.Verdict != Unverified || r.Answer == "" {
+		return r
+	}
+	v, exp, prov := Judge(r.Answer, a, r.Part)
+	if v != Unverified {
+		r.Verdict, r.Expected, r.ExpectedProvenance = v, exp, prov
+	}
+	return r
+}

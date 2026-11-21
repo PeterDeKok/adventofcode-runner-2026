@@ -1,0 +1,207 @@
+package runner
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+)
+
+const year, day = 2026, 4
+
+type fixture struct {
+	r       *Runner
+	store   inputs.Store
+	sample  inputs.Entry
+	input   inputs.Entry
+	puzzle  fakeaoc.Puzzle
+	content string
+}
+
+// newFixture stores an invented personal input and the invented sample (as a
+// suggestion) for day 4.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	st := inputs.Store{Root: dir}
+	fp := fakeaoc.Invented(day)
+	content := fp.Input("test-session")
+	in, err := st.Add(year, day, []byte(content), inputs.Answers{Kind: inputs.KindInput, Personal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := `<article class="day-desc"><h2>--- Day 4: x ---</h2>` + fp.Part1HTML + `</article><article class="day-desc"><h2>--- Part Two ---</h2>` + fp.Part2HTML + `</article>`
+	sm, err := st.Suggest(year, day, puzzle.Parse([]byte(page)).Samples(), "", time.Now())
+	if err != nil || len(sm) != 2 {
+		t.Fatalf("samples: %v %v", sm, err)
+	}
+	return &fixture{
+		r: &Runner{
+			Inputs: st, Runs: runs.Log{Root: dir}, Exec: executor.Native{}, Clock: clock.Real{},
+			DataDir: dir, Timeout: 2 * time.Minute,
+		},
+		store: st, sample: sm[0], input: in, puzzle: fp, content: content,
+	}
+}
+
+func examples(t *testing.T) map[string]string {
+	t.Helper()
+	root, _ := filepath.Abs(filepath.Join("..", "..", "examples"))
+	out := map[string]string{}
+	for _, name := range []string{"go-toml", "go-make", "node-toml", "node-make"} {
+		tool := strings.Split(name, "-")[0]
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Logf("skipping %s: %s not installed", name, tool)
+			continue
+		}
+		out[name] = filepath.Join(root, name)
+	}
+	if len(out) == 0 {
+		t.Skip("neither go nor node available")
+	}
+	return out
+}
+
+// Milestone 2 "done when" (part): a Go and a Node example repo run in both
+// contract forms.
+func TestExampleReposRunInBothForms(t *testing.T) {
+	for name, repo := range examples(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			if err := f.store.Confirm(f.sample, 1, "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			for part := 1; part <= 2; part++ {
+				out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: part, RepoDir: repo})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out.Blocked || len(out.Samples) != 1 || out.Samples[0].Verdict != runs.Correct {
+					t.Fatalf("part %d samples: %+v", part, out.Samples)
+				}
+				if len(out.Main) != 1 {
+					t.Fatalf("part %d: no personal run", part)
+				}
+				m := out.Main[0]
+				want := f.puzzle.Answer(f.content, part)
+				if m.Answer != want || m.Verdict != runs.Unverified {
+					t.Fatalf("part %d: %+v (want answer %s, unverified)", part, m, want)
+				}
+				if m.Metrics.WallNS == nil || m.Metrics.UserNS == nil || m.Metrics.PeakRSS == nil || m.Metrics.SelfNS == nil {
+					t.Fatalf("part %d metrics missing: %+v", part, m.Metrics)
+				}
+				if m.Executor == "" || m.Form == "" || m.MeasurementVersion != runs.MeasurementVersion {
+					t.Fatalf("part %d provenance missing: %+v", part, m)
+				}
+			}
+			// Once AoC accepted the answer, a new run is judged correct and the
+			// earlier unverified run re-judges as correct too.
+			want := f.puzzle.Answer(f.content, 1)
+			if err := f.store.Accept(f.input, 1, want, "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: repo})
+			if err != nil || out.Main[0].Verdict != runs.Correct {
+				t.Fatalf("after accept: %+v %v", out.Main, err)
+			}
+			all, _, _ := f.r.Runs.Read(year, day)
+			in, _ := f.store.Find(year, day, f.input.ID)
+			for _, rec := range all {
+				if rec.Personal && rec.Part == 1 && runs.Rejudge(rec, in.Answers).Verdict != runs.Correct {
+					t.Fatalf("rejudge: %+v", rec)
+				}
+			}
+		})
+	}
+}
+
+// Milestone 2 "done when" (part): a failing confirmed sample blocks the
+// personal run; a failing unconfirmed one only warns.
+func TestSampleGate(t *testing.T) {
+	repo := examples(t)["go-toml"]
+	if repo == "" {
+		t.Skip("go not available")
+	}
+	f := newFixture(t)
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: repo})
+	if err != nil || out.Blocked || len(out.Main) != 1 {
+		t.Fatalf("suggested sample must not gate: %+v %v", out, err)
+	}
+	if err := f.store.Confirm(f.sample, 1, "999", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Blocked || len(out.Main) != 0 || out.Samples[0].Verdict != runs.Wrong || !out.Samples[0].Gate {
+		t.Fatalf("confirmed failing sample did not block: %+v", out)
+	}
+	// Part 2's suggestion is unconfirmed and wrong: warns, runs anyway.
+	in, _ := f.store.Find(year, day, f.sample.ID)
+	if err := f.store.Update(in, func(a *inputs.Answers, _ bool) error {
+		a.P2.Value = "1"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 2, RepoDir: repo})
+	if out.Blocked || out.Unconfirmed != 1 || len(out.Main) != 1 {
+		t.Fatalf("unconfirmed sample should warn only: %+v", out)
+	}
+}
+
+func TestFailedVerdicts(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nrun = \"echo 1\"\n"), 0o644)
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if err != nil || out.Main[0].Verdict != runs.Failed || !strings.Contains(out.Main[0].Reason, "no executor declared") {
+		t.Fatalf("%+v %v", out.Main, err)
+	}
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nbuild = \"exit 1\"\nrun = \"echo 1\"\n"), 0o644)
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, SamplesOnly: true})
+	if len(out.Samples) != 1 || out.Samples[0].Verdict != runs.Failed || !strings.Contains(out.Samples[0].Reason, "build error") {
+		t.Fatalf("%+v", out.Samples)
+	}
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"sleep 5\"\n"), 0o644)
+	f.r.Timeout = 100 * time.Millisecond
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if out.Main[0].Verdict != runs.TimedOut {
+		t.Fatalf("%+v", out.Main)
+	}
+}
+
+func TestLintFindsCommittedInputs(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	f := newFixture(t)
+	repo := t.TempDir()
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	os.WriteFile(filepath.Join(repo, "data.txt"), []byte(f.content), 0o644)
+	os.WriteFile(filepath.Join(repo, "input.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(repo, "ok.go"), []byte("package x"), 0o644)
+	git("add", ".")
+	w := LintRepo(repo, f.r.DataDir)
+	if len(w) != 2 || !strings.Contains(strings.Join(w, "\n"), "data.txt: identical to a stored puzzle input") {
+		t.Fatalf("%q", w)
+	}
+}
