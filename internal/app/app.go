@@ -110,6 +110,9 @@ func Open(o Options) (*App, error) {
 		UpdateURL:   o.Getenv("AOC_UPDATE_URL"),
 		home:        o.Getenv("HOME"),
 	}
+	if p := o.Getenv("AOC_PERF_HELPER"); p != "" {
+		vm.PerfHelper = p
+	}
 	return a, nil
 }
 

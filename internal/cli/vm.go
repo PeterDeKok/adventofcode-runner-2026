@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
@@ -115,6 +116,18 @@ func init() {
 				},
 			},
 			{
+				Name: "perf-helper", Summary: "instruction counts on hosts that restrict perf: status and install steps for aoc-perf",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						if _, err := c.App(); err != nil {
+							return err
+						}
+						printPerfHelper(c)
+						return nil
+					}
+				},
+			},
+			{
 				Name: "status", Summary: "show the VM assets and whether this machine can run VMs",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					return func(args []string) error {
@@ -200,4 +213,46 @@ func ensureVM(c *Ctx, a *app.App) error {
 		return errors.New("no VM assets: build them with `make vm` (needs Docker)")
 	}
 	return fetchVM(c, a, "")
+}
+
+// printPerfHelper explains host-side instruction counting and the aoc-perf
+// helper. aoc never runs sudo itself: the owner runs the printed commands.
+func printPerfHelper(c *Ctx) {
+	level := "unknown"
+	if b, err := os.ReadFile(vm.ParanoidPath); err == nil {
+		level = strings.TrimSpace(string(b))
+	}
+	c.Printf("kernel.perf_event_paranoid: %s\n", level)
+	st := vm.PerfHelperStatus()
+	if st == "" {
+		c.Printf("aoc-perf:  %s, ready\n", vm.PerfHelper)
+	} else {
+		c.Printf("aoc-perf:  %s, %s\n", vm.PerfHelper, st)
+	}
+	c.Printf(`
+When a VM has no instruction counters of its own (hybrid Intel CPUs), aoc
+counts from the host. With perf_event_paranoid at 2 or lower it does so
+itself; above that (Ubuntu's default is 4) it asks aoc-perf, a small helper
+that holds only CAP_PERFMON and opens counters on aoc's own QEMU processes.
+aoc's self-update never touches it; aoc tells you when it needs a newer one.
+
+To install it, from a release archive (aoc-perf next to aoc) or a source
+build (make perf-helper, then bin/aoc-perf):
+
+  sudo install -D -o root -g root -m 0755 %[1]s %[2]s
+  sudo setcap cap_perfmon+ep %[2]s
+
+To remove it: sudo rm %[2]s
+`, helperSource(), vm.PerfHelper)
+}
+
+// helperSource guesses where the aoc-perf to install is.
+func helperSource() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "aoc-perf")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "./aoc-perf"
 }

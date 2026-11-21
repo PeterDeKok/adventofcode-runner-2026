@@ -60,6 +60,11 @@ tar -xzf "$tmp/$asset" -C "$tmp" aoc
 mkdir -p "$bin_dir"
 install -m 0755 "$tmp/aoc" "$bin_dir/aoc" 2>/dev/null || { cp "$tmp/aoc" "$bin_dir/aoc" && chmod 0755 "$bin_dir/aoc"; }
 echo "installed $("$bin_dir/aoc" version) to $bin_dir/aoc"
+# Linux archives carry aoc-perf, the optional counting helper. It is copied
+# next to aoc unprivileged; `aoc vm perf-helper` shows how to install it.
+if tar -xzf "$tmp/$asset" -C "$tmp" aoc-perf 2>/dev/null; then
+  install -m 0755 "$tmp/aoc-perf" "$bin_dir/aoc-perf" 2>/dev/null || { cp "$tmp/aoc-perf" "$bin_dir/aoc-perf" && chmod 0755 "$bin_dir/aoc-perf"; }
+fi
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "note: $bin_dir is not on your PATH; add it to your shell profile" ;;

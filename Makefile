@@ -16,7 +16,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.key
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
-.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross clean formats vm-agent vm test-vm
+.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm
 VM_ASSETS ?= $(HOME)/.cache/aoc/vm
 
 help: ## list targets
@@ -54,8 +54,9 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	  os=$${p%/*}; arch=$${p#*/}; d=$(DIST)/aoc_$${os}_$${arch}; \
 	  echo "build $$os/$$arch"; mkdir -p $$d; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '$(DIST_LDFLAGS)' -o $$d/aoc ./cmd/aoc || exit 1; \
-	  cp README.md $$d/; \
-	  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $$d -cf - aoc README.md | gzip -n > $$d.tar.gz; \
+	  cp README.md $$d/; files="aoc README.md"; \
+	  if [ $$os = linux ]; then CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '-s -w' -o $$d/aoc-perf ./cmd/aoc-perf || exit 1; files="$$files aoc-perf"; fi; \
+	  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $$d -cf - $$files | gzip -n > $$d.tar.gz; \
 	  rm -rf $$d; \
 	done
 	cp scripts/install.sh $(DIST)/install.sh
@@ -66,6 +67,10 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	cd $(DIST) && sha256sum *.tar.gz *.gz install.sh | sort -u -k2 > SHA256SUMS
 	$(GO) run ./cmd/aoc dev sign-release -key $(RELEASE_KEY) $(DIST)/SHA256SUMS
 	@echo "$(VERSION): $$(ls $(DIST) | tr '\n' ' ')"
+
+perf-helper: ## build aoc-perf (instruction counts on hosts that restrict perf) into bin/
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '-s -w' -o bin/aoc-perf ./cmd/aoc-perf
+	@echo "install it once: bin/aoc vm perf-helper"
 
 vm-agent: ## build the guest agent (linux/amd64, static) into bin/vm/aoc-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags '-s -w' -o bin/vm/aoc-agent ./cmd/aoc-agent

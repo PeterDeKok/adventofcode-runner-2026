@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/perfhelper"
 )
 
 // guestCounter counts, from the host, the user-mode instructions a VM's
@@ -22,94 +22,54 @@ import (
 // exclude_host leaves out QEMU's own work on those threads; exclude_kernel
 // leaves out the guest kernel, as the in-guest counter does.
 //
-// Opening a counter on another process needs kernel.perf_event_paranoid at 2
-// or lower (user-space-only counting of one's own processes); Ubuntu's
-// default is 4, which allows no unprivileged counting at all.
+// aoc opens the counters itself when kernel.perf_event_paranoid ≤ 2. Above
+// that (Ubuntu's default is 4) the aoc-perf helper opens them, if installed
+// with CAP_PERFMON; aoc itself never holds a capability.
 type guestCounter struct{ fds []int }
 
 // ParanoidPath is where the host's perf_event_paranoid level is read.
 var ParanoidPath = "/proc/sys/kernel/perf_event_paranoid"
 
-// errParanoid explains a refused counter.
-func errParanoid() error {
+// PerfHelper is the aoc-perf helper's path (AOC_PERF_HELPER overrides it).
+var PerfHelper = perfhelper.DefaultPath
+
+func openGuestCounter(qemuPid int) (*guestCounter, error) {
+	g, err := openDirect(qemuPid)
+	if !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EPERM) {
+		return g, err
+	}
+	fds, herr := perfhelper.Request(PerfHelper, qemuPid)
+	if herr == nil {
+		return &guestCounter{fds: fds}, nil
+	}
 	level := "unknown"
 	if b, err := os.ReadFile(ParanoidPath); err == nil {
 		level = strings.TrimSpace(string(b))
 	}
-	return fmt.Errorf("host-side counting needs kernel.perf_event_paranoid ≤ 2 (it is %s): sudo sysctl kernel.perf_event_paranoid=2", level)
+	why := herr.Error()
+	if st := perfhelper.Status(PerfHelper); st != "" {
+		why = "aoc-perf " + st
+	}
+	return nil, fmt.Errorf("host-side counting: kernel.perf_event_paranoid is %s and %s (see aoc vm perf-helper)", level, why)
 }
 
-func openGuestCounter(qemuPid int) (*guestCounter, error) {
-	tids, err := vcpuThreads(qemuPid)
+func openDirect(qemuPid int) (*guestCounter, error) {
+	tids, err := perfhelper.VCPUThreads(qemuPid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("host-side counting: %w", err)
 	}
 	g := &guestCounter{}
 	for _, tid := range tids {
-		for _, ext := range hostPMUs() {
-			attr := unix.PerfEventAttr{
-				Type:   unix.PERF_TYPE_HARDWARE,
-				Config: ext | unix.PERF_COUNT_HW_INSTRUCTIONS,
-				Size:   uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
-				Bits:   unix.PerfBitDisabled | unix.PerfBitExcludeKernel | unix.PerfBitExcludeHv | unix.PerfBitExcludeHost,
-			}
-			fd, err := unix.PerfEventOpen(&attr, tid, -1, -1, unix.PERF_FLAG_FD_CLOEXEC)
+		for _, ext := range perfhelper.PMUs() {
+			fd, err := perfhelper.OpenCounter(tid, ext)
 			if err != nil {
 				g.Close()
-				if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
-					return nil, errParanoid()
-				}
 				return nil, fmt.Errorf("host-side counting: %w", err)
 			}
 			g.fds = append(g.fds, fd)
 		}
 	}
 	return g, nil
-}
-
-// vcpuThreads lists QEMU's vCPU threads (named "CPU <n>/KVM").
-func vcpuThreads(pid int) ([]int, error) {
-	dirs, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))
-	if err != nil {
-		return nil, err
-	}
-	var tids []int
-	for _, d := range dirs {
-		comm, err := os.ReadFile(filepath.Join(d, "comm"))
-		if err != nil {
-			continue
-		}
-		c := strings.TrimSpace(string(comm))
-		if strings.HasPrefix(c, "CPU ") && strings.HasSuffix(c, "/KVM") {
-			if tid, err := strconv.Atoi(filepath.Base(d)); err == nil {
-				tids = append(tids, tid)
-			}
-		}
-	}
-	if len(tids) == 0 {
-		return nil, errors.New("host-side counting: no QEMU vCPU threads found")
-	}
-	return tids, nil
-}
-
-// hostPMUs returns the config extension for each host CPU PMU: the PMU type
-// in the upper bits on hybrid CPUs, else just the generic event.
-func hostPMUs() []uint64 {
-	var out []uint64
-	dirs, _ := filepath.Glob("/sys/bus/event_source/devices/cpu_*")
-	for _, d := range dirs {
-		b, err := os.ReadFile(filepath.Join(d, "type"))
-		if err != nil {
-			continue
-		}
-		if t, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32); err == nil {
-			out = append(out, t<<32)
-		}
-	}
-	if len(out) == 0 {
-		out = []uint64{0}
-	}
-	return out
 }
 
 func (g *guestCounter) start() {
@@ -142,3 +102,6 @@ func (g *guestCounter) Close() {
 	}
 	g.fds = nil
 }
+
+// PerfHelperStatus describes the aoc-perf helper ("" when it looks usable).
+func PerfHelperStatus() string { return perfhelper.Status(PerfHelper) }
