@@ -3,6 +3,7 @@ package inputs
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +88,52 @@ func TestSuggestConfirmReject(t *testing.T) {
 	all, _ = s.Samples(2026, 3)
 	if all[0].Answers.P2 != nil {
 		t.Fatal("reject failed")
+	}
+}
+
+// Review minor item: answers.toml is rewritten in place, so every change is
+// also appended to answers.jsonl; the last snapshot is answers.toml.
+func TestAnswersHistoryIsReplayable(t *testing.T) {
+	st := Store{Root: t.TempDir()}
+
+	es, err := st.Suggest(2026, 1, []puzzle.Sample{{Part: 1, Input: "1\n2\n", Answer: "3"}}, "http/x.html", now)
+	if err != nil || len(es) != 1 {
+		t.Fatal(es, err)
+	}
+	e := es[0]
+	if err := st.Confirm(e, 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Confirm(e, 1, "", now); err != nil { // no change: no snapshot
+		t.Fatal(err)
+	}
+	if err := st.Reject(e, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Confirm(e, 1, "4", now); err != nil {
+		t.Fatal(err)
+	}
+	h, issues, err := st.History(e)
+	if err != nil || len(issues) > 0 {
+		t.Fatal(issues, err)
+	}
+	var trail []string
+	for _, s := range h {
+		if s.Schema != HistorySchema || s.At.IsZero() {
+			t.Fatalf("bad snapshot %+v", s)
+		}
+		if p := s.Answers.P1; p != nil {
+			trail = append(trail, p.Provenance+":"+p.Value)
+		} else {
+			trail = append(trail, "-")
+		}
+	}
+	// Add (no answer yet), suggest, confirm, reject, confirm with a value.
+	if got, want := strings.Join(trail, " "), "- suggested:3 confirmed:3 - confirmed:4"; got != want {
+		t.Fatalf("history %q, want %q", got, want)
+	}
+	cur, _ := st.Find(2026, 1, e.ID)
+	if !reflect.DeepEqual(h[len(h)-1].Answers, cur.Answers) {
+		t.Fatalf("last snapshot %+v != answers.toml %+v", h[len(h)-1].Answers, cur.Answers)
 	}
 }

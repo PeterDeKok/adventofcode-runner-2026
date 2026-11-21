@@ -47,20 +47,20 @@ const (
 
 // Answers is answers.toml.
 type Answers struct {
-	Schema   int     `toml:"schema" doc:"format version"`
-	Kind     string  `toml:"kind" doc:"input | sample"`
-	Personal bool    `toml:"personal,omitempty" doc:"true for the user's own input, fetched by the gateway"`
-	Owner    string  `toml:"owner,omitempty" doc:"optional free-form label for who the input belongs to"`
-	P1       *Answer `toml:"p1,omitempty" doc:"part 1 answer, if known"`
-	P2       *Answer `toml:"p2,omitempty" doc:"part 2 answer, if known"`
+	Schema   int     `toml:"schema" json:"schema" doc:"format version"`
+	Kind     string  `toml:"kind" json:"kind" doc:"input | sample"`
+	Personal bool    `toml:"personal,omitempty" json:"personal,omitempty" doc:"true for the user's own input, fetched by the gateway"`
+	Owner    string  `toml:"owner,omitempty" json:"owner,omitempty" doc:"optional free-form label for who the input belongs to"`
+	P1       *Answer `toml:"p1,omitempty" json:"p1,omitempty" doc:"part 1 answer, if known"`
+	P2       *Answer `toml:"p2,omitempty" json:"p2,omitempty" doc:"part 2 answer, if known"`
 }
 
 // Answer is the expected answer for one part.
 type Answer struct {
-	Value      string `toml:"value" doc:"the answer, exactly as submitted or expected"`
-	Provenance string `toml:"provenance" doc:"accepted | attested (inputs); suggested | confirmed (samples)"`
-	At         string `toml:"at,omitempty" doc:"when the provenance was recorded (RFC 3339)"`
-	Source     string `toml:"source,omitempty" doc:"raw AoC response it came from, relative to the data dir"`
+	Value      string `toml:"value" json:"value" doc:"the answer, exactly as submitted or expected"`
+	Provenance string `toml:"provenance" json:"provenance" doc:"accepted | attested (inputs); suggested | confirmed (samples)"`
+	At         string `toml:"at,omitempty" json:"at,omitempty" doc:"when the provenance was recorded (RFC 3339)"`
+	Source     string `toml:"source,omitempty" json:"source,omitempty" doc:"raw AoC response it came from, relative to the data dir"`
 }
 
 // Proven reports whether a runs's output can be judged against this answer.
@@ -82,6 +82,32 @@ layout with kind = "sample" and only gate personal runs once confirmed. Hand-pla
 (e.g. shared privately by a teammate) are picked up as they are.`,
 		Example: Answers{},
 	})
+	formats.Register(formats.Format{
+		Name:     "answers-history",
+		Path:     "inputs/<year>/d<DD>/<sha256 of input.txt>/answers.jsonl (next to answers.toml)",
+		Encoding: "JSON Lines, append-only",
+		Schema:   HistorySchema,
+		Doc: `Every change to answers.toml, as a full snapshot of the new contents. answers.toml is the
+last snapshot, so sample confirmations and rejections, suggestions and accepted answers stay
+replayable even though answers.toml is rewritten in place. A hand edit of answers.toml shows
+up as the difference between one snapshot and the next.`,
+		Example: Snapshot{},
+	})
+}
+
+// HistorySchema is the current answers.jsonl schema.
+const HistorySchema = 1
+
+// Snapshot is one answers.jsonl line: answers.toml as it became at At.
+type Snapshot struct {
+	Schema  int       `json:"schema" doc:"format version"`
+	At      time.Time `json:"at" doc:"when answers.toml was written"`
+	Answers Answers   `json:"answers" doc:"the full new contents of answers.toml"`
+}
+
+// History returns an entry's answers.toml snapshots, oldest first.
+func (s Store) History(e Entry) ([]Snapshot, []store.Issue, error) {
+	return store.ReadJSONL[Snapshot](filepath.Join(e.Dir, "answers.jsonl"), HistorySchema)
 }
 
 // Part returns the answer for part 1 or 2.
@@ -193,6 +219,12 @@ func (s Store) Update(e Entry, fn func(a *Answers, exists bool) error) error {
 	}
 	if exists && string(before) == string(after) {
 		return nil
+	}
+	// History first: a crash between the two leaves a snapshot that
+	// answers.toml lacks, never a change the history lacks.
+	if err := store.AppendJSON(filepath.Join(e.Dir, "answers.jsonl"),
+		Snapshot{Schema: HistorySchema, At: time.Now().UTC(), Answers: a}); err != nil {
+		return err
 	}
 	return store.WriteFileAtomic(path, after)
 }
