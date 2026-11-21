@@ -427,6 +427,9 @@ func (g *Gateway) do(ctx context.Context, kind string, year, day int, method, pa
 	if serr != nil {
 		return r, serr
 	}
+	if err := g.noteAuth(m, cookie, data); err != nil {
+		return r, err
+	}
 	if status != http.StatusOK {
 		return r, fmt.Errorf("gateway: %s %s: HTTP %d: %s", method, u.String(), status, snippet(data))
 	}

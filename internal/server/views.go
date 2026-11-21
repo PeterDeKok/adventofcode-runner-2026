@@ -52,7 +52,7 @@ type dayTile struct {
 }
 
 type readyView struct {
-	Cookie    string          `json:"cookie"` // stored | missing | test | error
+	Cookie    string          `json:"cookie"` // stored | rejected | missing | test | error
 	Contact   bool            `json:"contact"`
 	Contract  string          `json:"contract"` // aoc.toml | Makefile | missing
 	Repo      string          `json:"repo"`
@@ -110,6 +110,9 @@ func (s *Server) ready() readyView {
 		rv.Cookie = "error"
 	default:
 		rv.Cookie = "stored"
+	}
+	if _, ok, _ := a.Cache().AuthRejection(); ok {
+		rv.Cookie = "rejected" // auto-fetch is paused until `aoc cookie set`
 	}
 	home, _ := os.UserHomeDir()
 	rv.Repo = a.Config.RepoDir("", home)

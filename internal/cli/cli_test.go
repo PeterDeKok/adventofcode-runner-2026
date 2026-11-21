@@ -208,3 +208,28 @@ func TestSplitAndComplete(t *testing.T) {
 		t.Fatal("hidden command completed")
 	}
 }
+
+// Review item 2: a rejected cookie is reported by `fetch` and `status`, and
+// `aoc cookie set` clears the pause.
+func TestRejectedCookieIsReportedAndClearedByCookieSet(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(time.Minute))
+	h.srv.Sessions = map[string]fakeaoc.Member{}
+	_, e, code := h.run("fetch", "1")
+	if code == 0 || !strings.Contains(e, "rejected the session cookie") {
+		t.Fatalf("fetch: %d %s", code, e)
+	}
+	o, _, _ := h.run("status")
+	if !strings.Contains(o, "auto-fetch paused") {
+		t.Fatalf("status does not show the pause:\n%s", o)
+	}
+	var out, errb bytes.Buffer
+	if Run(context.Background(), Env{
+		Stdin: strings.NewReader("new-cookie\n"), Stdout: &out, Stderr: &errb,
+		Getenv: func(k string) string { return h.env[k] },
+	}, []string{"cookie", "set"}) != 0 {
+		t.Fatal(errb.String())
+	}
+	if o, _, _ := h.run("status"); strings.Contains(o, "auto-fetch paused") {
+		t.Fatalf("cookie set did not clear the pause:\n%s", o)
+	}
+}

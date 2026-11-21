@@ -278,13 +278,15 @@ export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: No
     <section className="card">
       <div className="title">-- ready check --</div>
       <div className="kv">
-        <div><span>session cookie</span>{r.cookie === "test" ? <span className="warn">fake (test mode)</span> : ok(r.cookie === "stored", "stored", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
+        <div><span>session cookie</span>{r.cookie === "test" ? <span className="warn">fake (test mode)</span>
+          : r.cookie === "rejected" ? <span className="bad">rejected (expired?): aoc cookie set</span>
+          : ok(r.cookie === "stored", "stored", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
         <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
         <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>
         {Object.entries(r.executors).map(([n, has]) => (
           <div key={n}><span>executor {n}</span>{ok(has, "ready", "not installed")}</div>
         ))}
-        <div><span>auto-fetch</span>{ok(props.autoFetch, "on", "off")}</div>
+        <div><span>auto-fetch</span>{r.cookie === "rejected" ? <span className="bad">paused</span> : ok(props.autoFetch, "on", "off")}</div>
         <div><span>notifications</span>{props.notify === "granted" ? <span className="ok">on</span>
           : props.notify === "unsupported" ? <span className="muted">unsupported</span>
           : <button className="link-btn" onClick={props.onNotify}>[enable]</button>}</div>

@@ -143,16 +143,23 @@ func TestDayGoesFromLockedToCachedWithoutUserAction(t *testing.T) {
 	}
 }
 
-func TestCatchUpAfterDowntimeAndRetryOnFailure(t *testing.T) {
+// After downtime every unlocked day is caught up. A rejected cookie pauses
+// auto-fetch until a manual request (`aoc fetch`) succeeds.
+func TestCatchUpAfterDowntimeAndManualRetry(t *testing.T) {
 	// No throttle here: Tick is called synchronously, and the throttle waits on
 	// the fake clock.
 	r := newRig(t, calendar.Unlock(2026, 3).Add(time.Hour), 0)
 	r.srv.Sessions = map[string]fakeaoc.Member{} // input fetch fails: not logged in
-	next := r.w.Tick(context.Background())
-	if want := r.clk.Now().Add(r.w.Retry); next.After(want) {
-		t.Fatalf("no retry scheduled: next %v", next)
+	r.w.Tick(context.Background())
+	n := len(r.srv.Requests())
+	r.w.Tick(context.Background())
+	if len(r.srv.Requests()) != n {
+		t.Fatal("auto-fetch kept going after the cookie was rejected")
 	}
 	r.srv.Sessions = map[string]fakeaoc.Member{gateway.DefaultTestCookie: {ID: 1}}
+	if _, _, err := r.gw.Input(context.Background(), 2026, 1); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- r.w.Run(ctx) }()

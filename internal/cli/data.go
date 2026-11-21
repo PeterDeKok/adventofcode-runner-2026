@@ -207,6 +207,10 @@ func init() {
 						if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
 							return err
 						}
+						// A new cookie resumes auto-fetch paused on a rejected one.
+						if err := a.Cache().ClearAuth(); err != nil {
+							return err
+						}
 						c.Printf("session cookie stored in %s\n", a.Config.SecretsDir())
 						return nil
 					}
@@ -228,6 +232,10 @@ func init() {
 							return err
 						default:
 							c.Printf("session cookie stored\n")
+							if st, ok, _ := a.Cache().AuthRejection(); ok {
+								c.Printf("but adventofcode.com rejected it at %s (expired?); auto-fetch is paused until `aoc cookie set`\n",
+									st.RejectedAt.Local().Format(time.DateTime))
+							}
 						}
 						if a.Config.Profile.Contact == "" {
 							c.Printf("warning: no `contact` in %s; the gateway will not contact adventofcode.com\n", a.Config.ProfilePath())
@@ -387,7 +395,14 @@ func status(c *Ctx) error {
 		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", d, state, story, input, samples, stars)
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if st, ok, _ := cache.AuthRejection(); ok {
+		c.Printf("\nauto-fetch paused: adventofcode.com rejected the session cookie at %s (expired?); run `aoc cookie set`\n",
+			st.RejectedAt.Local().Format(time.DateTime))
+	}
+	return nil
 }
 
 func countdown(d time.Duration) string {

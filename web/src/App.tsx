@@ -252,7 +252,9 @@ export function App(props: { token: string }) {
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
         <span>day {pad2(day)} · {locked ? "locked" : `part ${curPart}`}</span>
-        <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
+        <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
+          ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
+          : next ? `auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
         {busy && <span className="warn">working…</span>}
         <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
       </footer>

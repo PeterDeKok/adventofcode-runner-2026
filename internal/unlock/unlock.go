@@ -29,12 +29,17 @@ type Watcher struct {
 	Submissions submissions.Log
 	Log         *slog.Logger
 
-	Delay time.Duration // after unlock before fetching (default 5s)
-	Retry time.Duration // after a failed fetch (default 1m)
-	Poll  time.Duration // local re-check interval, no network involved (default 1m)
+	Delay    time.Duration // after unlock before fetching (default 5s)
+	Retry    time.Duration // first retry after a failed fetch, doubling per failure (default 1m)
+	MaxRetry time.Duration // cap on the retry delay (default 30m)
+	Poll     time.Duration // local re-check interval, no network involved (default 1m)
 
 	// OnChange, if set, is called after new data for a day was stored.
 	OnChange func(day int)
+
+	fails   map[int]int       // consecutive failures per day
+	retryAt map[int]time.Time // no request for that day before this time
+	paused  bool              // auto-fetch paused on a rejected cookie (logged once)
 }
 
 func (w *Watcher) defaults() {
@@ -44,8 +49,14 @@ func (w *Watcher) defaults() {
 	if w.Retry == 0 {
 		w.Retry = time.Minute
 	}
+	if w.MaxRetry == 0 {
+		w.MaxRetry = 30 * time.Minute
+	}
 	if w.Poll == 0 {
 		w.Poll = time.Minute
+	}
+	if w.fails == nil {
+		w.fails, w.retryAt = map[int]int{}, map[int]time.Time{}
 	}
 	if w.Log == nil {
 		w.Log = slog.New(slog.DiscardHandler)
@@ -150,10 +161,29 @@ func (w *Watcher) suggest(page gateway.Response) (int, error) {
 
 // Tick syncs every day whose unlock (plus Delay) has passed and returns when
 // it wants to run again.
+//
+// A day whose fetch failed is retried with exponential backoff (Retry,
+// doubling, capped at MaxRetry). When adventofcode.com rejects the session
+// cookie, fetching stops for every day until the cookie changes or a manual
+// request succeeds; only local checks continue, every Poll.
 func (w *Watcher) Tick(ctx context.Context) time.Time {
 	w.defaults()
 	now := w.Clock.Now()
 	next := now.Add(w.Poll)
+	if st, bad := w.Gateway.AuthRejected(); bad {
+		if !w.paused {
+			w.Log.Error("auto-fetch paused: adventofcode.com rejected the session cookie; run `aoc cookie set`",
+				"year", w.Year, "rejected_at", st.RejectedAt)
+			w.paused = true
+		}
+		return next
+	}
+	if w.paused {
+		w.Log.Info("auto-fetch resumed", "year", w.Year)
+		w.paused = false
+		clear(w.fails)
+		clear(w.retryAt)
+	}
 	for d := 1; d <= w.Calendar.DaysIn(w.Year); d++ {
 		due := calendar.Unlock(w.Year, d).Add(w.Delay)
 		if now.Before(due) {
@@ -162,21 +192,40 @@ func (w *Watcher) Tick(ctx context.Context) time.Time {
 			}
 			break // later days unlock later still
 		}
+		if at, ok := w.retryAt[d]; ok && now.Before(at) {
+			if at.Before(next) {
+				next = at
+			}
+			continue
+		}
 		res, err := w.Sync(ctx, d)
 		if err != nil {
 			if ctx.Err() != nil {
 				return next
 			}
-			lvl := slog.LevelWarn
-			if errors.Is(err, gateway.ErrNoCookie) || errors.Is(err, gateway.ErrNoContact) {
-				lvl = slog.LevelError
+			switch {
+			case errors.Is(err, gateway.ErrAuth):
+				w.Log.Error("auto-fetch paused: adventofcode.com rejected the session cookie; run `aoc cookie set`",
+					"year", w.Year, "day", d, "err", err)
+				w.paused = true
+				return w.Clock.Now().Add(w.Poll)
+			case errors.Is(err, gateway.ErrNoCookie) || errors.Is(err, gateway.ErrNoContact):
+				// Local configuration problem: no request was sent, so keep
+				// checking every Poll and pick up the fix promptly.
+				w.Log.Error("fetch failed", "year", w.Year, "day", d, "err", err)
+				return next
 			}
-			w.Log.Log(ctx, lvl, "fetch failed; will retry", "year", w.Year, "day", d, "err", err)
-			if r := w.Clock.Now().Add(w.Retry); r.Before(next) {
-				next = r
+			w.fails[d]++
+			delay := w.backoff(w.fails[d])
+			w.retryAt[d] = w.Clock.Now().Add(delay)
+			w.Log.Warn("fetch failed; will retry", "year", w.Year, "day", d, "in", delay, "failures", w.fails[d], "err", err)
+			if w.retryAt[d].Before(next) {
+				next = w.retryAt[d]
 			}
 			continue
 		}
+		delete(w.fails, d)
+		delete(w.retryAt, d)
 		if res.changed() {
 			w.Log.Info("fetched", "year", w.Year, "day", d, "story", res.FetchedStory,
 				"input", res.FetchedInput, "part2", res.RefreshedStory, "samples", res.Samples)
@@ -186,6 +235,15 @@ func (w *Watcher) Tick(ctx context.Context) time.Time {
 		}
 	}
 	return next
+}
+
+// backoff is the delay after n consecutive failures.
+func (w *Watcher) backoff(n int) time.Duration {
+	d := w.Retry
+	for i := 1; i < n && d < w.MaxRetry; i++ {
+		d *= 2
+	}
+	return min(d, w.MaxRetry)
 }
 
 // Run ticks until ctx is done.
