@@ -236,8 +236,8 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 	if !gate.OK() {
 		r.Bench = "non-canonical: " + gate.Failures()
 	}
-	if !sess.Hello.Perf && r.MetricsNote == "" {
-		r.MetricsNote = sess.Hello.PerfErr
+	if sess.Counting != "guest" && r.MetricsNote == "" {
+		r.MetricsNote = sess.CountNote
 	}
 	return r, nil
 }

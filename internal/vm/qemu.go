@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -50,6 +51,12 @@ type Session struct {
 	stderr  bytes.Buffer
 	exited  chan struct{}
 	console string
+
+	// Instruction counting: "guest" (the VM's own PMU), "host" (counted
+	// from the host, see guestCounter) or "" (none; CountNote says why).
+	Counting  string
+	CountNote string
+	host      *guestCounter
 }
 
 // Start boots a VM and waits for the agent's hello.
@@ -94,6 +101,7 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	args := []string{
 		"-machine", "q35,accel=kvm", "-cpu", o.cpu, "-smp", strconv.Itoa(o.CPUs), "-m", strconv.Itoa(o.MemoryMB),
 		"-nodefaults", "-no-user-config", "-nographic", "-no-reboot",
+		"-name", "aoc,debug-threads=on", // names vCPU threads "CPU n/KVM" (host-side counting)
 		"-serial", "file:" + s.console,
 		"-kernel", kernel,
 		"-drive", "file=" + image + ",if=none,id=root,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=root",
@@ -174,7 +182,42 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	if s.Hello.Protocol != agent.Version {
 		return fail(fmt.Errorf("agent protocol %d, host %d: rebuild the VM images", s.Hello.Protocol, agent.Version))
 	}
+	if s.Hello.Perf {
+		s.Counting = "guest"
+	} else if err := s.countFromHost(ctx); err != nil {
+		s.CountNote = s.Hello.PerfErr + "; " + err.Error()
+	} else {
+		s.Counting = "host"
+		s.CountNote = HostCountingNote
+	}
 	return s, nil
+}
+
+// HostCountingNote labels instruction counts taken from the host.
+const HostCountingNote = "instructions counted from the host: all guest user space during the phase, including the agent's small share"
+
+// countFromHost sets up host-side counting and checks it sees a probe phase.
+func (s *Session) countFromHost(ctx context.Context) error {
+	g, err := openGuestCounter(s.cmd.Process.Pid)
+	if err != nil {
+		return err
+	}
+	g.start()
+	_, _, err = s.Exec(ctx, agent.Exec{Command: "true", Dir: "/"})
+	n, serr := g.stop()
+	switch {
+	case err != nil:
+		g.Close()
+		return fmt.Errorf("host-side counting probe: %w", err)
+	case serr != nil:
+		g.Close()
+		return serr
+	case n == 0:
+		g.Close()
+		return errors.New("host-side counting read zero")
+	}
+	s.host = g
+	return nil
 }
 
 // why summarises a failure from QEMU's stderr and the console log.
@@ -248,10 +291,19 @@ func (s *Session) Exec(ctx context.Context, x agent.Exec) (agent.Result, time.Du
 	var r agent.Result
 	var start time.Time
 	err := s.call(ctx, func() error {
+		if s.host != nil {
+			s.host.start()
+		}
 		start = time.Now()
 		return s.conn.Send(agent.Msg{Kind: "exec", Exec: &x})
 	}, func() error {
 		m, err := s.conn.Recv()
+		if s.host != nil {
+			n, cerr := s.host.stop()
+			if err == nil && cerr == nil && m.Result != nil && m.Result.Instructions == nil {
+				m.Result.Instructions = &n
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -267,6 +319,9 @@ func (s *Session) Exec(ctx context.Context, x agent.Exec) (agent.Result, time.Du
 // Close shuts the VM down (cleanly if it answers) and removes its files.
 func (s *Session) Close() error {
 	defer os.RemoveAll(s.dir)
+	if s.host != nil {
+		defer s.host.Close()
+	}
 	if s.conn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		s.call(ctx, func() error { return s.conn.Send(agent.Msg{Kind: "shutdown"}) }, s.expectOK)

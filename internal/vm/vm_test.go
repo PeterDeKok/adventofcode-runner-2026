@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,8 +55,8 @@ func TestBootAndExec(t *testing.T) {
 	if r.PeakMemory == nil || *r.PeakMemory == 0 || r.UserNS == nil {
 		t.Fatalf("metrics: %+v", r)
 	}
-	if s.Hello.Perf != (r.Instructions != nil) {
-		t.Fatalf("instructions %v with perf %v", r.Instructions, s.Hello.Perf)
+	if (s.Counting != "") != (r.Instructions != nil) {
+		t.Fatalf("instructions %v with counting %q (%s)", r.Instructions, s.Counting, s.CountNote)
 	}
 }
 
@@ -85,7 +86,49 @@ func TestNoPMUInVM(t *testing.T) {
 	if err != nil || r.ExitCode != 0 || string(r.Stdout) != "ok\n" {
 		t.Fatalf("exec: %+v %v", r, err)
 	}
-	if r.Instructions != nil || r.PeakMemory == nil {
+	if r.PeakMemory == nil {
 		t.Fatalf("metrics: %+v", r)
+	}
+	// Without a PMU in the VM, counts come from the host when the host
+	// allows it, and are missing with the reason otherwise.
+	t.Logf("counting %q: %s", s.Counting, s.CountNote)
+	switch s.Counting {
+	case "host":
+		if r.Instructions == nil || *r.Instructions <= 0 {
+			t.Fatalf("host counting gave %v", r.Instructions)
+		}
+	case "":
+		if r.Instructions != nil || !strings.Contains(s.CountNote, "no virtual PMU") || !strings.Contains(s.CountNote, "host-side counting") {
+			t.Fatalf("no counting: %v %q", r.Instructions, s.CountNote)
+		}
+	default:
+		t.Fatalf("counting %q in a VM without a PMU", s.Counting)
+	}
+}
+
+// Host-side counts follow the work done in the guest: ten times the loop,
+// roughly ten times the instructions (the agent's share is small).
+func TestHostCountingInVMScalesWithWork(t *testing.T) {
+	dir := assetsDir(t)
+	ctx := context.Background()
+	s, err := Start(ctx, SessionOptions{Assets: dir, Executor: "node", CPUs: 2, MemoryMB: 1024, cpu: "host,pmu=off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.Counting != "host" {
+		t.Skipf("host-side counting unavailable: %s", s.CountNote)
+	}
+	count := func(n int) int64 {
+		r, _, err := s.Exec(ctx, agent.Exec{Command: fmt.Sprintf("node -e 'let x=0; for (let i=0;i<%d;i++) x+=i; console.log(x>0)'", n), Dir: "/work"})
+		if err != nil || r.ExitCode != 0 || r.Instructions == nil {
+			t.Fatalf("exec: %+v %v", r, err)
+		}
+		return *r.Instructions
+	}
+	small, big := count(10_000_000), count(100_000_000)
+	t.Logf("10M iterations: %d instructions; 100M: %d", small, big)
+	if big < 5*small {
+		t.Fatalf("counts do not follow the work: %d vs %d", small, big)
 	}
 }
