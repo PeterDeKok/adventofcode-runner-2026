@@ -3,8 +3,8 @@ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev libssl-dev curl xz-utils ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-ARG KVER=6.6.162
-ARG KSHA256=4aa89f3652fc131e5d39990f3bcd4b9e131028af3f315dbe83f3a8557dc06f06
+ARG KVER=6.18.64
+ARG KSHA256=020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562
 RUN curl -fsSLo /linux.tar.xz "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.xz" \
  && echo "${KSHA256}  /linux.tar.xz" | sha256sum -c - \
  && tar -xJf /linux.tar.xz -C / && mv "/linux-${KVER}" /linux && rm /linux.tar.xz

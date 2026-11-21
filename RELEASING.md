@@ -30,6 +30,7 @@ key), then sign with the new key and remove the old line.
 On Linux with Go and Node, from a clean, committed tree:
 
 ```sh
+bin/aoc vm kernel-check          # the guest kernel must be the newest LTS (else bump, make vm, make test-vm)
 make check                       # gofmt, vet, race tests, fresh-clone build
 git tag -s v0.1.0 -m v0.1.0      # signed tag; the version comes from git describe
 make dist                        # refuses a dirty tree

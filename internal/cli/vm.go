@@ -82,6 +82,27 @@ func init() {
 				},
 			},
 			{
+				Name: "kernel-check", Summary: "compare the pinned guest kernel with kernel.org's newest LTS", Hidden: true,
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						pv, _, err := vm.PinnedKernel()
+						if err != nil {
+							return err
+						}
+						lv, lsha, err := vm.LatestLTS(c)
+						if err != nil {
+							return err
+						}
+						if pv == lv {
+							c.Printf("kernel %s is the newest LTS\n", pv)
+							return nil
+						}
+						c.Printf("pinned %s, newest LTS %s: update internal/vm/files/kernel/Dockerfile to\n  ARG KVER=%s\n  ARG KSHA256=%s\nthen make vm && make test-vm\n", pv, lv, lv, lsha)
+						return errors.New("the guest kernel is not the newest LTS")
+					}
+				},
+			},
+			{
 				Name: "proxy-pipe", Summary: "internal: connect stdin/stdout to a build VM's proxy socket (QEMU runs this)", Hidden: true,
 				Usage: "SOCKET",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {

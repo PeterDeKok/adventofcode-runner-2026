@@ -40,7 +40,7 @@ func TestBootAndExec(t *testing.T) {
 	}
 	defer s.Close()
 	t.Logf("boot %v; %+v", time.Since(start), s.Hello)
-	if s.Hello.Kernel != "6.6.162" || s.Hello.CPUs != 2 || (!s.Hello.Perf && s.Hello.PerfErr == "") {
+	if s.Hello.Kernel != pinnedKernel(t) || s.Hello.CPUs != 2 || (!s.Hello.Perf && s.Hello.PerfErr == "") {
 		t.Fatalf("hello: %+v", s.Hello)
 	}
 	r, _, err := s.Exec(ctx, agent.Exec{Command: "node --version; touch /usr/x 2>&1 || echo ro; echo ok > /work/w && cat /work/w", Dir: "/work"})
@@ -57,4 +57,12 @@ func TestBootAndExec(t *testing.T) {
 	if s.Hello.Perf != (r.Instructions != nil) {
 		t.Fatalf("instructions %v with perf %v", r.Instructions, s.Hello.Perf)
 	}
+}
+
+func pinnedKernel(t *testing.T) string {
+	v, _, err := PinnedKernel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
