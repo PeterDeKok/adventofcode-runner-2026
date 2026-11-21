@@ -28,6 +28,17 @@ type Spec struct {
 	// Env adds variables chosen by the tool for this phase (e.g. the sample
 	// file for aoc test), as KEY=VALUE. Never AOC_* and never credentials.
 	Env []string
+	// Phase is "build" or "run". BuildKey ties a run to the build it uses.
+	Phase, BuildKey string
+	// Input is the host path of the input file a run reads. Native runs use
+	// it in place; a VM gets a copy at its GuestInput path.
+	Input string
+}
+
+// GuestPaths is implemented by executors that run code elsewhere (VMs): the
+// command line must name the input by the guest's path.
+type GuestPaths interface {
+	GuestInput() string
 }
 
 // Result of one phase. Metrics that are unavailable are zero and flagged.
@@ -41,7 +52,13 @@ type Result struct {
 	Wall, User, Sys time.Duration
 	PeakRSS         int64 // bytes; 0 if unavailable
 	Self            time.Duration
-	HasSelf         bool // the solution reported its own timing
+	HasSelf         bool   // the solution reported its own timing
+	Instructions    *int64 // user-space instructions (VM executors with a working PMU)
+	// MetricsNote says why a metric is missing, when that is worth showing.
+	MetricsNote string
+	// Bench is "canonical" when a VM run passed the benchmark gate, else
+	// "non-canonical: <why>"; empty for native runs.
+	Bench string
 }
 
 // Executor runs phases.

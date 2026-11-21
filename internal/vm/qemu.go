@@ -1,0 +1,287 @@
+package vm
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+)
+
+// Guest network addresses of QEMU's user-mode network. The build VM's only
+// route out is the proxy at ProxyAddr, forwarded to the host.
+const (
+	guestIP   = "10.0.2.15"
+	gatewayIP = "10.0.2.2"
+	ProxyAddr = "10.0.2.100:3128"
+)
+
+// SessionOptions describe one VM.
+type SessionOptions struct {
+	Assets    string // assets directory
+	Executor  string
+	CPUs      int
+	MemoryMB  int
+	CacheDisk string   // writable dependency cache (build VM), "" for none
+	ProxyCmd  []string // network: command QEMU runs per proxied connection; nil: no network device
+	Boot      time.Duration
+	Pin       []int // host CPUs for QEMU (taskset); nil: unpinned
+}
+
+// Session is a running VM with its agent connection.
+type Session struct {
+	Hello   agent.Hello
+	cmd     *exec.Cmd
+	conn    *agent.Conn
+	sock    net.Conn
+	dir     string
+	stderr  bytes.Buffer
+	exited  chan struct{}
+	console string
+}
+
+// Start boots a VM and waits for the agent's hello.
+func Start(ctx context.Context, o SessionOptions) (*Session, error) {
+	if o.CPUs <= 0 {
+		o.CPUs = 2
+	}
+	if o.MemoryMB <= 0 {
+		o.MemoryMB = 2048
+	}
+	if o.Boot <= 0 {
+		o.Boot = 60 * time.Second
+	}
+	kernel := filepath.Join(o.Assets, "kernel", "bzImage")
+	image := filepath.Join(o.Assets, "images", o.Executor+".ext4")
+	for _, p := range []string{kernel, image} {
+		if _, err := os.Stat(p); err != nil {
+			return nil, fmt.Errorf("VM assets incomplete (%v): run `aoc vm build`, or use a release", err)
+		}
+	}
+	dir, err := os.MkdirTemp("", "aoc-vm-")
+	if err != nil {
+		return nil, err
+	}
+	s := &Session{dir: dir, exited: make(chan struct{}), console: filepath.Join(dir, "console.log")}
+	fail := func(err error) (*Session, error) {
+		s.kill()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	sockPath := filepath.Join(dir, "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return fail(err)
+	}
+	defer ln.Close()
+
+	cmdline := []string{"console=ttyS0", "root=/dev/vda", "ro", "rootfstype=ext4", "init=/aoc/agent", "quiet", "panic=-1", "random.trust_cpu=on"}
+	args := []string{
+		"-machine", "q35,accel=kvm", "-cpu", "host", "-smp", strconv.Itoa(o.CPUs), "-m", strconv.Itoa(o.MemoryMB),
+		"-nodefaults", "-no-user-config", "-nographic", "-no-reboot",
+		"-serial", "file:" + s.console,
+		"-kernel", kernel,
+		"-drive", "file=" + image + ",if=none,id=root,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=root",
+		"-device", "virtio-rng-pci",
+		"-device", "virtio-serial-pci,id=vs",
+		"-chardev", "socket,id=agent,path=" + sockPath,
+		"-device", "virtserialport,bus=vs.0,chardev=agent,name=aoc",
+	}
+	if o.CacheDisk != "" {
+		args = append(args, "-drive", "file="+o.CacheDisk+",if=none,id=cache,format=raw", "-device", "virtio-blk-pci,drive=cache")
+	}
+	if o.ProxyCmd != nil {
+		quoted := make([]string, len(o.ProxyCmd))
+		for i, a := range o.ProxyCmd {
+			quoted[i] = contract.ShellQuote(a)
+		}
+		// restrict=on: the guest can reach nothing but the guestfwd target.
+		args = append(args,
+			"-netdev", "user,id=n0,restrict=on,net=10.0.2.0/24,host="+gatewayIP+",guestfwd=tcp:"+ProxyAddr+"-cmd:"+strings.Join(quoted, " "),
+			"-device", "virtio-net-pci,netdev=n0")
+		cmdline = append(cmdline, "ip="+guestIP+"::"+gatewayIP+":255.255.255.0::eth0:off")
+	} else {
+		args = append(args, "-nic", "none")
+	}
+	args = append(args, "-append", strings.Join(cmdline, " "))
+
+	bin := QEMU
+	if len(o.Pin) > 0 {
+		args = append([]string{"-c", intsString(o.Pin), QEMU}, args...)
+		bin = "taskset"
+	}
+	s.cmd = exec.Command(bin, args...)
+	s.cmd.Stdout, s.cmd.Stderr = io.Discard, &s.stderr
+	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if err := s.cmd.Start(); err != nil {
+		return fail(fmt.Errorf("starting %s: %w", QEMU, err))
+	}
+	go func() { s.cmd.Wait(); close(s.exited) }()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			accepted <- c
+		}
+	}()
+	boot, cancel := context.WithTimeout(ctx, o.Boot)
+	defer cancel()
+	select {
+	case s.sock = <-accepted:
+	case <-s.exited:
+		return fail(fmt.Errorf("qemu exited: %s", s.why()))
+	case <-boot.Done():
+		return fail(fmt.Errorf("VM did not start: %w; %s", boot.Err(), s.why()))
+	}
+	s.conn = agent.NewConn(s.sock)
+	hello := make(chan error, 1)
+	go func() {
+		m, err := s.conn.Recv()
+		if err == nil && (m.Kind != "hello" || m.Hello == nil) {
+			err = fmt.Errorf("agent: unexpected %q", m.Kind)
+		}
+		if err == nil {
+			s.Hello = *m.Hello
+		}
+		hello <- err
+	}()
+	select {
+	case err := <-hello:
+		if err != nil {
+			return fail(fmt.Errorf("agent: %w; %s", err, s.why()))
+		}
+	case <-s.exited:
+		return fail(fmt.Errorf("VM stopped while booting: %s", s.why()))
+	case <-boot.Done():
+		return fail(fmt.Errorf("agent did not answer: %w; %s", boot.Err(), s.why()))
+	}
+	if s.Hello.Protocol != agent.Version {
+		return fail(fmt.Errorf("agent protocol %d, host %d: rebuild the VM images", s.Hello.Protocol, agent.Version))
+	}
+	return s, nil
+}
+
+// why summarises a failure from QEMU's stderr and the console log.
+func (s *Session) why() string {
+	msg := strings.TrimSpace(s.stderr.String())
+	if b, err := os.ReadFile(s.console); err == nil && len(b) > 0 {
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		if len(lines) > 5 {
+			lines = lines[len(lines)-5:]
+		}
+		msg += " | console: " + strings.Join(lines, " / ")
+	}
+	if msg == "" {
+		return "no output"
+	}
+	return msg
+}
+
+// call sends a request and waits for one control reply, failing if the VM
+// dies or ctx ends (which kills the VM).
+func (s *Session) call(ctx context.Context, send func() error, reply func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		if err := send(); err != nil {
+			done <- err
+			return
+		}
+		done <- reply()
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-s.exited:
+		return fmt.Errorf("VM stopped: %s", s.why())
+	case <-ctx.Done():
+		s.kill()
+		return ctx.Err()
+	}
+}
+
+func (s *Session) expectOK() error {
+	m, err := s.conn.Recv()
+	if err != nil {
+		return err
+	}
+	if m.Kind != "ok" {
+		return fmt.Errorf("agent: %s %s", m.Kind, m.Error)
+	}
+	return nil
+}
+
+// PutRaw sends a tar stream to be unpacked under dir.
+func (s *Session) PutRaw(ctx context.Context, dir string, tarStream io.Reader) error {
+	return s.call(ctx, func() error {
+		if err := s.conn.Send(agent.Msg{Kind: "put", Dir: dir}); err != nil {
+			return err
+		}
+		return s.conn.SendRaw(tarStream)
+	}, s.expectOK)
+}
+
+// Get receives dir as a tar stream.
+func (s *Session) Get(ctx context.Context, dir string, w io.Writer) error {
+	return s.call(ctx, func() error { return s.conn.Send(agent.Msg{Kind: "get", Dir: dir}) },
+		func() error { return s.conn.RecvTreeRaw(w) })
+}
+
+// Exec runs one phase and returns its result and the host-measured wall time
+// of the phase (request sent to result received).
+func (s *Session) Exec(ctx context.Context, x agent.Exec) (agent.Result, time.Duration, error) {
+	var r agent.Result
+	var start time.Time
+	err := s.call(ctx, func() error {
+		start = time.Now()
+		return s.conn.Send(agent.Msg{Kind: "exec", Exec: &x})
+	}, func() error {
+		m, err := s.conn.Recv()
+		if err != nil {
+			return err
+		}
+		if m.Kind != "result" || m.Result == nil {
+			return fmt.Errorf("agent: %s %s", m.Kind, m.Error)
+		}
+		r = *m.Result
+		return nil
+	})
+	return r, time.Since(start), err
+}
+
+// Close shuts the VM down (cleanly if it answers) and removes its files.
+func (s *Session) Close() error {
+	defer os.RemoveAll(s.dir)
+	if s.conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		s.call(ctx, func() error { return s.conn.Send(agent.Msg{Kind: "shutdown"}) }, s.expectOK)
+		cancel()
+	}
+	select {
+	case <-s.exited:
+	case <-time.After(10 * time.Second):
+		s.kill()
+		<-s.exited
+	}
+	if s.sock != nil {
+		s.sock.Close()
+	}
+	return nil
+}
+
+func (s *Session) kill() {
+	if s.cmd != nil && s.cmd.Process != nil {
+		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+

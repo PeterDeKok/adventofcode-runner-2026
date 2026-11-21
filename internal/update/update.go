@@ -539,3 +539,66 @@ func copyFile(src, dst string) error {
 	}
 	return os.WriteFile(dst, b, 0o755)
 }
+
+// MaxAsset bounds a large release asset (VM images).
+const MaxAsset = 4 << 30
+
+// DownloadVerified streams one file of release tag into w, checking it
+// against the release's SHA256SUMS, whose signature must verify against the
+// embedded keys. w receives unverified bytes as they arrive: callers write
+// to a temporary file and use it only when this returns nil.
+func (u *Updater) DownloadVerified(ctx context.Context, tag, file string, w io.Writer) error {
+	u.defaults()
+	sums, err := u.get(ctx, tag, "SHA256SUMS", maxSmall)
+	if err != nil {
+		return err
+	}
+	sig, err := u.get(ctx, tag, "SHA256SUMS.sig", maxSmall)
+	if err != nil {
+		return fmt.Errorf("%w (release %s has no signature)", ErrUnsigned, tag)
+	}
+	if _, err := Verify(u.Keys, sums, sig); err != nil {
+		return err
+	}
+	want := ""
+	for _, line := range strings.Split(string(sums), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && strings.TrimPrefix(f[1], "*") == file {
+			want = f[0]
+		}
+	}
+	if want == "" {
+		return fmt.Errorf("release %s has no %s", tag, file)
+	}
+	req, err := u.request(ctx, http.MethodGet, fmt.Sprintf("%s/download/%s/%s", u.BaseURL, tag, file))
+	if err != nil {
+		return err
+	}
+	c := *u.Client
+	c.Timeout = 0 // large files: the context bounds it
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) > 5 {
+			return errors.New("too many redirects")
+		}
+		return allowed(r.URL)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return fmt.Errorf("downloading %s: %w", file, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("downloading %s: HTTP %d", file, resp.StatusCode)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(resp.Body, MaxAsset+1))
+	if err != nil {
+		return fmt.Errorf("downloading %s: %w", file, err)
+	}
+	if n > MaxAsset {
+		return fmt.Errorf("downloading %s: larger than %d bytes", file, int64(MaxAsset))
+	}
+	if hex.EncodeToString(h.Sum(nil)) != want {
+		return fmt.Errorf("checksum mismatch for %s; not using it", file)
+	}
+	return nil
+}

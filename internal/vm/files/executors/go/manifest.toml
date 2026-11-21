@@ -1,0 +1,18 @@
+schema = 1
+name = "go"
+# Hosts the build VM may reach through the host's allowlisting proxy (HTTPS
+# CONNECT only). The run VM has no network device at all.
+allow = ["proxy.golang.org:443", "sum.golang.org:443"]
+
+[build_env]
+GOPROXY = "https://proxy.golang.org"
+GOSUMDB = "sum.golang.org"
+GOMODCACHE = "/cache/go/mod"
+GOCACHE = "/cache/go/build"
+GOFLAGS = "-modcacherw"
+GOTOOLCHAIN = "local"
+
+[run_env]
+GOPROXY = "off"
+GOTOOLCHAIN = "local"
+GOCACHE = "/tmp/go-build"

@@ -74,6 +74,32 @@ func Exe(t *testing.T, v string) string {
 	return p
 }
 
+// PublishFiles adds files to release tag and re-signs its SHA256SUMS.
+func (s *Server) PublishFiles(tag string, files map[string][]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, b := range files {
+		s.file[tag+"/"+name] = b
+	}
+	var sums strings.Builder
+	for key, b := range s.file {
+		name, ok := strings.CutPrefix(key, tag+"/")
+		if !ok || name == "SHA256SUMS" || name == "SHA256SUMS.sig" {
+			continue
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(b), name)
+	}
+	s.file[tag+"/SHA256SUMS"] = []byte(sums.String())
+	s.file[tag+"/SHA256SUMS.sig"] = update.Sign(s.Key, []byte(sums.String()))
+}
+
+// Tamper changes a published file after signing.
+func (s *Server) Tamper(tag, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.file[tag+"/"+name] = append(s.file[tag+"/"+name], 0)
+}
+
 // Publish makes tag the latest release, with a signed SHA256SUMS and a
 // stand-in binary for this platform.
 func (s *Server) Publish(tag string) {

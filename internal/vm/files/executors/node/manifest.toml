@@ -1,0 +1,13 @@
+schema = 1
+name = "node"
+allow = ["registry.npmjs.org:443"]
+
+[build_env]
+npm_config_cache = "/cache/npm"
+npm_config_update_notifier = "false"
+npm_config_fund = "false"
+npm_config_audit = "false"
+
+[run_env]
+npm_config_update_notifier = "false"
+NODE_OPTIONS = "--disable-warning=ExperimentalWarning"
