@@ -175,6 +175,9 @@ func init() {
 
 // fetchVM downloads a release's VM assets into the cache dir.
 func fetchVM(c *Ctx, a *app.App, tag string) error {
+	if err := vm.Platform(); err != nil {
+		return err
+	}
 	u, err := updaterFor(c, a)
 	if err != nil {
 		return err
@@ -201,6 +204,9 @@ func fetchVM(c *Ctx, a *app.App, tag string) error {
 // fetches its own release's assets when they are missing or from another
 // version; a source build needs `make vm`.
 func ensureVM(c *Ctx, a *app.App) error {
+	if err := vm.Platform(); err != nil {
+		return err
+	}
 	as, err := vm.LoadAssets(a.VMAssets())
 	ok := err == nil && as.Protocol == agent.Version
 	if ok && (!version.Release() || as.Source == "local" || as.Version == version.Version) {

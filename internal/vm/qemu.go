@@ -61,6 +61,9 @@ type Session struct {
 
 // Start boots a VM and waits for the agent's hello.
 func Start(ctx context.Context, o SessionOptions) (*Session, error) {
+	if err := Platform(); err != nil {
+		return nil, err
+	}
 	if o.CPUs <= 0 {
 		o.CPUs = 2
 	}
