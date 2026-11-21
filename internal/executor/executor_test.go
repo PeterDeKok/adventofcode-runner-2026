@@ -115,3 +115,15 @@ func TestTailBufferKeepsTheTail(t *testing.T) {
 		t.Fatalf("overflowed %v, cap %d", b.overflowed, cap(b.buf))
 	}
 }
+
+// Tool-chosen variables reach the phase; AOC_* never does, even explicitly.
+func TestSpecEnv(t *testing.T) {
+	r := Native{}.Run(context.Background(), Spec{Executor: "go", Dir: t.TempDir(), Command: `echo "$PUZZLE_SAMPLES"`, Env: []string{"PUZZLE_SAMPLES=/x/s.json"}})
+	if r.Err != nil || strings.TrimSpace(string(r.Stdout)) != "/x/s.json" {
+		t.Fatalf("%q %v", r.Stdout, r.Err)
+	}
+	r = Native{}.Run(context.Background(), Spec{Executor: "go", Dir: t.TempDir(), Command: "true", Env: []string{"AOC_SESSION=x"}})
+	if r.Err == nil {
+		t.Fatal("AOC_ variable passed to a phase")
+	}
+}

@@ -27,6 +27,7 @@ type Settings struct {
 	Executor string `toml:"executor,omitempty" doc:"executor name: go | node"`
 	Build    string `toml:"build,omitempty" doc:"build command (shell), run once before the run phase; placeholders allowed"`
 	Run      string `toml:"run,omitempty" doc:"run command (shell); placeholders {day} {dd} {part} {input}"`
+	Test     string `toml:"test,omitempty" doc:"optional test command (shell) for aoc test; placeholders {day} {dd}; sample data in $PUZZLE_SAMPLES"`
 }
 
 // File is aoc.toml.
@@ -35,6 +36,7 @@ type File struct {
 	Executor string `toml:"executor,omitempty" doc:"default executor"`
 	Build    string `toml:"build,omitempty" doc:"default build command"`
 	Run      string `toml:"run,omitempty" doc:"default run command"`
+	Test     string `toml:"test,omitempty" doc:"default test command (aoc test), e.g. go test ./d{dd}"`
 	// Day is keyed by the day number ("07" or "7").
 	Day map[string]DayFile `toml:"day,omitempty" doc:"per-day overrides, keyed by day number ([day.07])"`
 }
@@ -44,6 +46,7 @@ type DayFile struct {
 	Executor string              `toml:"executor,omitempty" doc:"executor for this day"`
 	Build    string              `toml:"build,omitempty" doc:"build command for this day"`
 	Run      string              `toml:"run,omitempty" doc:"run command for this day"`
+	Test     string              `toml:"test,omitempty" doc:"test command for this day"`
 	Part     map[string]Settings `toml:"part,omitempty" doc:"per-part overrides ([day.12.part.2])"`
 }
 
@@ -57,7 +60,9 @@ func init() {
 command gets the input path and part through placeholders and prints the answer on stdout.
 Optional self-timing: print a line {"aoc_timing_ns": N} on stderr. Without aoc.toml, a
 Makefile with targets run-dDD-pP (INPUT=<path>), optional build-dDD, and AOC_EXECUTOR := <name>
-follows the same contract.`,
+follows the same contract. The optional test command (aoc test; Makefile target test-dDD)
+delegates to the language's own test tool; $PUZZLE_SAMPLES names a JSON file of the day's
+confirmed samples: [{"part": 1, "input": "<path>", "answer": "<expected>"}].`,
 		Example: File{},
 	})
 }
@@ -90,6 +95,9 @@ type Plan struct {
 
 // ErrNoContract means neither aoc.toml nor a Makefile exists.
 var ErrNoContract = errors.New("no aoc.toml or Makefile")
+
+// ErrNoTest means the contract declares no test command for the day.
+var ErrNoTest = errors.New("no test command declared")
 
 // ErrNoExecutor is the "failed (no executor declared)" verdict reason.
 var ErrNoExecutor = errors.New("no executor declared")
@@ -147,19 +155,7 @@ func (c *Contract) Resolve(day, part int, inputPath string) (Plan, error) {
 	if c.make != nil {
 		return c.make.resolve(day, part, inputPath)
 	}
-	f := c.toml
-	s := Settings{Executor: f.Executor, Build: f.Build, Run: f.Run}
-	for k, d := range f.Day {
-		if n, err := strconv.Atoi(k); err != nil || n != day {
-			continue
-		}
-		s = overlay(s, Settings{Executor: d.Executor, Build: d.Build, Run: d.Run})
-		for pk, p := range d.Part {
-			if n, err := strconv.Atoi(pk); err == nil && n == part {
-				s = overlay(s, p)
-			}
-		}
-	}
+	s := c.toml.settings(day, part)
 	if s.Run == "" {
 		return Plan{}, fmt.Errorf("aoc.toml: no run command for day %d part %d", day, part)
 	}
@@ -171,6 +167,46 @@ func (c *Contract) Resolve(day, part int, inputPath string) (Plan, error) {
 	return plan, nil
 }
 
+// settings layers global -> day -> part (part 0: the day only).
+func (f *File) settings(day, part int) Settings {
+	s := Settings{Executor: f.Executor, Build: f.Build, Run: f.Run, Test: f.Test}
+	for k, d := range f.Day {
+		if n, err := strconv.Atoi(k); err != nil || n != day {
+			continue
+		}
+		s = overlay(s, Settings{Executor: d.Executor, Build: d.Build, Run: d.Run, Test: d.Test})
+		for pk, p := range d.Part {
+			if n, err := strconv.Atoi(pk); err == nil && n == part {
+				s = overlay(s, p)
+			}
+		}
+	}
+	return s
+}
+
+// TestPlan returns the day's test command (aoc test). Its Run field is the
+// test command; nothing is built first, since test tools build for themselves.
+func (c *Contract) TestPlan(day int) (Plan, error) {
+	var p Plan
+	if c.make != nil {
+		t := fmt.Sprintf("test-d%02d", day)
+		if !c.make.has(t) {
+			return p, fmt.Errorf("Makefile: no target %s: %w", t, ErrNoTest)
+		}
+		p = Plan{Executor: c.make.executor, Run: "make --no-print-directory -s " + t}
+	} else {
+		s := c.toml.settings(day, 0)
+		if s.Test == "" {
+			return p, fmt.Errorf("aoc.toml: %w for day %d", ErrNoTest, day)
+		}
+		p = Plan{Executor: s.Executor, Run: expand(s.Test, day, 0, "")}
+	}
+	if p.Executor == "" {
+		return p, ErrNoExecutor
+	}
+	return p, nil
+}
+
 func overlay(base, over Settings) Settings {
 	if over.Executor != "" {
 		base.Executor = over.Executor
@@ -180,6 +216,9 @@ func overlay(base, over Settings) Settings {
 	}
 	if over.Run != "" {
 		base.Run = over.Run
+	}
+	if over.Test != "" {
+		base.Test = over.Test
 	}
 	return base
 }

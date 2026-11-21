@@ -119,3 +119,41 @@ func TestMakefilePatternRules(t *testing.T) {
 		t.Fatal("run-d09-p2 does not exist")
 	}
 }
+
+// Milestone 4: the optional test stage layers like the other settings and
+// falls back to a test-dDD Makefile target.
+func TestTestPlan(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "aoc.toml", `schema = 1
+executor = "go"
+run = "bin/d{dd} {part} {input}"
+test = "go test ./d{dd}"
+
+[day.07]
+executor = "node"
+test = "node --test d07/"
+`)
+	c, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := c.TestPlan(3); err != nil || p.Run != "go test ./d03" || p.Executor != "go" {
+		t.Fatalf("day 3: %+v %v", p, err)
+	}
+	if p, err := c.TestPlan(7); err != nil || p.Run != "node --test d07/" || p.Executor != "node" {
+		t.Fatalf("day 7: %+v %v", p, err)
+	}
+
+	write(t, dir, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n")
+	c, _ = Load(dir)
+	if _, err := c.TestPlan(3); !errors.Is(err, ErrNoTest) {
+		t.Fatalf("no test command: %v", err)
+	}
+
+	mk := t.TempDir()
+	write(t, mk, "Makefile", "AOC_EXECUTOR := go\nrun-d%-p1:\n\ttrue\ntest-d%:\n\tgo test ./...\n")
+	c, _ = Load(mk)
+	if p, err := c.TestPlan(4); err != nil || p.Run != "make --no-print-directory -s test-d04" {
+		t.Fatalf("makefile: %+v %v", p, err)
+	}
+}

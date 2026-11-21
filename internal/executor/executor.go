@@ -25,6 +25,9 @@ type Spec struct {
 	Dir      string        // working directory: the solution repo
 	Command  string        // shell command
 	Timeout  time.Duration // 0: no limit
+	// Env adds variables chosen by the tool for this phase (e.g. the sample
+	// file for aoc test), as KEY=VALUE. Never AOC_* and never credentials.
+	Env []string
 }
 
 // Result of one phase. Metrics that are unavailable are zero and flagged.
@@ -127,6 +130,12 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", s.Command)
 	cmd.Dir = s.Dir
 	cmd.Env = n.Env()
+	for _, kv := range s.Env {
+		if strings.HasPrefix(kv, "AOC_") || !strings.Contains(kv, "=") {
+			return Result{Err: fmt.Errorf("executor: refusing variable %q", strings.SplitN(kv, "=", 2)[0]), ExitCode: -1}
+		}
+		cmd.Env = append(cmd.Env, kv)
+	}
 	cmd.Stdin = nil
 	// stdout keeps its tail (the answer is the last line); going over the cap
 	// stops the phase instead of growing memory until the time limit.
@@ -147,7 +156,7 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		r.ExitCode = st.ExitCode()
 		r.User, r.Sys = st.UserTime(), st.SystemTime()
 		if ru, ok := st.SysUsage().(*syscall.Rusage); ok {
-			r.PeakRSS = ru.Maxrss * 1024 // Linux reports KiB
+			r.PeakRSS = ru.Maxrss * maxrssUnit
 		}
 	}
 	if stdout.overflowed {
