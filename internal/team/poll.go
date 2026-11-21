@@ -117,6 +117,9 @@ func (r *Repo) commitSnapshot(ctx context.Context, snap Snapshot, res PollResult
 	return r.Git(ctx, dir, "rev-parse", "HEAD")
 }
 
+// Push pushes HEAD to the followed branch.
+func (r *Repo) Push(ctx context.Context) error { return r.push(ctx) }
+
 func (r *Repo) push(ctx context.Context) error {
 	branch := r.Branch
 	if branch == "" {

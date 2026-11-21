@@ -190,6 +190,18 @@ func pollTeam(c *Ctx, a *app.App, year int, push bool) error {
 }
 
 func teamTimer(c *Ctx, remove, show bool) error {
+	return installTimer(c, remove, show, "every 15 minutes in December, daily otherwise", func(exe string, env map[string]string) team.Unit {
+		svc := team.Unit{Name: team.TimerName}
+		svc.Description, svc.TimerDescription = "aoc: snapshot the team's private leaderboard into the stats repo",
+			"aoc: poll the team leaderboard (every 15 minutes in December, daily otherwise)"
+		svc.Exe, svc.Args, svc.Env = exe, "team poll", env
+		svc.Calendars = []string{"*-12-* *:07/15:00", "*-01..11-* 06:07:00"}
+		return svc
+	})
+}
+
+// installTimer writes, enables, prints or removes a systemd user timer.
+func installTimer(c *Ctx, remove, show bool, schedule string, unit func(exe string, env map[string]string) team.Unit) error {
 	cfgHome := c.Getenv("XDG_CONFIG_HOME")
 	if cfgHome == "" || !filepath.IsAbs(cfgHome) {
 		home := c.Getenv("HOME")
@@ -197,22 +209,6 @@ func teamTimer(c *Ctx, remove, show bool) error {
 			return errors.New("HOME is not set")
 		}
 		cfgHome = filepath.Join(home, ".config")
-	}
-	dir := team.UnitDir(cfgHome)
-	svcPath := filepath.Join(dir, team.TimerName+".service")
-	tmrPath := filepath.Join(dir, team.TimerName+".timer")
-	if remove {
-		if !show {
-			runSystemctl(c, "disable", "--now", team.TimerName+".timer")
-		}
-		for _, p := range []string{tmrPath, svcPath} {
-			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-		}
-		runSystemctl(c, "daemon-reload")
-		c.Printf("removed %s\n", team.TimerName+".timer")
-		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -225,7 +221,24 @@ func teamTimer(c *Ctx, remove, show bool) error {
 	for _, k := range []string{"AOC_CONFIG_DIR", "AOC_DATA_DIR", "AOC_CACHE_DIR"} {
 		env[k] = c.Getenv(k)
 	}
-	svc, tmr := team.Units(exe, env)
+	u := unit(exe, env)
+	dir := team.UnitDir(cfgHome)
+	svcPath := filepath.Join(dir, u.Name+".service")
+	tmrPath := filepath.Join(dir, u.Name+".timer")
+	if remove {
+		if !show {
+			runSystemctl(c, "disable", "--now", u.Name+".timer")
+		}
+		for _, p := range []string{tmrPath, svcPath} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		runSystemctl(c, "daemon-reload")
+		c.Printf("removed %s\n", u.Name+".timer")
+		return nil
+	}
+	svc, tmr := team.UnitsFor(u)
 	if show {
 		c.Printf("# %s\n%s\n# %s\n%s", svcPath, svc, tmrPath, tmr)
 		return nil
@@ -246,10 +259,10 @@ func teamTimer(c *Ctx, remove, show bool) error {
 	if err := runSystemctl(c, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := runSystemctl(c, "enable", "--now", team.TimerName+".timer"); err != nil {
+	if err := runSystemctl(c, "enable", "--now", u.Name+".timer"); err != nil {
 		return err
 	}
-	c.Printf("installed %s (every 15 minutes in December, daily otherwise); logs: journalctl --user -u %s\n", team.TimerName+".timer", team.TimerName)
+	c.Printf("installed %s (%s); logs: journalctl --user -u %s\n", u.Name+".timer", schedule, u.Name)
 	return nil
 }
 

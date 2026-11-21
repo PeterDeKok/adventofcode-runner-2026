@@ -70,8 +70,12 @@ export interface SyncState {
   state?: "ok" | "no_access" | "offline" | "error"; error?: string;
   attempt_at?: string; synced_at?: string; head?: string;
 }
-export interface BenchPart { part: number; inputs: number; correct: number; verdict: Verdict; median_ns?: number }
-export interface BenchCell { day: number; commit: string; at: string; parts: BenchPart[] }
+export interface BenchPart {
+  part: number; inputs: number; correct: number; verdict: Verdict; median_ns?: number;
+  /** Spread over the raw samples (derived, not stored). */
+  min_ns?: number; max_ns?: number; runs?: number;
+}
+export interface BenchCell { day: number; commit: string; at: string; canonical: boolean; bench?: string; parts: BenchPart[] }
 export interface TeamMember {
   handle: string; name: string; aoc_id?: number; repo?: string;
   board: "on" | "no_id" | "absent" | "no_snapshot";

@@ -25,7 +25,7 @@ import (
 )
 
 // Version identifies the protocol; host and agent must agree.
-const Version = 1
+const Version = 2
 
 // Frame types.
 const (
@@ -67,6 +67,10 @@ type Exec struct {
 	Env       []string `json:"env"` // added to the image's environment
 	TimeoutNS int64    `json:"timeout_ns"`
 	StdoutMax int      `json:"stdout_max"`
+	// Fresh runs in a fresh copy of Dir, after emptying the scratch
+	// directories (/tmp, /dev/shm) and every file in the input directory but
+	// input.txt: nothing an earlier run wrote is visible (benchmarks).
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // Result of an Exec. Metrics are nil when unavailable.
@@ -76,7 +80,8 @@ type Result struct {
 	TimedOut       bool   `json:"timed_out,omitempty"`
 	StdoutOverflow bool   `json:"stdout_overflow,omitempty"`
 	Stdout         []byte `json:"stdout"`
-	Stderr         []byte `json:"stderr"` // tail
+	Stderr         []byte `json:"stderr"`            // tail
+	WallNS         *int64 `json:"wall_ns,omitempty"` // the process, start to exit, measured in the guest
 	UserNS         *int64 `json:"user_ns,omitempty"`
 	SysNS          *int64 `json:"sys_ns,omitempty"`
 	PeakMemory     *int64 `json:"peak_memory,omitempty"` // bytes, cgroup memory.peak

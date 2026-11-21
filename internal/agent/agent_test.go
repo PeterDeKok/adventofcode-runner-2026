@@ -16,9 +16,14 @@ import (
 // serveRig runs Serve (without cgroups: not PID 1 here) on one end of a
 // pipe and returns the host end, past the hello.
 func serveRig(t *testing.T) (*Conn, Hello) {
+	return serveRigWith(t, Options{})
+}
+
+func serveRigWith(t *testing.T, o Options) (*Conn, Hello) {
 	a, b := net.Pipe()
 	t.Cleanup(func() { a.Close(); b.Close() })
-	go Serve(NewConn(b), Options{BaseEnv: []string{"PATH=/usr/bin:/bin", "FROM_IMAGE=1"}})
+	o.BaseEnv = []string{"PATH=/usr/bin:/bin", "FROM_IMAGE=1"}
+	go Serve(NewConn(b), o)
 	c := NewConn(a)
 	m, err := c.Recv()
 	if err != nil || m.Kind != "hello" || m.Hello.Protocol != Version {
@@ -139,5 +144,36 @@ func TestExtractStaysInside(t *testing.T) {
 		if err := Extract(tar.NewReader(&buf), t.TempDir()); err == nil {
 			t.Errorf("symlink to %s accepted", target)
 		}
+	}
+}
+
+// Fresh runs see nothing an earlier run wrote: not in the workspace, the
+// scratch directories, nor next to the input. Wall time is measured in the
+// guest.
+func TestFreshRunsStartClean(t *testing.T) {
+	root := t.TempDir()
+	work, scratch, in := filepath.Join(root, "work"), filepath.Join(root, "tmp"), filepath.Join(root, "input")
+	for _, d := range []string{work, scratch, in} {
+		os.MkdirAll(d, 0o755)
+	}
+	c, _ := serveRigWith(t, Options{FreshDir: filepath.Join(root, "fresh"), Scratch: []string{scratch}, InputDir: in})
+	put(t, c, work, map[string]string{"solve.sh": "#!/bin/sh\nls -A . " + scratch + " " + in + " | tr '\\n' ' '\necho > memo; echo > " + scratch + "/memo; echo > " + in + "/memo\n"})
+	put(t, c, in, map[string]string{"input.txt": "1\n"})
+	var outs []string
+	for range 2 {
+		r := execute(t, c, Exec{Command: "./solve.sh", Dir: work, Fresh: true})
+		if r.Err != "" || r.WallNS == nil || *r.WallNS <= 0 {
+			t.Fatalf("%+v", r)
+		}
+		outs = append(outs, string(r.Stdout))
+	}
+	if outs[0] != outs[1] || strings.Contains(outs[1], "memo") {
+		t.Fatalf("second run saw the first one's files:\n%q\n%q", outs[0], outs[1])
+	}
+	if _, err := os.Stat(filepath.Join(work, "memo")); !os.IsNotExist(err) {
+		t.Fatal("a fresh run wrote into the workspace")
+	}
+	if b, _ := os.ReadFile(filepath.Join(in, "input.txt")); string(b) != "1\n" {
+		t.Fatal("the input was removed")
 	}
 }

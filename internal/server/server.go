@@ -215,7 +215,10 @@ var notFromDashboard = map[string]string{
 	"setup":  "it asks questions and writes the profile; run it in a terminal",
 	"import": "it reads files from your disk; run it in a terminal",
 	// Two-word keys refuse one subcommand.
-	"team timer": "it installs systemd units; run it in a terminal",
+	"team timer":  "it installs systemd units; run it in a terminal",
+	"bench run":   "benchmark jobs take long; run it in a terminal or use the timer",
+	"bench tick":  "benchmark jobs take long; run it in a terminal or use the timer",
+	"bench timer": "it installs systemd units; run it in a terminal",
 }
 
 // refused returns why args may not run from the dashboard.

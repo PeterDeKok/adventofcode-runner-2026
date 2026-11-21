@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 )
 
 // assetsDir returns built VM assets ($AOC_VM_ASSETS, from `make vm`) or
@@ -130,5 +131,31 @@ func TestHostCountingInVMScalesWithWork(t *testing.T) {
 	t.Logf("10M iterations: %d instructions; 100M: %d", small, big)
 	if big < 5*small {
 		t.Fatalf("counts do not follow the work: %d vs %d", small, big)
+	}
+}
+
+// A RunVM runs many times on one boot; fresh runs see nothing earlier runs
+// wrote, and the workspace stays sealed.
+func TestRunVMFreshRuns(t *testing.T) {
+	dir := assetsDir(t)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "solve.sh"), []byte("#!/bin/sh\nls -A . /tmp /run | tr '\\n' ' '\necho x > memo; echo x > /tmp/memo; echo x > /work/memo 2>/dev/null || echo sealed\n"), 0o755)
+	e := &Executor{Assets: dir}
+	ctx := context.Background()
+	v, err := e.StartRun(ctx, executor.Spec{Executor: "node", Dir: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	var outs []string
+	for range 3 {
+		r, err := v.Run(ctx, RunOptions{Command: "./solve.sh", Fresh: true, Timeout: 10 * time.Second})
+		if err != nil || r.Err != nil || r.ProcWall <= 0 {
+			t.Fatalf("%+v %v", r, err)
+		}
+		outs = append(outs, string(r.Stdout))
+	}
+	if outs[1] != outs[2] || strings.Contains(outs[2], "memo") || !strings.Contains(outs[2], "sealed") {
+		t.Fatalf("runs:\n%q\n%q\n%q", outs[0], outs[1], outs[2])
 	}
 }

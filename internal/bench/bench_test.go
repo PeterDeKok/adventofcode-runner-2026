@@ -1,0 +1,349 @@
+package bench
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team/teamtest"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
+)
+
+// testMachine stands in for the VMs in these tests: it runs our own example
+// code natively. Production benchmarks only ever use VMMachine.
+type testMachine struct {
+	gateOK bool
+	runs   int
+}
+
+const testInput = "/aoc-test-input"
+
+func (m *testMachine) Supports(name string) bool  { return name == "go" }
+func (m *testMachine) GuestInput() string         { return testInput }
+func (m *testMachine) Version(name string) string { return "test-" + name }
+func (m *testMachine) Gate() (bool, string) {
+	if m.gateOK {
+		return true, ""
+	}
+	return false, "governor: powersave"
+}
+func (m *testMachine) Build(ctx context.Context, s executor.Spec) executor.Result {
+	return executor.Native{}.Run(ctx, s)
+}
+func (m *testMachine) StartRun(_ context.Context, s executor.Spec) (Session, error) {
+	return &testSession{m: m, dir: s.Dir}, nil
+}
+
+type testSession struct {
+	m   *testMachine
+	dir string
+}
+
+func (s *testSession) Run(ctx context.Context, o vm.RunOptions) (executor.Result, error) {
+	s.m.runs++
+	cmd := strings.ReplaceAll(o.Command, testInput, o.Input)
+	r := executor.Native{}.Run(ctx, executor.Spec{Executor: "go", Dir: s.dir, Command: cmd, Timeout: o.Timeout, Phase: "run"})
+	r.ProcWall = r.Wall
+	return r, nil
+}
+func (s *testSession) Close() error { return nil }
+
+// memberRepo makes a git repo from the go-toml example, with edits to main.go.
+func memberRepo(t *testing.T, edits ...[2]string) string {
+	t.Helper()
+	src, _ := filepath.Abs(filepath.Join("..", "..", "examples", "go-toml"))
+	dir := filepath.Join(t.TempDir(), "member")
+	os.MkdirAll(dir, 0o755)
+	for _, f := range []string{"aoc.toml", "go.mod", "main.go"} {
+		b, err := os.ReadFile(filepath.Join(src, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, e := range edits {
+			if f == "main.go" {
+				s = strings.Replace(s, e[0], e[1], 1)
+			}
+		}
+		os.WriteFile(filepath.Join(dir, f), []byte(s), 0o644)
+	}
+	teamtest.Git(t, dir, "init", "-q", "-b", "main")
+	teamtest.Git(t, dir, "add", ".")
+	teamtest.Git(t, dir, "commit", "-q", "-m", "solutions")
+	return dir
+}
+
+const leak = "SECRET-INPUT-MARKER"
+
+type rig struct {
+	t      *testing.T
+	e      *Engine
+	m      *testMachine
+	stats  string
+	bob    string
+	inputs inputs.Store
+}
+
+func newRig(t *testing.T) *rig {
+	teamtest.Isolate(t)
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not available")
+	}
+	ada := memberRepo(t)
+	// bob: part 2 is off by one day; on day 2 he prints the input to stderr
+	// and exits 3 (that output must never reach the stats repo).
+	bob := memberRepo(t,
+		[2]string{"sum *= day", "sum *= day + 1"},
+		[2]string{"start := time.Now()", "if day == 2 {\n\t\tfmt.Fprintln(os.Stderr, string(data))\n\t\tos.Exit(3)\n\t}\n\tstart := time.Now()"})
+	stats := teamtest.NewRepo(t, map[string]string{"team.toml": `schema = 1
+name = "Invented"
+time_limit = "30s"
+[[members]]
+handle = "ada"
+repo = "` + ada + `"
+[[members]]
+handle = "bob"
+repo = "` + bob + `"
+[[members]]
+handle = "cy"
+`})
+	data := t.TempDir()
+	st := inputs.Store{Root: data}
+	now := calendar.Unlock(2026, 2).Add(time.Hour)
+	for d := 1; d <= 2; d++ {
+		p := fakeaoc.Invented(d)
+		for i, who := range []string{"me", "friend"} {
+			in := p.Input(who) + "\n" // + a marker that must not leak
+			_ = leak
+			a := inputs.Answers{Kind: inputs.KindInput, Personal: i == 0}
+			if i == 1 {
+				a.Owner = "friend"
+			}
+			e, err := st.Add(2026, d, []byte(in), a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for part := 1; part <= 2; part++ {
+				prov := inputs.Accepted
+				if i == 1 {
+					prov = inputs.Attested
+				}
+				st.Update(e, func(x *inputs.Answers, _ bool) error {
+					x.SetPart(part, &inputs.Answer{Value: p.Answer(in, part), Provenance: prov})
+					return nil
+				})
+			}
+		}
+	}
+	m := &testMachine{gateOK: true}
+	e := &Engine{
+		Stats: &team.Repo{URL: stats, Root: filepath.Join(t.TempDir(), "team")}, Inputs: st, Machine: m,
+		MachineID: "m1-abcd", Profile: "cpus=2,mem=2048", ReposRoot: filepath.Join(t.TempDir(), "repos"),
+		Clock: clock.NewFake(now), Warmups: 1, Reps: 3, Rand: rand.New(rand.NewPCG(1, 2)),
+	}
+	return &rig{t: t, e: e, m: m, stats: stats, bob: bob, inputs: st}
+}
+
+func (r *rig) result(member string, day int) team.BenchDay {
+	r.t.Helper()
+	var bd team.BenchDay
+	b := teamtest.Read(r.t, r.stats, "bench/m1-abcd/2026/"+member+"/d0"+string(rune('0'+day))+".json")
+	if err := json.Unmarshal([]byte(b), &bd); err != nil {
+		r.t.Fatal(err)
+	}
+	return bd
+}
+
+// Milestone 7 acceptance: a scheduled job re-runs only changed entries, and
+// the results appear in every teammate's Team view.
+func TestScheduledJobRerunsOnlyChangedEntries(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	sum, err := r.e.Do(ctx, Job{ID: "j1", Trigger: TriggerManual, Year: 2026})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 members with repos × 2 days × 2 parts × 2 inputs.
+	if sum.Entries != 16 || sum.Ran != 16 || sum.Cached != 0 || !sum.Pushed || len(sum.Skipped) != 1 || !strings.Contains(sum.Skipped[0], "cy") {
+		t.Fatalf("first job: %+v", sum)
+	}
+	if sum.Verdicts[runs.Correct] != 10 || sum.Verdicts[runs.Wrong] != 2 || sum.Verdicts[runs.Failed] != 4 {
+		t.Fatalf("verdicts: %+v", sum.Verdicts)
+	}
+	// Each correct entry: 1 qualifying + 1 warmup + 3 measured runs.
+	ada := r.result("ada", 1)
+	if ada.Commit == "" || ada.Bench != "canonical" || len(ada.Results) != 4 {
+		t.Fatalf("ada day 1: %+v", ada)
+	}
+	for _, res := range ada.Results {
+		if res.Verdict != runs.Correct || len(res.WallNS) != 3 || res.Key == "" || res.Warmups != 1 || res.Measurement != runs.MeasurementVersion {
+			t.Fatalf("ada result: %+v", res)
+		}
+	}
+	bob2 := r.result("bob", 2)
+	for _, res := range bob2.Results {
+		if res.Verdict != runs.Failed || res.Reason != "exited with status 3" || len(res.WallNS) != 0 {
+			t.Fatalf("bob day 2: %+v", res)
+		}
+	}
+	if bob1 := r.result("bob", 1); bob1.Results[2].Verdict != runs.Wrong || bob1.Results[2].Reason != "wrong answer" {
+		t.Fatalf("bob day 1: %+v", bob1.Results)
+	}
+	// Nothing from inputs, answers or solution output reached the stats repo.
+	pushed := teamtest.Git(t, r.stats, "show", "main", "--", "bench")
+	for d := 1; d <= 2; d++ {
+		p := fakeaoc.Invented(d)
+		in := strings.TrimSpace(p.Input("me"))
+		if strings.Contains(pushed, in) || strings.Contains(pushed, `"`+p.Answer(p.Input("me")+"\n", 1)+`"`) {
+			t.Fatalf("input or answer of day %d in the stats repo", d)
+		}
+	}
+	if sig := teamtest.Git(t, r.stats, "log", "-1", "--format=%G?", "main"); sig != "N" {
+		t.Fatalf("results commit signature %q, want unsigned", sig)
+	}
+
+	// Every teammate's Team view (their own clone) shows the results.
+	mate := &team.Repo{URL: r.stats, Root: filepath.Join(t.TempDir(), "mate")}
+	if _, err := mate.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v := team.Build(mate, 2026, 12, calendar.Unlock(2026, 2).Add(time.Hour), "")
+	if v.Bench == nil || v.Bench.Machine != "m1-abcd" {
+		t.Fatalf("team view bench: %+v", v.Bench)
+	}
+	for _, m := range v.Members {
+		want := map[string]int{"ada": 2, "bob": 2, "cy": 0}[m.Handle]
+		if len(m.Bench) != want {
+			t.Fatalf("%s: %d bench days, want %d", m.Handle, len(m.Bench), want)
+		}
+	}
+
+	// bob fixes day 2. The scheduled job re-runs only bob's day 2.
+	os.WriteFile(filepath.Join(r.bob, "main.go"), []byte(strings.Replace(mustRead(t, filepath.Join(r.bob, "main.go")), "if day == 2 {", "if day == -1 {", 1)), 0o644)
+	teamtest.Git(t, r.bob, "commit", "-q", "-am", "fix day 2")
+	runsBefore := r.m.runs
+	sum, err = r.e.Do(ctx, Job{ID: "j2", Trigger: TriggerTimer, Year: 2026})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// bob's commit changed, so all 8 of his entries have new keys; ada's 8
+	// are cached.
+	if sum.Cached != 8 || sum.Ran != 8 || !sum.Pushed {
+		t.Fatalf("scheduled job: %+v", sum)
+	}
+	if got := r.m.runs - runsBefore; got > 8*5 {
+		t.Fatalf("%d runs for 8 entries", got)
+	}
+	if bob2 := r.result("bob", 2); bob2.Results[0].Verdict != runs.Correct {
+		t.Fatalf("bob day 2 after the fix: %+v", bob2.Results[0])
+	}
+
+	// Nothing changed: nothing runs, nothing is committed.
+	head := teamtest.Git(t, r.stats, "rev-parse", "main")
+	sum, err = r.e.Do(ctx, Job{ID: "j3", Trigger: TriggerTimer, Year: 2026})
+	if err != nil || sum.Ran != 0 || sum.Cached != 16 || teamtest.Git(t, r.stats, "rev-parse", "main") != head {
+		t.Fatalf("idle job: %+v %v", sum, err)
+	}
+
+	// A failing gate defers scheduled jobs; manual ones run, labelled.
+	r.m.gateOK = false
+	if _, err := r.e.Do(ctx, Job{ID: "j4", Trigger: TriggerTimer, Year: 2026}); !errors.Is(err, ErrDeferred) {
+		t.Fatalf("scheduled job with a failing gate: %v", err)
+	}
+	sum, err = r.e.Do(ctx, Job{ID: "j5", Trigger: TriggerManual, Year: 2026, Members: []string{"ada"}, Days: []int{1}, Force: true})
+	if err != nil || sum.Ran != 4 || !strings.HasPrefix(sum.Bench, "non-canonical") {
+		t.Fatalf("forced manual job: %+v %v", sum, err)
+	}
+	if ada := r.result("ada", 1); !strings.HasPrefix(ada.Bench, "non-canonical") || len(ada.Results) != 4 {
+		t.Fatalf("labelled result: %+v", ada)
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestUntrustedRepoContractLinksAreRefused(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(t.TempDir(), "cookie")
+	os.WriteFile(secret, []byte("schema = 1\nrun = \"cat\"\n"), 0o600)
+	os.Symlink(secret, filepath.Join(dir, "aoc.toml"))
+	if _, err := loadContract(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("symlinked aoc.toml: %v", err)
+	}
+}
+
+func TestQueue(t *testing.T) {
+	q := Queue{Root: t.TempDir()}
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	a, _ := q.Add(Job{Created: now, Trigger: TriggerManual, Year: 2026})
+	b, _ := q.Add(Job{Created: now.Add(time.Second), Trigger: TriggerTimer, Year: 2026})
+	w, err := q.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Lock(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second worker: %v", err)
+	}
+	j, ok, err := w.Next(now, nil)
+	if err != nil || !ok || j.ID != a.ID {
+		t.Fatalf("next: %+v %v %v", j, ok, err)
+	}
+	if err := w.Defer(j, "gate"); err != nil {
+		t.Fatal(err)
+	}
+	j, ok, _ = w.Next(now, map[string]bool{a.ID: true})
+	if !ok || j.ID != b.ID {
+		t.Fatalf("next after defer: %+v", j)
+	}
+	w.Finish(j, now)
+	// A crashed worker's running job goes back to the queue on the next lock.
+	j, _, _ = w.Next(now, nil)
+	w.Unlock()
+	w, _ = q.Lock()
+	defer w.Unlock()
+	qs, _ := q.List(Queued)
+	ds, _ := q.List(Done)
+	if len(qs) != 1 || qs[0].ID != a.ID || !strings.Contains(qs[0].Deferred, "requeued") || len(ds) != 1 {
+		t.Fatalf("queued %+v done %+v", qs, ds)
+	}
+}
+
+func TestPollCommits(t *testing.T) {
+	teamtest.Isolate(t)
+	a, b := memberRepo(t), memberRepo(t)
+	ms := []team.Member{{Handle: "a", Repo: a}, {Handle: "b", Repo: b}, {Handle: "c"}, {Handle: "d", Repo: filepath.Join(t.TempDir(), "gone")}}
+	seen := LoadSeen(t.TempDir())
+	ctx := context.Background()
+	changed, problems := PollCommits(ctx, ms, &seen, nil)
+	if strings.Join(changed, ",") != "a,b" || len(problems) != 1 || !strings.Contains(problems[0], "d: cannot reach") {
+		t.Fatalf("first poll: %v %v", changed, problems)
+	}
+	if changed, _ = PollCommits(ctx, ms, &seen, nil); len(changed) != 0 {
+		t.Fatalf("second poll: %v", changed)
+	}
+	os.WriteFile(filepath.Join(b, "NOTES"), []byte("x"), 0o644)
+	teamtest.Git(t, b, "add", ".")
+	teamtest.Git(t, b, "commit", "-q", "-m", "more")
+	if changed, _ = PollCommits(ctx, ms, &seen, nil); strings.Join(changed, ",") != "b" {
+		t.Fatalf("after a commit: %v", changed)
+	}
+}

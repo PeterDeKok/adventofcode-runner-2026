@@ -113,6 +113,9 @@ func TestPartialDataIsShownWithEveryGapExplicit(t *testing.T) {
 		b[1].Parts[0].Verdict != "wrong" || b[1].Parts[0].Correct != 1 || b[1].Parts[0].Inputs != 2 {
 		t.Fatalf("ada bench: %+v", b)
 	}
+	if p := b[0].Parts[0]; p.MinNS != 10 || p.MaxNS != 30 || p.Runs != 6 || !b[0].Canonical {
+		t.Fatalf("spread: %+v", b[0])
+	}
 	if len(got["bob"].Bench) != 0 {
 		t.Fatalf("bob has no results: %+v", got["bob"].Bench)
 	}

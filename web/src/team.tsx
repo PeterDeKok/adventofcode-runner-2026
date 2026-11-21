@@ -18,11 +18,14 @@ function verdictCls(v: string): string {
 
 function BenchTd({ cell }: { cell?: BenchCell }) {
   if (!cell) return <td className="num muted">–</td>;
+  const where = cell.canonical ? "" : ` · ${cell.bench ?? "non-canonical"}`;
   return (
-    <td className="num" title={`commit ${cell.commit.slice(0, 12)} · ${new Date(cell.at).toLocaleString()}`}>
+    <td className="num" title={`commit ${cell.commit.slice(0, 12)} · ${new Date(cell.at).toLocaleString()}${where}`}>
       {cell.parts.map((p) => (
-        <div key={p.part} className={verdictCls(p.verdict)} title={`part ${p.part}: ${p.correct}/${p.inputs} inputs correct`}>
+        <div key={p.part} className={verdictCls(p.verdict)}
+          title={`part ${p.part}: ${p.correct}/${p.inputs} inputs correct` + (p.runs ? ` · ${p.runs} runs, fastest ${duration(p.min_ns)}, slowest ${duration(p.max_ns)}` : "")}>
           <span className="muted">p{p.part}</span> {p.verdict === "correct" ? duration(p.median_ns) : p.verdict.replace("_", " ")}
+          {!cell.canonical && <span className="warn" aria-label="non-canonical"> ≈</span>}
           {p.inputs > 1 && <span className="muted"> {p.correct}/{p.inputs}</span>}
         </div>
       ))}
@@ -125,7 +128,7 @@ export function Team(props: { view: TeamView | null; now: number; error: string 
                   </table>
                 </div>
               )}
-              <div className="note">median wall time of correct runs, benchmark machine only · nothing self-reported</div>
+              <div className="note">median wall time of correct runs (hover: spread) · benchmark machine only · ≈ the benchmark gate failed (not comparable) · nothing self-reported</div>
             </section>
           </>
         )}

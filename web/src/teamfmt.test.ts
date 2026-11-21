@@ -9,10 +9,10 @@ const base: TeamView = {
   members: [
     { handle: "bob", name: "bob", board: "no_id", stars: 0, local_score: 0 },
     { handle: "ada", name: "Ada", aoc_id: 1, board: "on", stars: 3, local_score: 9, day_stars: [2, 1, 0, 0],
-      bench: [{ day: 2, commit: "c", at: "", parts: [] }] },
+      bench: [{ day: 2, commit: "c", at: "", canonical: true, parts: [] }] },
     { handle: "cy", name: "cy", aoc_id: 3, board: "absent", stars: 0, local_score: 0 },
     { handle: "dee", name: "Dee", aoc_id: 4, board: "on", stars: 5, local_score: 1, day_stars: [2, 2, 1, 0],
-      bench: [{ day: 1, commit: "c", at: "", parts: [] }, { day: 2, commit: "c", at: "", parts: [] }] },
+      bench: [{ day: 1, commit: "c", at: "", canonical: true, parts: [] }, { day: 2, commit: "c", at: "", canonical: true, parts: [] }] },
   ],
   others: [{ aoc_id: 7, name: "(anonymous user #7)", stars: 1, day_stars: [1, 0, 0, 0] }],
 };

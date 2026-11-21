@@ -61,6 +61,17 @@ type Repo struct {
 	Env     []string
 	Clock   clock.Clock
 	Timeout time.Duration // per git command (default 2 minutes)
+	// Untrusted hardens git for repos whose content is not ours (members'
+	// code): no hooks, symlinks checked out as plain files, no LFS or other
+	// filters, no submodules, no fsmonitor.
+	Untrusted bool
+}
+
+// untrustedConfig are the -c options for Untrusted repos.
+var untrustedConfig = []string{
+	"-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", "core.fsmonitor=false",
+	"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false",
+	"-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never",
 }
 
 // Dir is the checkout.
@@ -197,7 +208,11 @@ func (r *Repo) Git(ctx context.Context, dir string, args ...string) (string, err
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	full := args
+	if r.Untrusted {
+		full = append(append([]string(nil), untrustedConfig...), args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", full...)
 	env := r.Env
 	if env == nil {
 		env = os.Environ()

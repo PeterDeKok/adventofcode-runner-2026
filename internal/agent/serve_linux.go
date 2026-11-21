@@ -30,6 +30,16 @@ type Options struct {
 	Reap bool
 	// Kernel, for the hello.
 	Kernel string
+	// For Exec.Fresh: FreshDir holds the fresh copy of the workspace;
+	// Scratch are emptied; InputDir is emptied except input.txt.
+	FreshDir string
+	Scratch  []string
+	InputDir string
+	// Seal is remounted read-only before the first fresh run, so no run can
+	// change the workspace later runs copy ("" in tests on the host).
+	Seal string
+
+	sealed *bool
 
 	perf    bool // instruction counting works (probed at start)
 	perfErr string
@@ -46,6 +56,7 @@ func Serve(c *Conn, o Options) error {
 		h.PerfErr = "no cgroup"
 	}
 	o.perf, o.perfErr = h.Perf, h.PerfErr
+	o.sealed = new(bool)
 	if err := c.Send(Msg{Kind: "hello", Hello: &h}); err != nil {
 		return err
 	}
@@ -107,8 +118,18 @@ func run(o Options, x *Exec) Result {
 	stdout := &tailBuffer{max: stdoutMax, onOverflow: func() { stop(errOverflow) }}
 	stderr := &tailBuffer{max: 64 << 10}
 
+	dir := x.Dir
+	if x.Fresh {
+		fresh, err := freshen(o, x.Dir)
+		if err != nil {
+			r.Err, r.ExitCode = "fresh workspace: "+err.Error(), -1
+			return r
+		}
+		defer os.RemoveAll(fresh)
+		dir = fresh
+	}
 	cmd := exec.Command("/bin/sh", "-c", x.Command)
-	cmd.Dir = x.Dir
+	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, o.BaseEnv...), x.Env...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -144,6 +165,7 @@ func run(o Options, x *Exec) Result {
 		}
 	}
 
+	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		r.Err, r.ExitCode = err.Error(), -1
 		return r
@@ -157,6 +179,8 @@ func run(o Options, x *Exec) Result {
 		kill(cg, cmd.Process.Pid)
 		werr = <-done
 	}
+	wall := int64(time.Since(start))
+	r.WallNS = &wall
 	kill(cg, cmd.Process.Pid) // anything left behind (daemons, background jobs)
 	if o.Reap {
 		reap()
@@ -206,6 +230,86 @@ func run(o Options, x *Exec) Result {
 		}
 	}
 	return r
+}
+
+// freshen prepares a fresh run: scratch directories emptied, the input
+// directory emptied but for input.txt, and a fresh copy of dir.
+func freshen(o Options, dir string) (string, error) {
+	if o.Seal != "" && o.sealed != nil && !*o.sealed {
+		if err := unix.Mount("", o.Seal, "", unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NODEV, ""); err != nil {
+			return "", fmt.Errorf("sealing %s: %w", o.Seal, err)
+		}
+		*o.sealed = true
+	}
+	for _, d := range o.Scratch {
+		if err := emptyDir(d, ""); err != nil {
+			return "", err
+		}
+	}
+	if o.InputDir != "" {
+		if err := emptyDir(o.InputDir, "input.txt"); err != nil {
+			return "", err
+		}
+	}
+	if o.FreshDir == "" {
+		return "", errors.New("no fresh directory configured")
+	}
+	if err := os.RemoveAll(o.FreshDir); err != nil {
+		return "", err
+	}
+	if err := copyTree(dir, o.FreshDir); err != nil {
+		return "", err
+	}
+	return o.FreshDir, nil
+}
+
+// emptyDir removes everything in dir except keep.
+func emptyDir(dir, keep string) error {
+	es, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if e.Name() == keep {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyTree copies a directory tree (regular files, directories, symlinks),
+// keeping permission bits.
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		t := filepath.Join(dst, rel)
+		switch {
+		case fi.IsDir():
+			return os.MkdirAll(t, fi.Mode().Perm()|0o700)
+		case fi.Mode()&os.ModeSymlink != 0:
+			l, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(l, t)
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(t, b, fi.Mode().Perm())
+		}
+		return nil // devices, sockets: not copied
+	})
 }
 
 // kill ends every process of the phase: the whole cgroup when there is one,

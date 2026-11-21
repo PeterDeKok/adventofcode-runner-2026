@@ -42,6 +42,12 @@ type Profile struct {
 
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`
+	Bench  BenchConfig  `toml:"bench,omitempty" doc:"benchmark machine settings (maintainers)"`
+}
+
+// BenchConfig is the [bench] section.
+type BenchConfig struct {
+	Machine string `toml:"machine,omitempty" doc:"name of this benchmark machine in the stats repo (default \"bench\"); a hardware hash is appended"`
 }
 
 // TeamConfig is the [team] section.

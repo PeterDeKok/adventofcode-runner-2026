@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
@@ -221,6 +222,23 @@ func (a *App) Team() *team.Repo {
 		Root: filepath.Join(a.DataDir(), "team"), Clock: a.Clock, Env: a.GitEnv,
 	}
 }
+
+// BenchEngine builds the benchmark engine: teammates' code runs only in
+// VMs of the fixed benchmark profile.
+func (a *App) BenchEngine(log io.Writer) *bench.Engine {
+	x := a.VMExecutor(log)
+	x.RunCPUs, x.RunMemMB = bench.Profile.CPUs, bench.Profile.MemoryMB
+	return &bench.Engine{
+		Stats: a.Team(), Inputs: a.Inputs, Machine: bench.VMMachine{Executor: x},
+		MachineID: bench.Fingerprint(a.Config.Profile.Bench.Machine), Profile: bench.Profile.String(),
+		ReposRoot: filepath.Join(a.Config.Dirs.Cache, "bench", "repos"), GitEnv: a.GitEnv,
+		Calendar: a.Calendar, Clock: a.Clock, Log: log,
+		Warmups: bench.DefaultWarmups, Reps: bench.DefaultReps,
+	}
+}
+
+// BenchQueue is the job queue.
+func (a *App) BenchQueue() bench.Queue { return bench.Queue{Root: filepath.Join(a.DataDir(), "jobs")} }
 
 // Updater returns the self-updater for this binary.
 func (a *App) Updater() (*update.Updater, error) {

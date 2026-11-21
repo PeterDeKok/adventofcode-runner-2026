@@ -31,6 +31,7 @@ type BenchDay struct {
 	Commit   string        `json:"commit" doc:"commit SHA of the member's code that was run"`
 	Executor string        `json:"executor,omitempty" doc:"VM executor"`
 	At       time.Time     `json:"at" doc:"when the results were recorded"`
+	Bench    string        `json:"bench,omitempty" doc:"canonical (benchmark gate passed) or non-canonical: <failed checks>"`
 	Results  []BenchResult `json:"results" doc:"one entry per part and input"`
 }
 
@@ -39,9 +40,15 @@ type BenchResult struct {
 	Part    int     `json:"part" doc:"1 or 2"`
 	Input   string  `json:"input" doc:"sha256 of the input (never the input itself)"`
 	Verdict string  `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed"`
-	Reason  string  `json:"reason,omitempty" doc:"why a run failed (e.g. no executor)"`
-	WallNS  []int64 `json:"wall_ns,omitempty" doc:"raw wall-time samples, nanoseconds"`
-	PeakRSS int64   `json:"peak_rss,omitempty" doc:"peak memory, bytes"`
+	Reason  string  `json:"reason,omitempty" doc:"why it is not correct, from a fixed vocabulary (never solution output or answers)"`
+	WallNS  []int64 `json:"wall_ns,omitempty" doc:"raw wall-time samples of the measured runs, nanoseconds (process start to exit, measured in the VM)"`
+	PeakRSS int64   `json:"peak_rss,omitempty" doc:"peak memory over the measured runs, bytes"`
+
+	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version; a job skips entries whose key has a result"`
+	ExecutorVersion string `json:"executor_version,omitempty" doc:"VM kernel and image identity"`
+	VMProfile       string `json:"vm_profile,omitempty" doc:"VM size, e.g. cpus=2,mem=2048"`
+	Measurement     int    `json:"measurement,omitempty" doc:"measurement version"`
+	Warmups         int    `json:"warmups,omitempty" doc:"discarded warmup runs before the measured ones"`
 }
 
 func init() {

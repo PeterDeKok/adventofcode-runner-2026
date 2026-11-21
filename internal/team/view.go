@@ -71,10 +71,12 @@ type OtherView struct {
 
 // BenchCell is one member's benchmark results for one day.
 type BenchCell struct {
-	Day    int         `json:"day"`
-	Commit string      `json:"commit"`
-	At     time.Time   `json:"at"`
-	Parts  []BenchPart `json:"parts"`
+	Day       int         `json:"day"`
+	Commit    string      `json:"commit"`
+	At        time.Time   `json:"at"`
+	Canonical bool        `json:"canonical"`       // the benchmark gate passed
+	Bench     string      `json:"bench,omitempty"` // canonical, or why not
+	Parts     []BenchPart `json:"parts"`
 }
 
 // BenchPart summarises a part across inputs.
@@ -84,6 +86,11 @@ type BenchPart struct {
 	Correct  int    `json:"correct"`
 	Verdict  string `json:"verdict"`             // correct only when every input was; else the worst
 	MedianNS int64  `json:"median_ns,omitempty"` // median of the per-input medians of correct runs
+	// Spread, derived from the raw samples (never stored): the fastest and
+	// slowest measured run over all inputs, and the number of runs.
+	MinNS int64 `json:"min_ns,omitempty"`
+	MaxNS int64 `json:"max_ns,omitempty"`
+	Runs  int   `json:"runs,omitempty"`
 }
 
 // Build assembles the view from the local clone, without contacting
@@ -213,7 +220,7 @@ var verdictRank = map[string]int{"correct": 0, "unverified": 1, "wrong": 2, "tim
 func benchCells(days map[int]BenchDay) []BenchCell {
 	var out []BenchCell
 	for d, bd := range days {
-		cell := BenchCell{Day: d, Commit: bd.Commit, At: bd.At}
+		cell := BenchCell{Day: d, Commit: bd.Commit, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical"}
 		parts := map[int]*BenchPart{}
 		medians := map[int][]int64{}
 		for _, r := range bd.Results {
@@ -227,6 +234,13 @@ func benchCells(days map[int]BenchDay) []BenchCell {
 				p.Correct++
 				if m := r.Median(); m > 0 {
 					medians[r.Part] = append(medians[r.Part], m)
+				}
+				for _, w := range r.WallNS {
+					if p.MinNS == 0 || w < p.MinNS {
+						p.MinNS = w
+					}
+					p.MaxNS = max(p.MaxNS, w)
+					p.Runs++
 				}
 			}
 			rank, ok := verdictRank[r.Verdict]

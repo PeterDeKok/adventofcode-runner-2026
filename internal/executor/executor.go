@@ -50,10 +50,14 @@ type Result struct {
 	Err      error // the phase could not run or did not exit cleanly
 
 	Wall, User, Sys time.Duration
-	PeakRSS         int64 // bytes; 0 if unavailable
-	Self            time.Duration
-	HasSelf         bool   // the solution reported its own timing
-	Instructions    *int64 // user-space instructions (VM executors with a working PMU)
+	// ProcWall is the process's own wall time, measured next to it (VM
+	// agent): without the transport and copying that Wall includes. 0 when
+	// not measured.
+	ProcWall     time.Duration
+	PeakRSS      int64 // bytes; 0 if unavailable
+	Self         time.Duration
+	HasSelf      bool   // the solution reported its own timing
+	Instructions *int64 // user-space instructions (VM executors with a working PMU)
 	// MetricsNote says why a metric is missing, when that is worth showing.
 	MetricsNote string
 	// Bench is "canonical" when a VM run passed the benchmark gate, else

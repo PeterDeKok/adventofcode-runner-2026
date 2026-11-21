@@ -87,6 +87,7 @@ func serve() error {
 	unix.Uname(&u)
 	return agent.Serve(agent.NewConn(f), agent.Options{
 		BaseEnv: env, Cgroup: "/sys/fs/cgroup", Reap: true,
+		FreshDir: "/run/aoc-fresh", Scratch: []string{"/tmp", "/run", "/dev/shm"}, InputDir: "/input", Seal: "/work",
 		Kernel: strings.TrimRight(string(u.Release[:]), "\x00"),
 	})
 }

@@ -187,21 +187,49 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 }
 
 func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, error) {
-	var r executor.Result
+	vmctx, cancel := phaseContext(ctx, s.Timeout)
+	defer cancel()
+	v, err := e.StartRun(vmctx, s)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	defer v.Close()
+	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout})
+}
+
+// RunVM is a run VM (no network device) holding one build's workspace, for
+// one or many runs.
+type RunVM struct {
+	sess *Session
+	env  []string
+	gate Gate
+}
+
+// RunOptions describe one run in a RunVM.
+type RunOptions struct {
+	Command string
+	Input   string        // host path, copied to GuestInput
+	Timeout time.Duration // 0: none
+	// Fresh runs in a fresh copy of the workspace with emptied scratch
+	// space, so nothing an earlier run wrote is visible (benchmarks).
+	Fresh bool
+}
+
+// StartRun boots a run VM with the workspace of s's build (s.Executor,
+// s.Dir, s.BuildKey; the repo itself when nothing was built).
+func (e *Executor) StartRun(ctx context.Context, s executor.Spec) (*RunVM, error) {
 	m, err := e.manifest(s.Executor)
 	if err != nil {
-		return r, err
+		return nil, err
 	}
 	e.mu.Lock()
 	ws, built := e.builds[e.buildKey(s)]
 	e.mu.Unlock()
 	if !built {
 		if ws, err = RepoTar(s.Dir); err != nil {
-			return r, err
+			return nil, err
 		}
 	}
-	vmctx, cancel := phaseContext(ctx, s.Timeout)
-	defer cancel()
 	cpus := or(e.RunCPUs, 2)
 	gate := CheckGate(cpus)
 	var pin []int
@@ -210,40 +238,58 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 			pin = PinCPUs(cpus)
 		}
 	}
-	sess, err := Start(vmctx, SessionOptions{Assets: e.Assets, Executor: s.Executor, CPUs: cpus, MemoryMB: or(e.RunMemMB, 2048), Pin: pin})
+	sess, err := Start(ctx, SessionOptions{Assets: e.Assets, Executor: s.Executor, CPUs: cpus, MemoryMB: or(e.RunMemMB, 2048), Pin: pin})
 	if err != nil {
-		return r, err
+		return nil, err
 	}
-	defer sess.Close()
-	if err := sess.PutRaw(vmctx, "/work", bytes.NewReader(ws)); err != nil {
-		return r, err
+	if err := sess.PutRaw(ctx, "/work", bytes.NewReader(ws)); err != nil {
+		sess.Close()
+		return nil, err
 	}
-	if s.Input != "" {
-		in, err := fileTar(s.Input, filepath.Base(GuestInput))
+	return &RunVM{sess: sess, env: envList(m.RunEnv), gate: gate}, nil
+}
+
+// Bench is "canonical" when the benchmark gate passed at boot, else
+// "non-canonical: <failed checks>".
+func (v *RunVM) Bench() string {
+	if v.gate.OK() {
+		return "canonical"
+	}
+	return "non-canonical: " + v.gate.Failures()
+}
+
+// Run executes one run.
+func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) {
+	var r executor.Result
+	if o.Input != "" {
+		in, err := fileTar(o.Input, filepath.Base(GuestInput))
 		if err != nil {
 			return r, err
 		}
-		if err := sess.PutRaw(vmctx, filepath.Dir(GuestInput), bytes.NewReader(in)); err != nil {
+		if err := v.sess.PutRaw(ctx, filepath.Dir(GuestInput), bytes.NewReader(in)); err != nil {
 			return r, err
 		}
 	}
-	res, wall, err := sess.Exec(vmctx, agent.Exec{Command: s.Command, Dir: "/work", Env: envList(m.RunEnv), TimeoutNS: int64(s.Timeout)})
+	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh})
 	if err != nil {
 		return r, err
 	}
 	r = toResult(res, wall)
-	r.Bench = "canonical"
-	if !gate.OK() {
-		r.Bench = "non-canonical: " + gate.Failures()
-	}
-	if sess.Counting != "guest" && r.MetricsNote == "" {
-		r.MetricsNote = sess.CountNote
+	r.Bench = v.Bench()
+	if v.sess.Counting != "guest" && r.MetricsNote == "" {
+		r.MetricsNote = v.sess.CountNote
 	}
 	return r, nil
 }
 
+// Close shuts the VM down.
+func (v *RunVM) Close() error { return v.sess.Close() }
+
 func toResult(a agent.Result, wall time.Duration) executor.Result {
 	r := executor.Result{Stdout: a.Stdout, Stderr: a.Stderr, ExitCode: a.ExitCode, TimedOut: a.TimedOut, Wall: wall, Instructions: a.Instructions, MetricsNote: a.MetricsErr}
+	if a.WallNS != nil {
+		r.ProcWall = time.Duration(*a.WallNS)
+	}
 	if a.UserNS != nil {
 		r.User = time.Duration(*a.UserNS)
 	}
