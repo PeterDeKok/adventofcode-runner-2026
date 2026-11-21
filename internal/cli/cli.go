@@ -1,0 +1,270 @@
+// Package cli is the `aoc` command grammar. It never touches os.Args, os.Exit
+// or the process's stdio directly, so the same parser and handlers serve the
+// terminal and the dashboard's `:` command bar.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+)
+
+// Env is everything a command may use from its surroundings.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	Getenv         func(string) string
+	Clock          clock.Clock
+	// Interactive is true when a human can answer prompts on Stdin.
+	Interactive bool
+	// App, when set, is used instead of opening one from Getenv.
+	App *app.App
+}
+
+// Command is one subcommand.
+type Command struct {
+	Name    string
+	Summary string
+	Usage   string // argument synopsis, e.g. "[-year Y] DAY"
+	Hidden  bool
+	// Sub lists subcommands (e.g. samples confirm); Run is then optional.
+	Sub []*Command
+	// Flags declares the command's flags on fs and returns the runner.
+	Flags func(fs *flag.FlagSet, c *Ctx) func(args []string) error
+}
+
+// Ctx is passed to running commands.
+type Ctx struct {
+	context.Context
+	Env
+	year int
+	app  *app.App
+}
+
+// App opens the shared core on first use.
+func (c *Ctx) App() (*app.App, error) {
+	if c.app != nil {
+		return c.app, nil
+	}
+	if c.Env.App != nil {
+		c.app = c.Env.App
+		return c.app, nil
+	}
+	level := slog.LevelInfo
+	if c.Getenv("AOC_DEBUG") != "" {
+		level = slog.LevelDebug
+	}
+	a, err := app.Open(app.Options{
+		Getenv: c.Getenv, Clock: c.Clock,
+		Log: slog.New(slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level})),
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.app = a
+	return a, nil
+}
+
+// Year is the -year flag, defaulting from the profile and date.
+func (c *Ctx) Year() (int, error) {
+	if c.year != 0 {
+		return c.year, nil
+	}
+	a, err := c.App()
+	if err != nil {
+		return 0, err
+	}
+	return a.Config.DefaultYear(a.Clock.Now()), nil
+}
+
+// Printf writes to stdout.
+func (c *Ctx) Printf(format string, args ...any) { fmt.Fprintf(c.Stdout, format, args...) }
+
+// ErrUsage marks a usage error; the message is printed with the usage.
+var ErrUsage = errors.New("usage")
+
+func usageErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrUsage, fmt.Sprintf(format, args...))
+}
+
+// Commands returns the command tree (also used for completion).
+func Commands() []*Command { return commands }
+
+var commands []*Command
+
+func register(c *Command) { commands = append(commands, c) }
+
+// Run executes args (without the program name) and returns an exit code.
+func Run(ctx context.Context, env Env, args []string) int {
+	if env.Getenv == nil {
+		env.Getenv = os.Getenv
+	}
+	if env.Stdin == nil {
+		env.Stdin = strings.NewReader("")
+	}
+	if env.Stdout == nil {
+		env.Stdout = io.Discard
+	}
+	if env.Stderr == nil {
+		env.Stderr = io.Discard
+	}
+	c := &Ctx{Context: ctx, Env: env}
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		printHelp(env.Stdout, args)
+		return 0
+	}
+	cmd, rest, path := find(commands, args)
+	if cmd == nil {
+		fmt.Fprintf(env.Stderr, "aoc: unknown command %q (see `aoc help`)\n", args[0])
+		return 2
+	}
+	if cmd.Flags == nil {
+		printCommandHelp(env.Stderr, cmd, path)
+		return 2
+	}
+	fs := flag.NewFlagSet(path, flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	fs.IntVar(&c.year, "year", 0, "event year (default: profile year, else the current/upcoming event)")
+	run := cmd.Flags(fs, c)
+	fs.Usage = func() {
+		fmt.Fprintf(env.Stderr, "usage: aoc %s %s\n\n%s\n\n", path, cmd.Usage, cmd.Summary)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(interleave(fs, rest)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if err := run(fs.Args()); err != nil {
+		if errors.Is(err, ErrUsage) {
+			fmt.Fprintf(env.Stderr, "aoc %s: %s\n", path, strings.TrimPrefix(err.Error(), "usage: "))
+			fs.Usage()
+			return 2
+		}
+		fmt.Fprintf(env.Stderr, "aoc %s: %v\n", path, err)
+		return 1
+	}
+	return 0
+}
+
+func find(cmds []*Command, args []string) (*Command, []string, string) {
+	var cur *Command
+	path := []string{}
+	for len(args) > 0 {
+		var next *Command
+		for _, c := range cmds {
+			if c.Name == args[0] {
+				next = c
+			}
+		}
+		if next == nil {
+			break
+		}
+		cur, cmds, args = next, next.Sub, args[1:]
+		path = append(path, next.Name)
+	}
+	return cur, args, strings.Join(path, " ")
+}
+
+// interleave lets flags follow positional arguments ("aoc fetch 5 -year 2025").
+func interleave(fs *flag.FlagSet, args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			flags = append(flags, a)
+			name := strings.TrimLeft(a, "-")
+			if !strings.Contains(name, "=") {
+				if f := fs.Lookup(name); f != nil {
+					if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+						if i+1 < len(args) {
+							flags = append(flags, args[i+1])
+							i++
+						}
+					}
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return append(flags, pos...)
+}
+
+func printHelp(w io.Writer, args []string) {
+	if len(args) > 1 {
+		if cmd, _, path := find(commands, args[1:]); cmd != nil {
+			printCommandHelp(w, cmd, path)
+			return
+		}
+	}
+	fmt.Fprintln(w, "aoc — Advent of Code runner\n\nusage: aoc <command> [flags] [args]\n\ncommands:")
+	list := append([]*Command(nil), commands...)
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	for _, c := range list {
+		if !c.Hidden {
+			fmt.Fprintf(w, "  %-10s %s\n", c.Name, c.Summary)
+		}
+	}
+	fmt.Fprintln(w, "\nRun `aoc help <command>` for details. Puzzle data lives in ~/.local/share/aoc.")
+}
+
+func printCommandHelp(w io.Writer, c *Command, path string) {
+	fmt.Fprintf(w, "usage: aoc %s %s\n\n%s\n", path, c.Usage, c.Summary)
+	if len(c.Sub) > 0 {
+		fmt.Fprintln(w, "\nsubcommands:")
+		for _, s := range c.Sub {
+			fmt.Fprintf(w, "  %-10s %s\n", s.Name, s.Summary)
+		}
+	}
+}
+
+// parseDay accepts "5", "05" or "d05".
+func parseDay(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(s), "d"))
+	if err != nil || n < 1 {
+		return 0, usageErr("invalid day %q", s)
+	}
+	return n, nil
+}
+
+// dayArg takes the day from -day or the first positional argument and checks
+// it against the calendar.
+func (c *Ctx) dayArg(flagDay int, args []string) (year, day int, rest []string, err error) {
+	if year, err = c.Year(); err != nil {
+		return
+	}
+	day, rest = flagDay, args
+	if day == 0 {
+		if len(args) == 0 {
+			return 0, 0, nil, usageErr("which day?")
+		}
+		if day, err = parseDay(args[0]); err != nil {
+			return
+		}
+		rest = args[1:]
+	}
+	a, err := c.App()
+	if err != nil {
+		return
+	}
+	if err = a.Calendar.Check(year, day); err != nil {
+		return
+	}
+	return year, day, rest, nil
+}

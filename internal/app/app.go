@@ -1,0 +1,147 @@
+// Package app wires configuration, stores and the gateway together. The CLI
+// and (later) `aoc serve` share it, so both see the same data the same way.
+package app
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-2026/internal/gateway"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-2026/internal/unlock"
+)
+
+// App is the shared core.
+type App struct {
+	Config      config.Config
+	Clock       clock.Clock
+	Calendar    calendar.Calendar
+	Secrets     secrets.Secrets
+	Inputs      inputs.Store
+	Submissions submissions.Log
+	Log         *slog.Logger
+
+	// BaseURL, when set (AOC_BASE_URL), points the gateway at a fake server
+	// and puts it in test mode.
+	BaseURL string
+
+	gwOnce sync.Once
+	gw     *gateway.Gateway
+	gwErr  error
+}
+
+// Options for Open.
+type Options struct {
+	Getenv func(string) string
+	Clock  clock.Clock
+	Log    *slog.Logger
+}
+
+// Open loads configuration and prepares the stores. It does not contact
+// anything; the gateway is built on first use.
+func Open(o Options) (*App, error) {
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	cfg, err := config.Load(o.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	cal, _ := cfg.Calendar()
+	clk := o.Clock
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	if v := o.Getenv("AOC_FAKE_NOW"); v != "" {
+		off, _, err := clock.ParseFakeNow(v)
+		if err != nil {
+			return nil, fmt.Errorf("AOC_FAKE_NOW: %w", err)
+		}
+		if o.Getenv("AOC_BASE_URL") == "" {
+			return nil, fmt.Errorf("AOC_FAKE_NOW only works together with AOC_BASE_URL (a fake server)")
+		}
+		clk = off
+	}
+	log := o.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	a := &App{
+		Config:      cfg,
+		Clock:       clk,
+		Calendar:    cal,
+		Secrets:     secrets.FileStore{Dir: cfg.SecretsDir()},
+		Inputs:      inputs.Store{Root: cfg.Dirs.Data},
+		Submissions: submissions.Log{Root: cfg.Dirs.Data},
+		Log:         log,
+		BaseURL:     o.Getenv("AOC_BASE_URL"),
+	}
+	return a, nil
+}
+
+// DataDir is the data directory.
+func (a *App) DataDir() string { return a.Config.Dirs.Data }
+
+// WriteFormats (re)generates FORMATS.md in the data dir when it changed.
+func (a *App) WriteFormats() error {
+	path := filepath.Join(a.DataDir(), "FORMATS.md")
+	want := formats.Markdown()
+	if b, err := os.ReadFile(path); err == nil && string(b) == want {
+		return nil
+	}
+	return store.WriteFileAtomic(path, []byte(want))
+}
+
+// Cache reads stored AoC responses without contacting anything.
+func (a *App) Cache() gateway.Cache { return gateway.NewCache(a.DataDir()) }
+
+// Gateway returns the gateway, building it on first use.
+func (a *App) Gateway() (*gateway.Gateway, error) {
+	a.gwOnce.Do(func() {
+		interval, err := a.Config.MinInterval()
+		if err != nil {
+			a.gwErr = err
+			return
+		}
+		if err := a.WriteFormats(); err != nil {
+			a.gwErr = err
+			return
+		}
+		a.gw, a.gwErr = gateway.New(gateway.Options{
+			BaseURL:     a.BaseURL,
+			Contact:     a.Config.Profile.Contact,
+			Secrets:     a.Secrets,
+			DataDir:     a.DataDir(),
+			Clock:       a.Clock,
+			Calendar:    a.Calendar,
+			MinInterval: interval,
+		})
+	})
+	return a.gw, a.gwErr
+}
+
+// Watcher builds the unlock watcher for a year.
+func (a *App) Watcher(year int) (*unlock.Watcher, error) {
+	gw, err := a.Gateway()
+	if err != nil {
+		return nil, err
+	}
+	delay, err := a.Config.FetchDelay()
+	if err != nil {
+		return nil, err
+	}
+	return &unlock.Watcher{
+		Year: year, Calendar: a.Calendar, Clock: a.Clock, Gateway: gw,
+		Inputs: a.Inputs, Submissions: a.Submissions, Log: a.Log, Delay: delay,
+	}, nil
+}

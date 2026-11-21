@@ -1,0 +1,144 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
+)
+
+type harness struct {
+	t   *testing.T
+	env map[string]string
+	srv *fakeaoc.Server
+}
+
+func newHarness(t *testing.T, fakeNow time.Time) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	off, anchored, _ := clock.ParseFakeNow(fakeNow.Format(time.RFC3339))
+	srv := fakeaoc.New(2026, 12, off)
+	fake := httptest.NewServer(srv)
+	t.Cleanup(fake.Close)
+	cfg := filepath.Join(dir, "cfg")
+	os.MkdirAll(cfg, 0o700)
+	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n"), 0o600)
+	return &harness{t: t, srv: srv, env: map[string]string{
+		"AOC_BASE_URL":   fake.URL,
+		"AOC_FAKE_NOW":   anchored,
+		"AOC_DATA_DIR":   filepath.Join(dir, "data"),
+		"AOC_CONFIG_DIR": cfg,
+		"HOME":           dir,
+	}}
+}
+
+func (h *harness) run(args ...string) (string, string, int) {
+	var out, errb bytes.Buffer
+	code := Run(context.Background(), Env{
+		Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return h.env[k] },
+	}, args)
+	return out.String(), errb.String(), code
+}
+
+func TestFetchStatusSamplesStory(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Minute))
+	if _, e, code := h.run("fetch", "3"); code == 0 || !strings.Contains(e, "not unlocked") {
+		t.Fatalf("fetch of a locked day: %d %s", code, e)
+	}
+	if out, e, code := h.run("fetch", "2"); code != 0 || !strings.Contains(out, "story fetched, input fetched") {
+		t.Fatalf("fetch: %d %s %s", code, out, e)
+	}
+	out, _, _ := h.run("status")
+	if !regexp.MustCompile(`(?m)^2\s+unlocked\s+part 1\s+cached`).MatchString(out) || !regexp.MustCompile(`(?m)^3\s+locked`).MatchString(out) {
+		t.Fatalf("status:\n%s", out)
+	}
+	out, _, _ = h.run("samples", "2")
+	fields := strings.Fields(strings.Split(out, "\n")[1])
+	if len(fields) < 4 || fields[2] != "14" || fields[3] != "suggested" {
+		t.Fatalf("samples:\n%s", out)
+	}
+	if _, e, code := h.run("samples", "confirm", "-day", "2", fields[0]); code != 0 {
+		t.Fatal(e)
+	}
+	if out, _, _ = h.run("samples", "2"); !strings.Contains(out, "confirmed") {
+		t.Fatalf("not confirmed:\n%s", out)
+	}
+	if out, _, _ = h.run("story", "d02"); !strings.Contains(out, "Invented Puzzle 2") {
+		t.Fatalf("story:\n%s", out)
+	}
+	if n := len(h.srv.Requests()); n != 2 {
+		t.Fatalf("want 2 requests, got %d", n)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1))
+	if _, _, code := h.run("nope"); code != 2 {
+		t.Fatal("unknown command")
+	}
+	if _, _, code := h.run("fetch"); code != 2 {
+		t.Fatal("missing day")
+	}
+	if _, e, code := h.run("fetch", "13"); code != 1 || !strings.Contains(e, "days 1-12") {
+		t.Fatalf("out of range day: %d %s", code, e)
+	}
+	if out, _, code := h.run("help"); code != 0 || !strings.Contains(out, "watch") || strings.Contains(out, "fake-server") {
+		t.Fatal("help")
+	}
+}
+
+func TestCookieCommandsNeverPrintTheCookie(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1))
+	var out, errb bytes.Buffer
+	code := Run(context.Background(), Env{
+		Stdin: strings.NewReader("session=abcdef123456\n"), Stdout: &out, Stderr: &errb,
+		Getenv: func(k string) string { return h.env[k] },
+	}, []string{"cookie", "set"})
+	if code != 0 {
+		t.Fatal(errb.String())
+	}
+	o2, e2, _ := h.run("cookie", "status")
+	for _, s := range []string{out.String(), errb.String(), o2, e2} {
+		if strings.Contains(s, "abcdef123456") {
+			t.Fatal("cookie printed")
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "secrets", "aoc-session"))
+	if strings.TrimSpace(string(b)) != "abcdef123456" {
+		t.Fatalf("stored %q", b)
+	}
+}
+
+func TestEveryFormatIsVersioned(t *testing.T) {
+	all := formats.All()
+	if len(all) < 5 {
+		t.Fatalf("only %d formats registered", len(all))
+	}
+	for _, f := range all {
+		if f.Schema < 1 {
+			t.Errorf("%s has no schema version", f.Name)
+		}
+		if f.Example != nil {
+			fs := formats.Fields(f.Example)
+			if len(fs) == 0 || fs[0].Key != "schema" {
+				t.Errorf("%s: first field must be schema", f.Name)
+			}
+		}
+	}
+	md := formats.Markdown()
+	for _, want := range []string{"## answers", "## submissions", "## http-response", "## profile"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("FORMATS.md lacks %s", want)
+		}
+	}
+}

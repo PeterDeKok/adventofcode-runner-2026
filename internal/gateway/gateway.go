@@ -79,7 +79,7 @@ type Gateway struct {
 	testMode bool
 	cookie   func() (string, error)
 	ua       string
-	dataDir  string
+	Cache
 	clock    clock.Clock
 	cal      calendar.Calendar
 	interval time.Duration
@@ -113,7 +113,7 @@ func New(o Options) (*Gateway, error) {
 		contact = "tests@invalid"
 	}
 	g := &Gateway{
-		base: base, testMode: testMode, dataDir: o.DataDir, clock: o.Clock, cal: o.Calendar,
+		base: base, testMode: testMode, Cache: Cache{dataDir: o.DataDir}, clock: o.Clock, cal: o.Calendar,
 		interval: o.MinInterval,
 		ua:       fmt.Sprintf("%s by %s", RepoURL, contact),
 	}
@@ -334,7 +334,7 @@ func validID(id string) bool {
 
 // Cached returns the latest successful response of a kind without contacting
 // anything.
-func (g *Gateway) Cached(kind string, year, day int) (Response, bool, error) {
+func (g Cache) Cached(kind string, year, day int) (Response, bool, error) {
 	metas, err := g.list(kind, year, day)
 	if err != nil {
 		return Response{}, false, err
@@ -349,12 +349,12 @@ func (g *Gateway) Cached(kind string, year, day int) (Response, bool, error) {
 }
 
 // History returns every stored response of a kind, oldest first.
-func (g *Gateway) History(kind string, year, day int) ([]Meta, error) {
+func (g Cache) History(kind string, year, day int) ([]Meta, error) {
 	return g.list(kind, year, day)
 }
 
 // Load reads a stored response by its meta.
-func (g *Gateway) Load(m Meta) (Response, error) { return g.load(m) }
+func (g Cache) Load(m Meta) (Response, error) { return g.load(m) }
 
 func (g *Gateway) unlocked(year, day int) error {
 	if err := g.cal.Check(year, day); err != nil {
@@ -479,7 +479,14 @@ func (g *Gateway) throttle(ctx context.Context) (func(), error) {
 
 // ---- raw response cache --------------------------------------------------
 
-func (g *Gateway) dir(kind string, year, day int) string {
+// Cache reads stored responses. It never contacts anything, so it works
+// without a profile, cookie or network.
+type Cache struct{ dataDir string }
+
+// NewCache returns a read-only view of the stored responses under dataDir.
+func NewCache(dataDir string) Cache { return Cache{dataDir: dataDir} }
+
+func (g Cache) dir(kind string, year, day int) string {
 	if day == 0 {
 		return filepath.Join(g.dataDir, "http", fmt.Sprint(year), "leaderboard")
 	}
@@ -516,7 +523,7 @@ func (g *Gateway) save(m Meta, body []byte) (Response, error) {
 	return Response{Meta: m, BodyBytes: body}, nil
 }
 
-func (g *Gateway) list(kind string, year, day int) ([]Meta, error) {
+func (g Cache) list(kind string, year, day int) ([]Meta, error) {
 	dir := g.dir(kind, year, day)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -545,7 +552,7 @@ func (g *Gateway) list(kind string, year, day int) ([]Meta, error) {
 	return out, nil
 }
 
-func (g *Gateway) load(m Meta) (Response, error) {
+func (g Cache) load(m Meta) (Response, error) {
 	b, err := os.ReadFile(filepath.Join(g.dataDir, filepath.FromSlash(m.Body)))
 	if err != nil {
 		return Response{}, err

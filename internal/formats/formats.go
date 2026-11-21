@@ -140,7 +140,7 @@ func Markdown() string {
 	b.WriteString("Readers ignore unknown fields; a breaking change bumps `schema`. Logs (JSON Lines) are\n")
 	b.WriteString("append-only: corrections are new records, never edits. A torn last line is the trace of\n")
 	b.WriteString("a crash and is skipped. Whole files are replaced atomically (temp file + rename).\n")
-	b.WriteString("Writers hold an advisory `flock` (on the log itself, or on `<file>.lock`).\n\n")
+	b.WriteString("Writers hold an advisory `flock` (on the log itself, or on a hidden `.<file>.lock`).\n\n")
 	b.WriteString("Everything here is local puzzle data: never commit, upload or share it.\n")
 	for _, f := range All() {
 		fmt.Fprintf(&b, "\n## %s\n\n", f.Name)

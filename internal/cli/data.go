@@ -1,0 +1,401 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+)
+
+func init() {
+	register(&Command{
+		Name: "status", Summary: "show every day of the year: locked/unlocked, story, input, samples, stars",
+		Usage: "[-year Y]",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			return func(args []string) error { return status(c) }
+		},
+	})
+	register(&Command{
+		Name: "fetch", Summary: "fetch a day's story and input now (only once unlocked; cached forever)",
+		Usage: "[-year Y] DAY",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			return func(args []string) error {
+				year, d, _, err := c.dayArg(*day, args)
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				w, err := a.Watcher(year)
+				if err != nil {
+					return err
+				}
+				res, err := w.Sync(c, d)
+				if err != nil {
+					return err
+				}
+				c.Printf("day %d: story %s, input %s, %d sample suggestion(s)\n", d,
+					fresh(res.FetchedStory || res.RefreshedStory), fresh(res.FetchedInput), res.Samples)
+				return nil
+			}
+		},
+	})
+	register(&Command{
+		Name: "watch", Summary: "fetch each day's story and input automatically a few seconds after unlock",
+		Usage: "[-year Y]",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			return func(args []string) error {
+				year, err := c.Year()
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				w, err := a.Watcher(year)
+				if err != nil {
+					return err
+				}
+				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
+				defer stop()
+				gw, _ := a.Gateway()
+				mode := "live"
+				if gw.TestMode() {
+					mode = "test mode → " + gw.BaseURL()
+				}
+				c.Printf("watching %d (%s); Ctrl-C to stop\n", year, mode)
+				if err := w.Run(ctx); err != nil && ctx.Err() == nil {
+					return err
+				}
+				return nil
+			}
+		},
+	})
+	register(&Command{
+		Name: "story", Summary: "print a day's story (part 2 once unlocked) from the local cache",
+		Usage: "[-year Y] DAY",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			return func(args []string) error {
+				year, d, _, err := c.dayArg(*day, args)
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				page, ok, err := a.Cache().Cached("puzzle", year, d)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("day %d not fetched yet (run `aoc fetch %d` or `aoc watch`)", d, d)
+				}
+				c.Printf("%s", puzzle.Parse(page.BodyBytes).StoryText())
+				return nil
+			}
+		},
+	})
+	register(&Command{
+		Name: "samples", Summary: "list, confirm or reject a day's samples",
+		Usage: "[-year Y] DAY | samples confirm|reject|show ...",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			return func(args []string) error { return listSamples(c, *day, args) }
+		},
+		Sub: []*Command{
+			{
+				Name: "confirm", Summary: "confirm a sample's expected answer (optionally correcting it); confirmed samples gate personal runs",
+				Usage: "[-year Y] -day D -part P [-answer X] ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "part 1 or 2 (default: every part with a suggestion)")
+					answer := fs.String("answer", "", "expected answer, overriding the suggestion")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							parts := []int{*part}
+							if *part == 0 {
+								if *answer != "" {
+									return usageErr("-answer needs -part")
+								}
+								parts = nil
+								for p := 1; p <= 2; p++ {
+									if x := a.e.Answers.Part(p); x != nil && x.Provenance == inputs.Suggested {
+										parts = append(parts, p)
+									}
+								}
+								if len(parts) == 0 {
+									return errors.New("nothing to confirm; pass -part and -answer")
+								}
+							}
+							for _, p := range parts {
+								if err := a.store.Confirm(a.e, p, *answer, a.now); err != nil {
+									return err
+								}
+								c.Printf("confirmed sample %s part %d\n", a.e.Short(), p)
+							}
+							return nil
+						})
+					}
+				},
+			},
+			{
+				Name: "reject", Summary: "drop a sample's answer for a part",
+				Usage: "[-year Y] -day D -part P ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "part 1 or 2")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							if *part != 1 && *part != 2 {
+								return usageErr("-part must be 1 or 2")
+							}
+							if err := a.store.Reject(a.e, *part); err != nil {
+								return err
+							}
+							c.Printf("rejected sample %s part %d\n", a.e.Short(), *part)
+							return nil
+						})
+					}
+				},
+			},
+			{
+				Name: "show", Summary: "print a sample's input",
+				Usage: "[-year Y] -day D ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							b, err := readFile(a.e.InputPath())
+							c.Printf("%s", b)
+							return err
+						})
+					}
+				},
+			},
+		},
+	})
+	register(&Command{
+		Name: "cookie", Summary: "manage the adventofcode.com session cookie",
+		Usage: "set|status|delete",
+		Sub: []*Command{
+			{
+				Name: "set", Summary: "read the session cookie from stdin and store it (0600)",
+				Usage: "< cookie.txt",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						if c.Interactive {
+							fmt.Fprint(c.Stderr, "paste the value of the `session` cookie, then Enter: ")
+						}
+						line, err := bufio.NewReader(c.Stdin).ReadString('\n')
+						if err != nil && line == "" {
+							return errors.New("no cookie on stdin")
+						}
+						v := strings.TrimPrefix(strings.TrimSpace(line), "session=")
+						if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
+							return err
+						}
+						c.Printf("session cookie stored in %s\n", a.Config.SecretsDir())
+						return nil
+					}
+				},
+			},
+			{
+				Name: "status", Summary: "say whether a session cookie is stored (never prints it)",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						_, err = a.Secrets.Get(secrets.SessionCookie)
+						switch {
+						case errors.Is(err, secrets.ErrNotFound):
+							c.Printf("no session cookie stored; run `aoc cookie set`\n")
+						case err != nil:
+							return err
+						default:
+							c.Printf("session cookie stored\n")
+						}
+						if a.Config.Profile.Contact == "" {
+							c.Printf("warning: no `contact` in %s; the gateway will not contact adventofcode.com\n", a.Config.ProfilePath())
+						}
+						return nil
+					}
+				},
+			},
+			{
+				Name: "delete", Summary: "remove the stored session cookie",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						return a.Secrets.Delete(secrets.SessionCookie)
+					}
+				},
+			},
+		},
+	})
+	register(&Command{
+		Name: "formats", Summary: "print FORMATS.md: every file format the tool writes",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			return func(args []string) error {
+				c.Printf("%s", formats.Markdown())
+				return nil
+			}
+		},
+	})
+}
+
+func fresh(b bool) string {
+	if b {
+		return "fetched"
+	}
+	return "cached"
+}
+
+type sampleCtx struct {
+	store inputs.Store
+	e     inputs.Entry
+	now   time.Time
+}
+
+func sampleAction(c *Ctx, flagDay int, args []string, fn func(sampleCtx) error) error {
+	year, d, rest, err := c.dayArg(flagDay, args)
+	if err != nil {
+		return err
+	}
+	if flagDay == 0 && len(rest) == 0 {
+		return usageErr("which sample? pass -day D and the sample ID")
+	}
+	if len(rest) != 1 {
+		return usageErr("pass exactly one sample ID")
+	}
+	a, _ := c.App()
+	e, err := a.Inputs.Find(year, d, rest[0])
+	if err != nil {
+		return err
+	}
+	if e.Answers.Kind != inputs.KindSample {
+		return fmt.Errorf("%s is not a sample", e.Short())
+	}
+	return fn(sampleCtx{store: a.Inputs, e: e, now: a.Clock.Now()})
+}
+
+func listSamples(c *Ctx, flagDay int, args []string) error {
+	year, d, _, err := c.dayArg(flagDay, args)
+	if err != nil {
+		return err
+	}
+	a, _ := c.App()
+	list, err := a.Inputs.Samples(year, d)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		c.Printf("no samples for day %d yet\n", d)
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tPART\tEXPECTED\tSTATE\tINPUT")
+	for _, e := range list {
+		b, _ := readFile(e.InputPath())
+		preview := strings.ReplaceAll(strings.TrimSpace(string(b)), "\n", "⏎")
+		if len(preview) > 40 {
+			preview = preview[:40] + "…"
+		}
+		for p := 1; p <= 2; p++ {
+			if x := e.Answers.Part(p); x != nil {
+				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", e.Short(), p, x.Value, x.Provenance, preview)
+			}
+		}
+	}
+	tw.Flush()
+	c.Printf("\nconfirm with: aoc samples confirm -day %d ID   (add -part P -answer X to correct one)\n", d)
+	return nil
+}
+
+func status(c *Ctx) error {
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	a, _ := c.App()
+	n := a.Calendar.DaysIn(year)
+	if n == 0 {
+		return fmt.Errorf("no puzzle days configured for %d", year)
+	}
+	now := a.Clock.Now()
+	subs, issues, err := a.Submissions.Read(year)
+	if err != nil {
+		return err
+	}
+	for _, i := range issues {
+		fmt.Fprintf(c.Stderr, "warning: %s\n", i)
+	}
+	cache := a.Cache()
+	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(tw, "DAY\tSTATE\tSTORY\tINPUT\tSAMPLES\tSTARS\n")
+	for d := 1; d <= n; d++ {
+		state := "unlocked"
+		if !calendar.Unlocked(year, d, now) {
+			state = "locked, " + countdown(calendar.Unlock(year, d).Sub(now))
+		}
+		story := "-"
+		if p, ok, _ := cache.Cached("puzzle", year, d); ok {
+			story = fmt.Sprintf("part %d", puzzle.Parse(p.BodyBytes).Parts())
+		}
+		input := "-"
+		if _, ok, _ := a.Inputs.Personal(year, d); ok {
+			input = "cached"
+		}
+		samples := "-"
+		if list, _ := a.Inputs.Samples(year, d); len(list) > 0 {
+			conf, sugg := 0, 0
+			for _, e := range list {
+				for p := 1; p <= 2; p++ {
+					if x := e.Answers.Part(p); x != nil {
+						if x.Provenance == inputs.Confirmed {
+							conf++
+						} else {
+							sugg++
+						}
+					}
+				}
+			}
+			samples = fmt.Sprintf("%d confirmed, %d suggested", conf, sugg)
+		}
+		stars := ""
+		for p := 1; p <= 2; p++ {
+			if _, ok := submissions.AcceptedAt(subs, d, p); ok {
+				stars += "*"
+			}
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", d, state, story, input, samples, stars)
+	}
+	return tw.Flush()
+}
+
+func countdown(d time.Duration) string {
+	d = d.Round(time.Second)
+	days := int(d / (24 * time.Hour))
+	d -= time.Duration(days) * 24 * time.Hour
+	if days > 0 {
+		return fmt.Sprintf("%dd %s", days, d)
+	}
+	return d.String()
+}

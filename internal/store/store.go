@@ -33,13 +33,15 @@ const (
 // Lock is a held advisory lock.
 type Lock struct{ f *os.File }
 
-// LockFile takes an exclusive advisory lock on path+".lock", creating it if
-// needed. Used to serialise read-modify-write of whole files.
+// LockFile takes an exclusive advisory lock on a hidden sibling of path
+// (".<name>.lock"), creating it if needed. Used to serialise
+// read-modify-write of whole files.
 func LockFile(path string) (*Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(path), DirPerm); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, FilePerm)
+	lockPath := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, FilePerm)
 	if err != nil {
 		return nil, err
 	}
