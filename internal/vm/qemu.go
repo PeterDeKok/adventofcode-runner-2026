@@ -127,7 +127,7 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	}
 	s.cmd = exec.Command(bin, args...)
 	s.cmd.Stdout, s.cmd.Stderr = io.Discard, &s.stderr
-	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	s.cmd.SysProcAttr = procAttr()
 	if err := s.cmd.Start(); err != nil {
 		return fail(fmt.Errorf("starting %s: %w", QEMU, err))
 	}

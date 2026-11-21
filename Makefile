@@ -16,7 +16,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.key
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
-.PHONY: help build release install dist web web-test test vet fmt check fresh-clone clean formats vm-agent vm test-vm
+.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross clean formats vm-agent vm test-vm
 VM_ASSETS ?= $(HOME)/.cache/aoc/vm
 
 help: ## list targets
@@ -85,7 +85,10 @@ vet: ## go vet
 fmt: ## fail if any Go file needs gofmt
 	@test -z "$$(gofmt -l cmd internal web/*.go)" || { gofmt -l cmd internal web/*.go; exit 1; }
 
-check: fmt vet test fresh-clone ## gofmt + vet + test + fresh-clone
+cross: ## vet every release platform (catches Linux-only code in shared packages)
+	$(foreach p,$(PLATFORMS),GOOS=$(word 1,$(subst /, ,$(p))) GOARCH=$(word 2,$(subst /, ,$(p))) $(GO) vet ./... &&) true
+
+check: fmt vet cross test fresh-clone ## gofmt + vet + cross-platform vet + test + fresh-clone
 
 # What a fresh clone contains: the tracked files, including uncommitted edits
 # to them (git stash create makes a commit object without touching anything),

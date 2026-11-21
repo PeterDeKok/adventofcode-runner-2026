@@ -210,7 +210,7 @@ func (r *Repo) Git(ctx context.Context, dir string, args ...string) (string, err
 	)
 	// A new session has no controlling terminal, so ssh cannot ask for a
 	// passphrase or a host key either: it fails, and we report it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = procAttr()
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
