@@ -10,17 +10,34 @@ curl -fsSL https://github.com/PeterDeKok/adventofcode-runner-2026/releases/lates
 ## 0. Once: the release signing key
 
 Release binaries update themselves, but only to a release whose `SHA256SUMS`
-is signed by a key embedded in them. Create the key once and keep it safe and
-off the repo:
+carries an SSH signature by a key embedded in them. The private key never
+touches the repo or a plain file: it lives in an SSH agent (here Bitwarden's),
+and `make dist` asks the agent to sign through `ssh-keygen -Y sign`.
 
-```sh
-make build
-bin/aoc dev release-key -out ~/.config/aoc-release/release.key
-```
+1. In Bitwarden, create a new **SSH key** item of type Ed25519 (for example
+   "aoc release"), separate from your git signing key. Make sure the
+   Bitwarden SSH agent is enabled and `SSH_AUTH_SOCK` points at it.
+2. Copy the item's public key into a file (only the public key):
 
-Put the printed `ed25519 …` line in `internal/update/release.pub` and commit
-it. Every release from then on carries that key. `make dist` refuses to sign
-with a key the binaries would not trust.
+   ```sh
+   mkdir -p ~/.config/aoc-release
+   echo 'ssh-ed25519 AAAA… aoc release' > ~/.config/aoc-release/release.pub
+   ```
+
+3. Check it and get the line to trust:
+
+   ```sh
+   make build
+   bin/aoc dev release-key -pub ~/.config/aoc-release/release.pub
+   ```
+
+   It prints the key's fingerprint, the line to add to
+   `internal/update/release.pub`, and whether your agent offers the key.
+4. Add that line to `internal/update/release.pub` and commit it. Every
+   release from then on trusts that key.
+
+`make dist` refuses to finish with a signature by a key the binaries would not
+trust. Bitwarden asks you to approve each signature.
 
 To rotate: add the new key's line, release once (still signed with the old
 key), then sign with the new key and remove the old line.
@@ -39,14 +56,15 @@ make dist                        # refuses a dirty tree
 `make dist` builds the dashboard, then four static release binaries with
 the dashboard embedded (linux and darwin, each for amd64 and arm64), then the
 VM assets with Docker (kernel and executor images, linux/amd64). It signs
-`SHA256SUMS` with `RELEASE_KEY` (default `~/.config/aoc-release/release.key`)
+`SHA256SUMS` with the key whose public half is `RELEASE_KEY` (default
+`~/.config/aoc-release/release.pub`; the private key in your SSH agent)
 and writes everything to `bin/dist/`:
 
 | File | What |
 | --- | --- |
 | `aoc_<os>_<arch>.tar.gz` | `aoc` + README. Names carry no version, so `releases/latest/download/…` works. Archives are reproducible: sorted, zeroed mtimes and owners, `gzip -n`. |
 | `SHA256SUMS` | checksums of the archives and `install.sh`; the install script refuses an archive that does not match |
-| `SHA256SUMS.sig` | Ed25519 signature over `SHA256SUMS`; installed binaries update only when it verifies |
+| `SHA256SUMS.sig` | SSH signature (namespace `aoc-release`) over `SHA256SUMS`; installed binaries update only when it verifies. Check it yourself: `ssh-keygen -Y verify -f <(echo "release $(cat ~/.config/aoc-release/release.pub)") -I release -n aoc-release -s SHA256SUMS.sig < SHA256SUMS` |
 | `install.sh` | copy of `scripts/install.sh` |
 | `aoc-vm_kernel_amd64.gz`, `aoc-vm_<executor>_amd64.ext4.gz`, `aoc-vm_cache_amd64.ext4.gz` | VM kernel, executor images, empty dependency cache. Release binaries download them on the first `aoc run -vm` (or `aoc vm fetch`) and check them against the signed `SHA256SUMS`. The images are large (hundreds of MB compressed); upload them with the rest. |
 

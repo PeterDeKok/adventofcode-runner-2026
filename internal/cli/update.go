@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -85,73 +85,101 @@ func init() {
 			continue
 		}
 		cmd.Sub = append(cmd.Sub, &Command{
-			Name: "release-key", Summary: "generate the release signing key (keep it off the repo)",
-			Usage: "-out FILE",
+			Name: "release-key", Summary: "check a release public key (ssh-ed25519) and print the line for internal/update/release.pub",
+			Usage: "-pub FILE",
 			Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-				out := fs.String("out", "", "where to write the private key (0600; must not exist)")
-				comment := fs.String("comment", "aoc release key", "comment for the public key line")
+				pubFile := fs.String("pub", "", "the release key's OpenSSH public key file (e.g. exported from Bitwarden)")
 				return func([]string) error {
-					if *out == "" {
-						return usageErr("-out is required")
+					if *pubFile == "" {
+						return usageErr("-pub is required")
 					}
-					priv, pub, err := update.GenerateKey(*comment)
+					b, err := os.ReadFile(*pubFile)
 					if err != nil {
 						return err
 					}
-					if err := os.MkdirAll(filepath.Dir(*out), 0o700); err != nil {
-						return err
-					}
-					f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+					pub, err := update.ParsePublicKey(strings.TrimSpace(string(b)))
 					if err != nil {
 						return err
 					}
-					if _, err := f.Write(priv); err != nil {
-						f.Close()
-						return err
+					f := strings.Fields(string(b))
+					line := update.PublicKeyLine(pub, strings.Join(f[2:], " "))
+					c.Printf("key %s\n", update.KeyID(pub))
+					trusted := false
+					for _, k := range update.TrustedKeys() {
+						trusted = trusted || k.Equal(pub)
 					}
-					if err := f.Close(); err != nil {
-						return err
+					if trusted {
+						c.Printf("this binary already trusts it\n")
+					} else {
+						c.Printf("add this line to internal/update/release.pub and commit it:\n%s\n", line)
 					}
-					c.Printf("private key: %s (back it up; never commit it)\nadd this line to internal/update/release.pub:\n%s", *out, pub)
+					switch inAgent(c, line) {
+					case "yes":
+						c.Printf("your SSH agent holds the private key: make dist can sign\n")
+					case "no":
+						c.Printf("note: your SSH agent ($SSH_AUTH_SOCK) does not offer this key; unlock it (e.g. in Bitwarden) before make dist\n")
+					}
 					return nil
 				}
 			},
 		}, &Command{
-			Name: "sign-release", Summary: "sign a release's SHA256SUMS (writes SHA256SUMS.sig)",
+			Name: "sign-release", Summary: "sign a release's SHA256SUMS with ssh-keygen (writes SHA256SUMS.sig)",
 			Usage: "-key FILE SHA256SUMS",
 			Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-				keyFile := fs.String("key", "", "private release key")
+				keyFile := fs.String("key", "", "the release key: its public key file (private key in your SSH agent), or a private key file")
 				return func(args []string) error {
 					if *keyFile == "" || len(args) != 1 {
 						return usageErr("want -key FILE SHA256SUMS")
-					}
-					kb, err := os.ReadFile(*keyFile)
-					if err != nil {
-						return err
-					}
-					priv, err := update.ParsePrivateKey(kb)
-					if err != nil {
-						return err
 					}
 					sums, err := os.ReadFile(args[0])
 					if err != nil {
 						return err
 					}
-					sig := update.Sign(priv, sums)
-					// Installed binaries trust the keys this build embeds; a key
-					// they do not know would make the release uninstallable.
-					if _, err := update.Verify(update.TrustedKeys(), sums, sig); err != nil {
-						return fmt.Errorf("this key is not in internal/update/release.pub: %w", err)
+					sigPath := args[0] + ".sig"
+					os.Remove(sigPath) // ssh-keygen does not overwrite
+					// ssh-keygen talks to the agent (or reads the key file);
+					// aoc never sees the private key.
+					cmd := exec.CommandContext(c, "ssh-keygen", "-q", "-Y", "sign", "-n", update.Namespace, "-f", *keyFile, args[0])
+					cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stderr, c.Stderr
+					if err := cmd.Run(); err != nil {
+						return fmt.Errorf("ssh-keygen -Y sign: %w", err)
 					}
-					if err := os.WriteFile(args[0]+".sig", sig, 0o644); err != nil {
+					sig, err := os.ReadFile(sigPath)
+					if err != nil {
 						return err
 					}
-					c.Printf("signed %s with key %s\n", args[0], strings.Fields(string(sig))[1])
+					// Installed binaries trust the keys this build embeds; a key
+					// they do not know would make the release uninstallable.
+					id, err := update.Verify(update.TrustedKeys(), sums, sig)
+					if err != nil {
+						os.Remove(sigPath)
+						return fmt.Errorf("not signed by a key in internal/update/release.pub: %w", err)
+					}
+					c.Printf("signed %s with key %s\n", args[0], id)
 					return nil
 				}
 			},
 		})
 	}
+}
+
+// inAgent reports whether the SSH agent offers the key: yes, no, or ""
+// (no agent, or ssh-add missing).
+func inAgent(c *Ctx, line string) string {
+	if c.Getenv("SSH_AUTH_SOCK") == "" {
+		return ""
+	}
+	out, err := exec.CommandContext(c, "ssh-add", "-L").Output()
+	if err != nil && len(out) == 0 {
+		return "no"
+	}
+	blob := strings.Fields(line)[1]
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && f[1] == blob {
+			return "yes"
+		}
+	}
+	return "no"
 }
 
 // updaterFor builds the updater; in a rehearsal (AOC_UPDATE_URL set),

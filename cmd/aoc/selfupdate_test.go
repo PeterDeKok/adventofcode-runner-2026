@@ -63,11 +63,10 @@ func TestReleaseBinaryUpdatesItself(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds two release binaries")
 	}
-	privFile, pubLine, _ := update.GenerateKey("e2e")
-	priv, _ := update.ParsePrivateKey(privFile)
+	priv, pubLine, _ := update.GenerateKey("e2e")
 	src := filepath.Join(t.TempDir(), "src")
 	copyTree(t, "../..", src)
-	os.WriteFile(filepath.Join(src, "internal", "update", "release.pub"), pubLine, 0o644)
+	os.WriteFile(filepath.Join(src, "internal", "update", "release.pub"), []byte(pubLine+"\n"), 0o644)
 	old := buildRelease(t, src, "v0.1.0")
 	next := buildRelease(t, src, "v0.2.0")
 

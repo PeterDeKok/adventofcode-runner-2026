@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"crypto/ed25519"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update/updatetest"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
@@ -67,27 +70,42 @@ func TestUpdateCommand(t *testing.T) {
 }
 
 func TestReleaseKeyTools(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not available")
+	}
 	updatetest.New(t) // trusts its own key only
 	h := newHarness(t, calendar.Unlock(2026, 1))
-	key := filepath.Join(t.TempDir(), "k", "release.key")
-	out, e, code := h.run("dev", "release-key", "-out", key)
-	if code != 0 || !strings.Contains(out, "ed25519 ") {
-		t.Fatalf("%d %s %s", code, out, e)
+	key := filepath.Join(t.TempDir(), "release")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "aoc release", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v %s", err, out)
 	}
-	if st, _ := os.Stat(key); st.Mode().Perm() != 0o600 {
-		t.Fatalf("key mode %v", st.Mode().Perm())
-	}
-	if _, _, code := h.run("dev", "release-key", "-out", key); code == 0 {
-		t.Fatal("overwrote an existing key")
+	out, e, code := h.run("dev", "release-key", "-pub", key+".pub")
+	if code != 0 || !strings.Contains(out, "key SHA256:") || !strings.Contains(out, "add this line") || !strings.Contains(out, "ssh-ed25519 ") {
+		t.Fatalf("release-key: %d %s %s", code, out, e)
 	}
 	sums := filepath.Join(t.TempDir(), "SHA256SUMS")
 	os.WriteFile(sums, []byte("abc  aoc_linux_amd64.tar.gz\n"), 0o644)
 	// A key the binaries do not embed would make the release uninstallable.
-	if _, e, code := h.run("dev", "sign-release", "-key", key, sums); code == 0 || !strings.Contains(e, "not in internal/update/release.pub") {
+	if _, e, code := h.run("dev", "sign-release", "-key", key, sums); code == 0 || !strings.Contains(e, "not signed by a key in internal/update/release.pub") {
 		t.Fatalf("signed with an unembedded key: %d %s", code, e)
 	}
 	if _, err := os.Stat(sums + ".sig"); err == nil {
-		t.Fatal("signature written anyway")
+		t.Fatal("signature left behind")
+	}
+	// Trusted: ssh-keygen signs, and the signature verifies.
+	b, _ := os.ReadFile(key + ".pub")
+	pub, _ := update.ParsePublicKey(string(b))
+	update.SetTestKeys([]ed25519.PublicKey{pub})
+	if out, e, code := h.run("dev", "sign-release", "-key", key, sums); code != 0 || !strings.Contains(out, update.KeyID(pub)) {
+		t.Fatalf("sign-release: %d %s %s", code, out, e)
+	}
+	sig, _ := os.ReadFile(sums + ".sig")
+	msg, _ := os.ReadFile(sums)
+	if _, err := update.Verify([]ed25519.PublicKey{pub}, msg, sig); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, _ := h.run("dev", "release-key", "-pub", key+".pub"); !strings.Contains(out, "already trusts it") {
+		t.Fatalf("trusted key: %s", out)
 	}
 }
 
@@ -124,5 +142,51 @@ to = "09:00"
 	os.WriteFile(cfg, []byte("schema = 1\n[update]\nunlock_quiet = false\n[[update.quiet]]\nfrom = \"25:00\"\nto = \"01:00\"\n"), 0o600)
 	if _, e, code := h.run("status"); code == 0 || !strings.Contains(e, "update.quiet[0]") {
 		t.Fatalf("bad window accepted: %s", e)
+	}
+}
+
+// The private key stays in an SSH agent (Bitwarden's, in production): given
+// only the public key file, sign-release signs through the agent.
+func TestSignReleaseThroughSSHAgent(t *testing.T) {
+	for _, tool := range []string{"ssh-keygen", "ssh-agent", "ssh-add"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	dir := t.TempDir()
+	key, sock := filepath.Join(dir, "release"), filepath.Join(dir, "agent.sock")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v %s", err, out)
+	}
+	agent := exec.Command("ssh-agent", "-D", "-a", sock)
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	if out, err := exec.Command("ssh-add", "-q", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v %s", err, out)
+	}
+	os.Remove(key) // only the agent holds the private key now
+	b, _ := os.ReadFile(key + ".pub")
+	pub, _ := update.ParsePublicKey(string(b))
+	update.SetTestKeys([]ed25519.PublicKey{pub})
+	t.Cleanup(func() { update.SetTestKeys(nil) })
+
+	h := newHarness(t, calendar.Unlock(2026, 1))
+	h.env["SSH_AUTH_SOCK"] = sock
+	if out, _, _ := h.run("dev", "release-key", "-pub", key+".pub"); !strings.Contains(out, "your SSH agent holds the private key") {
+		t.Fatalf("release-key: %s", out)
+	}
+	sums := filepath.Join(dir, "SHA256SUMS")
+	os.WriteFile(sums, []byte("abc  aoc_linux_amd64.tar.gz\n"), 0o644)
+	if out, e, code := h.run("dev", "sign-release", "-key", key+".pub", sums); code != 0 || !strings.Contains(out, "signed") {
+		t.Fatalf("sign-release via the agent: %d %s %s", code, out, e)
 	}
 }

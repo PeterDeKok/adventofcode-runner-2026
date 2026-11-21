@@ -13,7 +13,7 @@ LDFLAGS   := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # Release binaries may update themselves; their SHA256SUMS is signed with this
 # key, whose public half is in internal/update/release.pub (RELEASING.md).
-RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.key
+RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.pub
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
 .PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm
@@ -48,7 +48,7 @@ install: release ## install bin/aoc into $(PREFIX)/bin, then run `aoc setup`
 # script can use releases/latest), SHA256SUMS, its signature and install.sh.
 dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into bin/dist
 	@case "$(VERSION)" in *dirty*) [ -n "$(ALLOW_DIRTY)" ] || { echo "refusing a dirty tree ($(VERSION)); commit first or set ALLOW_DIRTY=1"; exit 1; };; esac
-	@test -r "$(RELEASE_KEY)" || { echo "no release key at $(RELEASE_KEY) (RELEASE_KEY=…; see RELEASING.md)"; exit 1; }
+	@test -r "$(RELEASE_KEY)" || { echo "no release public key at $(RELEASE_KEY) (RELEASE_KEY=…; the private key stays in your SSH agent; see RELEASING.md)"; exit 1; }
 	@rm -rf $(DIST) && mkdir -p $(DIST)
 	@for p in $(PLATFORMS); do \
 	  os=$${p%/*}; arch=$${p#*/}; d=$(DIST)/aoc_$${os}_$${arch}; \

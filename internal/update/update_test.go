@@ -80,19 +80,15 @@ func (rs *releaseServer) publish(tag string, priv ed25519.PrivateKey, binary []b
 }
 
 func key(t *testing.T) (ed25519.PrivateKey, ed25519.PublicKey) {
-	privFile, pubLine, err := GenerateKey("test")
+	priv, line, err := GenerateKey("test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := ParsePrivateKey(privFile)
+	pub, err := ParsePublicKey(line)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pubs, err := ParsePublicKeys(pubLine)
-	if err != nil || len(pubs) != 1 {
-		t.Fatal(pubs, err)
-	}
-	return priv, pubs[0]
+	return priv, pub
 }
 
 type rig struct {
@@ -191,8 +187,7 @@ func TestRefusesUnsignedOrTamperedReleases(t *testing.T) {
 	cases := map[string]func(rs *releaseServer, priv ed25519.PrivateKey){
 		"no signature": func(rs *releaseServer, _ ed25519.PrivateKey) { delete(rs.files["v0.2.0"], "SHA256SUMS.sig") },
 		"other key": func(rs *releaseServer, _ ed25519.PrivateKey) {
-			other, _, _ := GenerateKey("x")
-			p, _ := ParsePrivateKey(other)
+			p, _, _ := GenerateKey("x")
 			rs.files["v0.2.0"]["SHA256SUMS.sig"] = Sign(p, rs.files["v0.2.0"]["SHA256SUMS"])
 		},
 		"sums changed after signing": func(rs *releaseServer, _ ed25519.PrivateKey) {

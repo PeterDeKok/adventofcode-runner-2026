@@ -33,14 +33,13 @@ type Server struct {
 // New starts a server and makes its key the trusted one.
 func New(t *testing.T) *Server {
 	t.Helper()
-	privFile, pubLine, err := update.GenerateKey("test")
+	priv, line, err := update.GenerateKey("test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{file: map[string][]byte{}}
-	s.Key, _ = update.ParsePrivateKey(privFile)
-	pubs, _ := update.ParsePublicKeys(pubLine)
-	update.SetTestKeys(pubs)
+	s := &Server{file: map[string][]byte{}, Key: priv}
+	pub, _ := update.ParsePublicKey(line)
+	update.SetTestKeys([]ed25519.PublicKey{pub})
 	t.Cleanup(func() { update.SetTestKeys(nil) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
