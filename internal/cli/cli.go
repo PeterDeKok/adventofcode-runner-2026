@@ -30,6 +30,9 @@ type Env struct {
 	// Confirm asks the user a yes/no question. Without it, actions that need
 	// confirmation (submitting) refuse to proceed.
 	Confirm func(prompt string) (bool, error)
+	// Ask reads one line from the user after showing prompt; secret input is
+	// not echoed. Nil when nobody can answer (then flags and defaults apply).
+	Ask func(prompt string, secret bool) (string, error)
 	// App, when set, is used instead of opening one from Getenv.
 	App *app.App
 }

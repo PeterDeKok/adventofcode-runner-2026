@@ -10,11 +10,18 @@ import (
 	"syscall"
 	"time"
 
+	"io/fs"
+
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 	"github.com/PeterDeKok/adventofcode-runner-2026/web"
 )
 
 func init() {
+	version.Dashboard = func() bool {
+		_, err := fs.Stat(web.Dist(), "index.html")
+		return err == nil
+	}
 	cli.Register(&cli.Command{
 		Name:    "serve",
 		Summary: "serve the dashboard on localhost and fetch puzzle data automatically while it runs",

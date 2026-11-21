@@ -197,6 +197,7 @@ var notFromDashboard = map[string]string{
 	"watch": "auto-fetch already runs inside `aoc serve`",
 	"serve": "already serving",
 	"dev":   "developer tools are CLI-only",
+	"setup": "it asks questions and writes the profile; run it in a terminal",
 }
 
 type commandRequest struct {

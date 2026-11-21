@@ -196,14 +196,10 @@ func init() {
 						if err != nil {
 							return err
 						}
-						if c.Interactive {
-							fmt.Fprint(c.Stderr, "paste the value of the `session` cookie, then Enter: ")
+						v, err := readCookie(c)
+						if err != nil {
+							return err
 						}
-						line, err := bufio.NewReader(c.Stdin).ReadString('\n')
-						if err != nil && line == "" {
-							return errors.New("no cookie on stdin")
-						}
-						v := strings.TrimPrefix(strings.TrimSpace(line), "session=")
 						if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
 							return err
 						}
@@ -413,4 +409,27 @@ func countdown(d time.Duration) string {
 		return fmt.Sprintf("%dd %s", days, d)
 	}
 	return d.String()
+}
+
+// readCookie reads the session cookie: a hidden prompt when interactive,
+// else the first line of stdin. A "session=" prefix is accepted.
+func readCookie(c *Ctx) (string, error) {
+	var line string
+	if c.Ask != nil {
+		var err error
+		if line, err = c.Ask("paste the value of the `session` cookie (hidden), then Enter: ", true); err != nil {
+			return "", err
+		}
+	} else {
+		l, err := bufio.NewReader(c.Stdin).ReadString('\n')
+		if err != nil && l == "" {
+			return "", errors.New("no cookie on stdin")
+		}
+		line = l
+	}
+	v := strings.TrimPrefix(strings.TrimSpace(line), "session=")
+	if v == "" || strings.ContainsAny(v, " \t;") {
+		return "", errors.New("that does not look like a session cookie value")
+	}
+	return v, nil
 }

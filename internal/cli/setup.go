@@ -1,0 +1,502 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
+)
+
+func init() {
+	register(&Command{
+		Name: "setup", Summary: "write the profile, prepare the solution repo and scaffold a day (asks; every answer is also a flag)",
+		Usage: "[-contact ADDR] [-repo DIR] [-level managed|assisted|byo] [-lang go|node] [-day N] [-yes]",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			var o setupOpts
+			fs.StringVar(&o.contact, "contact", "", "contact address sent in the User-Agent to adventofcode.com (required)")
+			fs.StringVar(&o.repo, "repo", "", "solution repo directory (default ~/adventofcode-YEAR; created if missing)")
+			fs.StringVar(&o.level, "level", "", "handholding: managed (scaffolded days), assisted (your commands), byo (existing aoc.toml or Makefile)")
+			fs.StringVar(&o.lang, "lang", "", "managed: template language, go or node")
+			fs.StringVar(&o.layout, "layout", "", "managed: day directory pattern (default d{dd})")
+			fs.StringVar(&o.executor, "executor", "", "assisted: executor (go or node)")
+			fs.StringVar(&o.build, "build", "", "assisted: build command template")
+			fs.StringVar(&o.run, "run", "", "assisted: run command template ({day} {dd} {part} {input})")
+			fs.StringVar(&o.test, "test", "", "assisted: test command template ({day} {dd})")
+			fs.StringVar(&o.cookieFile, "cookie-file", "", "read the session cookie from this file instead of asking")
+			fs.IntVar(&o.day, "day", 0, "day to scaffold (default: the latest unlocked day, else day 1)")
+			fs.BoolVar(&o.git, "git", true, "git init a new repo")
+			fs.BoolVar(&o.yes, "yes", false, "do not ask; use flags, the current profile and defaults")
+			return func(args []string) error {
+				if len(args) > 0 {
+					return usageErr("unexpected arguments %q", args)
+				}
+				return setup(c, o)
+			}
+		},
+	})
+	register(&Command{
+		Name: "new", Summary: "scaffold a day from the templates (managed); never overwrites",
+		Usage: "[-year Y] [DAY]",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			repo := fs.String("repo", "", "solution repo (default: profile `repo`)")
+			return func(args []string) error {
+				a, err := c.App()
+				if err != nil {
+					return err
+				}
+				year, day, err := c.optionalDay(args)
+				if err != nil {
+					return err
+				}
+				o, err := scaffoldOpts(c, a, *repo, year)
+				if err != nil {
+					return err
+				}
+				files, err := scaffold.NewDay(o, day)
+				if err != nil {
+					return err
+				}
+				dir := a.Config.Profile.DayDir(day)
+				if len(files) == 0 {
+					c.Printf("day %d: %s already exists; nothing changed\n", day, dir)
+				} else {
+					c.Printf("day %d: created %s in %s\n", day, strings.Join(files, ", "), o.Repo)
+				}
+				c.Printf("next: aoc test %d · aoc run %d\n", day, day)
+				return nil
+			}
+		},
+	})
+	register(&Command{
+		Name: "test", Summary: "run the day's tests (the contract's test command) with its confirmed samples in $PUZZLE_SAMPLES",
+		Usage: "[-year Y] [-repo DIR] DAY",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
+			timeout := fs.Duration("timeout", 10*time.Minute, "time limit")
+			return func(args []string) error {
+				year, day, _, err := c.dayArg(0, args)
+				if err != nil {
+					return err
+				}
+				return runTests(c, year, day, *repo, *timeout)
+			}
+		},
+	})
+	register(&Command{
+		Name: "version", Summary: "print the version",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			return func([]string) error {
+				c.Printf("%s\n", version.String())
+				return nil
+			}
+		},
+	})
+}
+
+type setupOpts struct {
+	contact, repo, level, lang, layout string
+	executor, build, run, test         string
+	cookieFile                         string
+	day                                int
+	git, yes                           bool
+}
+
+// asker returns answers: from the user when one can answer, else the default.
+type asker struct {
+	c   *Ctx
+	off bool
+}
+
+func (q asker) ask(prompt, def string, valid func(string) error) (string, error) {
+	if q.off || q.c.Ask == nil {
+		if valid != nil {
+			if err := valid(def); err != nil {
+				return "", err
+			}
+		}
+		return def, nil
+	}
+	for {
+		p := prompt
+		if def != "" {
+			p += " [" + def + "]"
+		}
+		v, err := q.c.Ask(p+": ", false)
+		if err != nil {
+			return "", err
+		}
+		if v == "" {
+			v = def
+		}
+		if valid == nil {
+			return v, nil
+		}
+		if err := valid(v); err != nil {
+			fmt.Fprintf(q.c.Stderr, "  %v\n", err)
+			continue
+		}
+		return v, nil
+	}
+}
+
+func oneOf(opts ...string) func(string) error {
+	return func(v string) error {
+		for _, o := range opts {
+			if v == o {
+				return nil
+			}
+		}
+		return fmt.Errorf("choose one of: %s", strings.Join(opts, ", "))
+	}
+}
+
+func required(what string) func(string) error {
+	return func(v string) error {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s is required", what)
+		}
+		return nil
+	}
+}
+
+// first returns the first non-empty value.
+func first(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (c *Ctx) home() string {
+	if h := c.Getenv("HOME"); h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+func setup(c *Ctx, o setupOpts) error {
+	a, err := c.App()
+	if err != nil {
+		return err
+	}
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	p := a.Config.Profile
+	q := asker{c: c, off: o.yes}
+	if c.Ask != nil && !o.yes {
+		c.Printf("aoc setup for Advent of Code %d. Enter keeps the [default].\n\n", year)
+	}
+
+	// Who is asking: AoC wants automated tools to carry a contact address.
+	if p.Contact, err = q.ask("Contact address (sent to adventofcode.com in the User-Agent)",
+		first(o.contact, p.Contact), required("a contact address")); err != nil {
+		return err
+	}
+	if p.Level, err = q.ask("Handholding: managed (scaffolded days) | assisted (your commands) | byo (existing contract)",
+		first(o.level, p.Level, config.LevelManaged), oneOf(config.LevelManaged, config.LevelAssisted, config.LevelBYO)); err != nil {
+		return err
+	}
+	repoDef := first(o.repo, p.Repo, fmt.Sprintf("~/adventofcode-%d", year))
+	if p.Repo, err = q.ask("Solution repo directory", repoDef, required("a directory")); err != nil {
+		return err
+	}
+	repo := a.Config.RepoDir(p.Repo, c.home())
+	if repo, err = filepath.Abs(repo); err != nil {
+		return err
+	}
+
+	var created []string
+	switch p.Level {
+	case config.LevelManaged:
+		if p.Lang, err = q.ask("Language: go | node", first(o.lang, p.Lang, defaultLang()), oneOf(scaffold.Langs...)); err != nil {
+			return err
+		}
+		if p.Layout = first(o.layout, p.Layout, config.DefaultLayout); scaffold.CheckLayout(p.Layout) != nil {
+			return scaffold.CheckLayout(p.Layout)
+		}
+		created, err = scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: year})
+		if err != nil {
+			return err
+		}
+	case config.LevelAssisted:
+		s := contract.File{}
+		if p.Solution != nil {
+			s = *p.Solution
+		}
+		if s.Executor, err = q.ask("Executor: go | node", first(o.executor, s.Executor, defaultLang()), oneOf(executor.Known...)); err != nil {
+			return err
+		}
+		if s.Build, err = q.ask("Build command (optional; {day} {dd})", first(o.build, s.Build), nil); err != nil {
+			return err
+		}
+		if s.Run, err = q.ask("Run command ({day} {dd} {part} {input})", first(o.run, s.Run), required("a run command")); err != nil {
+			return err
+		}
+		if s.Test, err = q.ask("Test command (optional; {day} {dd})", first(o.test, s.Test), nil); err != nil {
+			return err
+		}
+		p.Solution = &s
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			return err
+		}
+		wrote, err := scaffold.WriteContract(repo, s)
+		if err != nil {
+			return err
+		}
+		if wrote {
+			created = append(created, "aoc.toml")
+		} else {
+			fmt.Fprintf(c.Stderr, "note: %s/aoc.toml exists and was kept; your commands are in the profile\n", repo)
+		}
+	case config.LevelBYO:
+		if _, err := contract.Find(repo); err != nil {
+			return fmt.Errorf("%s: %w; add an aoc.toml or a Makefile (see `aoc formats`), or choose -level managed", repo, err)
+		}
+	}
+	gitInit := false
+	if o.git && p.Level != config.LevelBYO && !insideGit(repo) {
+		if _, err := exec.LookPath("git"); err == nil {
+			if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+				fmt.Fprintf(c.Stderr, "warning: git init: %v %s\n", err, out)
+			} else {
+				gitInit = true
+			}
+		}
+	}
+
+	// Session cookie: optional here; without it nothing is fetched yet.
+	cookie, err := setupCookie(c, a, o, q)
+	if err != nil {
+		return err
+	}
+
+	if c.YearFlag() != 0 {
+		p.Year = year
+	}
+	if err := a.Config.WriteProfile(p); err != nil {
+		return err
+	}
+	a.Config.Profile = p // later steps (the gateway) use the new profile
+	c.Printf("\nprofile: %s\n", a.Config.ProfilePath())
+	switch {
+	case len(created) > 0:
+		c.Printf("repo:    %s (created %s)\n", repo, strings.Join(created, ", "))
+	default:
+		c.Printf("repo:    %s\n", repo)
+	}
+	if gitInit {
+		c.Printf("git:     initialised (commit nothing but code: .gitignore allows only that)\n")
+	}
+
+	day := o.day
+	if day == 0 {
+		day = latestUnlocked(a, year)
+	}
+	if err := a.Calendar.Check(year, day); err != nil {
+		return err
+	}
+	if p.Level == config.LevelManaged {
+		files, err := scaffold.NewDay(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: year}, day)
+		if err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			c.Printf("day %d:   %s\n", day, strings.Join(files, ", "))
+		}
+	}
+	if calendar.Unlocked(year, day, a.Clock.Now()) && (cookie || a.BaseURL != "") {
+		if w, err := a.Watcher(year); err != nil {
+			fmt.Fprintf(c.Stderr, "warning: not fetching day %d: %v\n", day, err)
+		} else if res, err := w.Sync(c, day); err != nil {
+			fmt.Fprintf(c.Stderr, "warning: fetching day %d: %v\n", day, err)
+		} else {
+			c.Printf("fetched: day %d story and input (%d sample suggestion(s))\n", day, res.Samples)
+		}
+	}
+	lang := p.Lang
+	if p.Level == config.LevelAssisted {
+		lang = p.Solution.Executor
+	}
+	if lang != "" {
+		if _, err := exec.LookPath(lang); err != nil {
+			fmt.Fprintf(c.Stderr, "warning: %s is not installed; install it to build and run your solutions\n", lang)
+		}
+	}
+	if !cookie && a.BaseURL == "" {
+		c.Printf("\nnext: aoc cookie set (needed to fetch inputs), then aoc run %d\n", day)
+	} else {
+		c.Printf("\nnext: aoc run %d   (or aoc serve for the dashboard)\n", day)
+	}
+	return nil
+}
+
+// setupCookie stores a cookie from -cookie-file or a hidden prompt and
+// reports whether one is stored afterwards.
+func setupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (bool, error) {
+	_, err := a.Secrets.Get(secrets.SessionCookie)
+	stored := err == nil
+	var v string
+	switch {
+	case o.cookieFile != "":
+		b, err := os.ReadFile(o.cookieFile)
+		if err != nil {
+			return stored, err
+		}
+		v = strings.TrimPrefix(strings.TrimSpace(string(b)), "session=")
+	case c.Ask != nil && !q.off:
+		hint := "Enter to skip"
+		if stored {
+			hint = "Enter keeps the stored one"
+		}
+		line, err := c.Ask("Session cookie from adventofcode.com (hidden; "+hint+"): ", true)
+		if err != nil {
+			return stored, err
+		}
+		v = strings.TrimPrefix(line, "session=")
+	}
+	if v == "" {
+		return stored, nil
+	}
+	if strings.ContainsAny(v, " \t;") {
+		return stored, errors.New("that does not look like a session cookie value")
+	}
+	if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
+		return stored, err
+	}
+	c.Printf("cookie:  stored in %s\n", a.Config.SecretsDir())
+	return true, a.Cache().ClearAuth()
+}
+
+func defaultLang() string {
+	if _, err := exec.LookPath("go"); err != nil {
+		if _, err := exec.LookPath("node"); err == nil {
+			return "node"
+		}
+	}
+	return "go"
+}
+
+func insideGit(dir string) bool {
+	if _, err := exec.LookPath("git"); err != nil {
+		return false
+	}
+	return exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil
+}
+
+// latestUnlocked is the newest unlocked day, else day 1.
+func latestUnlocked(a *app.App, year int) int {
+	now := a.Clock.Now()
+	for d := a.Calendar.DaysIn(year); d >= 1; d-- {
+		if calendar.Unlocked(year, d, now) {
+			return d
+		}
+	}
+	return 1
+}
+
+// optionalDay is the positional day, else the latest unlocked day.
+func (c *Ctx) optionalDay(args []string) (int, int, error) {
+	if len(args) > 0 {
+		y, d, _, err := c.dayArg(0, args)
+		return y, d, err
+	}
+	y, err := c.Year()
+	if err != nil {
+		return 0, 0, err
+	}
+	a, _ := c.App()
+	return y, latestUnlocked(a, y), nil
+}
+
+func scaffoldOpts(c *Ctx, a *app.App, explicitRepo string, year int) (scaffold.Options, error) {
+	p := a.Config.Profile
+	if p.Level != "" && p.Level != config.LevelManaged {
+		return scaffold.Options{}, fmt.Errorf("aoc new scaffolds managed repos; your profile says level = %q", p.Level)
+	}
+	if p.Lang == "" {
+		return scaffold.Options{}, errors.New("no template language in the profile; run `aoc setup`")
+	}
+	repo, err := filepath.Abs(a.Config.RepoDir(explicitRepo, c.home()))
+	if err != nil {
+		return scaffold.Options{}, err
+	}
+	return scaffold.Options{Repo: repo, Lang: p.Lang, Layout: first(p.Layout, config.DefaultLayout), Year: year}, nil
+}
+
+// testSample is one $PUZZLE_SAMPLES entry.
+type testSample struct {
+	Part   int    `json:"part"`
+	Input  string `json:"input"`
+	Answer string `json:"answer"`
+}
+
+func runTests(c *Ctx, year, day int, explicitRepo string, timeout time.Duration) error {
+	a, _ := c.App()
+	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
+	if err != nil {
+		return err
+	}
+	plan, err := ct.TestPlan(day)
+	if err != nil {
+		return err
+	}
+	list, err := a.Inputs.Samples(year, day)
+	if err != nil {
+		return err
+	}
+	samples := []testSample{}
+	unconfirmed := 0
+	for _, e := range list {
+		for part := 1; part <= 2; part++ {
+			x := e.Answers.Part(part)
+			switch {
+			case x == nil:
+			case x.Provenance == inputs.Confirmed:
+				samples = append(samples, testSample{Part: part, Input: e.InputPath(), Answer: x.Value})
+			default:
+				unconfirmed++
+			}
+		}
+	}
+	b, _ := json.MarshalIndent(samples, "", "  ")
+	tmp := filepath.Join(a.DataDir(), "tmp", fmt.Sprintf("samples-%d-d%02d-%d.json", year, day, os.Getpid()))
+	if err := store.WriteFileAtomic(tmp, b); err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	c.Printf("test: %s (%d confirmed sample(s))\n", plan.Run, len(samples))
+	if unconfirmed > 0 {
+		c.Printf("note: %d suggested sample answer(s) not confirmed yet: aoc samples %d\n", unconfirmed, day)
+	}
+	res := executor.Native{}.Run(c, executor.Spec{
+		Executor: plan.Executor, Dir: ct.Dir, Command: plan.Run, Timeout: timeout,
+		Env: []string{"PUZZLE_SAMPLES=" + tmp},
+	})
+	c.Stdout.Write(res.Stdout)
+	c.Stderr.Write(res.Stderr)
+	if res.Err != nil {
+		return fmt.Errorf("tests failed: %v", res.Err)
+	}
+	return nil
+}
