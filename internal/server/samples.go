@@ -1,0 +1,74 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+)
+
+type addSampleRequest struct {
+	Part   int    `json:"part"`
+	Input  string `json:"input"`
+	Answer string `json:"answer"`
+}
+
+// maxSample bounds a pasted sample.
+const maxSample = 1 << 20
+
+// handleAddSample adds the user's own sample (confirmed), as `aoc samples
+// add` does from a file.
+func (s *Server) handleAddSample(w http.ResponseWriter, r *http.Request) {
+	a := s.App
+	year := s.year(r)
+	day, err := strconv.Atoi(r.PathValue("day"))
+	if err == nil {
+		err = a.Calendar.Check(year, day)
+	}
+	if err != nil {
+		apiError(w, http.StatusNotFound, err)
+		return
+	}
+	var req addSampleRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSample+4096)).Decode(&req); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	body := []byte(strings.ReplaceAll(req.Input, "\r\n", "\n"))
+	switch {
+	case !calendar.Unlocked(year, day, a.Clock.Now()):
+		err = fmt.Errorf("day %d has not unlocked yet", day)
+	case req.Part != 1 && req.Part != 2:
+		err = errors.New("part must be 1 or 2")
+	case len(bytes.TrimSpace(body)) == 0:
+		err = errors.New("the sample input is empty")
+	case strings.TrimSpace(req.Answer) == "" || strings.ContainsAny(req.Answer, "\r\n"):
+		err = errors.New("give the expected answer (one line)")
+	}
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !bytes.HasSuffix(body, []byte("\n")) {
+		body = append(body, '\n')
+	}
+	e, err := a.Inputs.Add(year, day, body, inputs.Answers{Kind: inputs.KindSample})
+	if err == nil && e.Answers.Kind != inputs.KindSample {
+		err = errors.New("this content is stored as an input, not a sample")
+	}
+	if err == nil {
+		err = a.Inputs.Confirm(e, req.Part, req.Answer, a.Clock.Now())
+	}
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.Notify(day)
+	writeJSON(w, map[string]string{"id": e.ID, "short": e.Short()})
+}

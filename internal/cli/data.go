@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -109,13 +111,66 @@ func init() {
 		},
 	})
 	register(&Command{
-		Name: "samples", Summary: "list, confirm or reject a day's samples",
-		Usage: "[-year Y] DAY | samples confirm|reject|show ...",
+		Name: "samples", Summary: "list, add, confirm or reject a day's samples",
+		Usage: "[-year Y] DAY | samples add|confirm|reject|show ...",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			return func(args []string) error { return listSamples(c, *day, args) }
 		},
 		Sub: []*Command{
+			{
+				Name: "add", Summary: "add your own sample (confirmed: it gates personal runs); as many per part as you like",
+				Usage: "[-year Y] -day D -part P -answer X FILE",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "part 1 or 2")
+					answer := fs.String("answer", "", "the expected answer")
+					return func(args []string) error {
+						if len(args) != 1 {
+							return usageErr("want one FILE with the sample input")
+						}
+						if *part != 1 && *part != 2 {
+							return usageErr("-part must be 1 or 2")
+						}
+						if strings.TrimSpace(*answer) == "" {
+							return usageErr("-answer is required")
+						}
+						year, d, _, err := c.dayArg(*day, nil)
+						if err != nil {
+							return err
+						}
+						body, err := os.ReadFile(args[0])
+						if err != nil {
+							return err
+						}
+						if len(bytes.TrimSpace(body)) == 0 {
+							return fmt.Errorf("%s is empty", args[0])
+						}
+						if !bytes.HasSuffix(body, []byte("\n")) {
+							body = append(body, '\n')
+						}
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						if !calendar.Unlocked(year, d, a.Clock.Now()) {
+							return fmt.Errorf("%d day %d has not unlocked yet", year, d)
+						}
+						e, err := a.Inputs.Add(year, d, body, inputs.Answers{Kind: inputs.KindSample})
+						if err != nil {
+							return err
+						}
+						if e.Answers.Kind != inputs.KindSample {
+							return errors.New("this content is stored as an input, not a sample")
+						}
+						if err := a.Inputs.Confirm(e, *part, *answer, a.Clock.Now()); err != nil {
+							return err
+						}
+						c.Printf("added sample %s for day %d part %d (confirmed: it gates personal runs)\n", e.Short(), d, *part)
+						return nil
+					}
+				},
+			},
 			{
 				Name: "confirm", Summary: "confirm a sample's expected answer (optionally correcting it); confirmed samples gate personal runs",
 				Usage: "[-year Y] -day D -part P [-answer X] ID",

@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.handleState)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
+	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
 	api.HandleFunc("POST /api/command", s.handleCommand)
 	api.HandleFunc("POST /api/cancel", s.handleCancel)
 	api.HandleFunc("GET /api/complete", s.handleComplete)
@@ -209,11 +210,12 @@ func (s *Server) year(r *http.Request) int {
 
 // Commands the dashboard may not run: they block or need a terminal.
 var notFromDashboard = map[string]string{
-	"watch":  "auto-fetch already runs inside `aoc serve`",
-	"serve":  "already serving",
-	"dev":    "developer tools are CLI-only",
-	"setup":  "it asks questions and writes the profile; run it in a terminal",
-	"import": "it reads files from your disk; run it in a terminal",
+	"watch":       "auto-fetch already runs inside `aoc serve`",
+	"serve":       "already serving",
+	"dev":         "developer tools are CLI-only",
+	"setup":       "it asks questions and writes the profile; run it in a terminal",
+	"import":      "it reads files from your disk; run it in a terminal",
+	"samples add": "it reads a file from your disk; run it in a terminal",
 	// Two-word keys refuse one subcommand.
 	"team timer":  "it installs systemd units; run it in a terminal",
 	"bench run":   "benchmark jobs take long; run it in a terminal or use the timer",

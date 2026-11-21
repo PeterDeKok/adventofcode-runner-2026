@@ -106,3 +106,33 @@ func TestTeamViewWithAndWithoutRepoAccess(t *testing.T) {
 		t.Fatalf("team timer from the dashboard: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAddSampleFromTheDashboard(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 2).Add(time.Hour))
+	var out map[string]string
+	r.api("POST", "/api/day/2/samples", map[string]any{"part": 1, "input": "1\r\n2", "answer": "3"}, &out)
+	if out["short"] == "" {
+		t.Fatalf("%v", out)
+	}
+	var dv dayView
+	r.api("GET", "/api/day/2", nil, &dv)
+	found := false
+	for _, s := range dv.Samples {
+		found = found || (s.Provenance == "confirmed" && s.Expected == "3" && s.Part == 1)
+	}
+	if !found {
+		t.Fatalf("samples: %+v", dv.Samples)
+	}
+	for _, bad := range []map[string]any{
+		{"part": 3, "input": "1", "answer": "1"},
+		{"part": 1, "input": "  ", "answer": "1"},
+		{"part": 1, "input": "1", "answer": "a\nb"},
+	} {
+		if w := r.do("POST", "/api/day/2/samples", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, bad); w.Code != 400 {
+			t.Errorf("%v: %d", bad, w.Code)
+		}
+	}
+	if w := r.do("POST", "/api/day/5/samples", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]any{"part": 1, "input": "1", "answer": "1"}); w.Code != 400 {
+		t.Errorf("locked day: %d", w.Code)
+	}
+}

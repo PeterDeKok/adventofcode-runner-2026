@@ -194,3 +194,8 @@ table.runs tr.other td { color: var(--muted); }
 table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px; border-top: 1px dashed var(--line-2); }
 .card .actions { display: flex; gap: 12px; }
 .repo-url { margin-top: 12px; font-size: 12px; overflow-wrap: anywhere; }
+.add-sample { margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.add-sample textarea, .add-sample select {
+  font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 8px 10px;
+}
+.add-sample textarea { width: 100%; resize: vertical; }

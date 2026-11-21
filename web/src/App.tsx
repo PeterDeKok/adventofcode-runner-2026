@@ -226,7 +226,7 @@ export function App(props: { token: string }) {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement;
-      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
       // Cancel the running command: ctrl-c (unless copying a selection) or x.
       if ((busy || running) && !confirm) {
         const copying = (window.getSelection()?.toString() ?? "") !== "" || (typing && (target as HTMLInputElement).selectionStart !== (target as HTMLInputElement).selectionEnd);
@@ -313,6 +313,10 @@ export function App(props: { token: string }) {
                 <>
                   <Story view={view} />
                   <Samples samples={view.samples} part={curPart}
+                    onAdd={async (p, input, answer) => {
+                      try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
+                      catch (e) { return String(e instanceof Error ? e.message : e); }
+                    }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
                   <Runs runs={view.runs} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
                 </>

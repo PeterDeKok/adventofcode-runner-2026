@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
@@ -120,11 +120,44 @@ function verdictClass(v?: string): string {
   return "muted";
 }
 
-export function Samples(props: { samples: Sample[]; part: number; onConfirm: (s: Sample) => void }) {
+export function Samples(props: {
+  samples: Sample[]; part: number; onConfirm: (s: Sample) => void;
+  onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
+}) {
   const list = props.samples;
+  const [adding, setAdding] = useState(false);
+  const [input, setInput] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [addPart, setAddPart] = useState(props.part);
+  const [err, setErr] = useState<string | null>(null);
+  const add = async () => {
+    const e = await props.onAdd(addPart, input, answer);
+    setErr(e);
+    if (!e) { setAdding(false); setInput(""); setAnswer(""); }
+  };
   return (
     <section>
-      <div className="sec-head"><span>-- samples --</span><span className="keys"><kbd>t</kbd> run samples</span></div>
+      <div className="sec-head">
+        <span>-- samples --</span>
+        <span className="keys">
+          <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add your own]"}</button>
+          {" · "}<kbd>t</kbd> run samples
+        </span>
+      </div>
+      {adding && (
+        <form className="add-sample" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <label className="field-label" htmlFor="sample-input">sample input</label>
+          <textarea id="sample-input" value={input} onChange={(e) => setInput(e.target.value)} rows={6} spellCheck={false} />
+          <div className="field">
+            <select aria-label="part" value={addPart} onChange={(e) => setAddPart(Number(e.target.value))}>
+              <option value={1}>part 1</option><option value={2}>part 2</option>
+            </select>
+            <input aria-label="expected answer" placeholder="expected answer" value={answer} onChange={(e) => setAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
+            <button className="primary" disabled={!input.trim() || !answer.trim()}>[add]</button>
+          </div>
+          <div className="hint">added samples are confirmed: they gate your runs{err && <span className="bad"> · {err}</span>}</div>
+        </form>
+      )}
       {list.length === 0 ? <div className="empty">no samples yet</div> : (
         <div className="list">
           {list.map((s) => {

@@ -121,6 +121,9 @@ export class Api {
   command(line: string, confirm?: string): Promise<CommandResult> {
     return this.call("/api/command", { method: "POST", body: JSON.stringify({ line, confirm }) });
   }
+  addSample(day: number, part: number, input: string, answer: string): Promise<{ id: string; short: string }> {
+    return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer }) });
+  }
   update(): Promise<UpdateInfo> { return this.call("/api/update"); }
   updateCheck(): Promise<UpdateInfo> { return this.call("/api/update/check", { method: "POST" }); }
   updateApply(major: boolean): Promise<UpdateInfo> {

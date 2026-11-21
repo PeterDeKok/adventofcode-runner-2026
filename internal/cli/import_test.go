@@ -119,3 +119,36 @@ func TestFetchedPageRecordsAnswersSolvedInTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+// Your own samples: confirmed on adding, several per part, both parts on one
+// input, and they gate runs like confirmed suggestions.
+func TestSamplesAdd(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Hour))
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
+	os.WriteFile(a, []byte("1\n2\n"), 0o644)
+	os.WriteFile(b, []byte("5\n5"), 0o644)
+	for _, args := range [][]string{
+		{"-day", "2", "-part", "1", "-answer", "3", a},
+		{"-day", "2", "-part", "2", "-answer", "6", a},
+		{"-day", "2", "-part", "1", "-answer", "10", b},
+	} {
+		if out, e, code := h.run(append([]string{"samples", "add"}, args...)...); code != 0 || !strings.Contains(out, "added sample") {
+			t.Fatalf("add %v: %d %s %s", args, code, out, e)
+		}
+	}
+	out, _, _ := h.run("samples", "2")
+	if strings.Count(out, "confirmed") != 3 || strings.Contains(out, "suggested") {
+		t.Fatalf("samples:\n%s", out)
+	}
+	for _, bad := range [][]string{
+		{"-day", "2", "-part", "3", "-answer", "1", a},
+		{"-day", "2", "-part", "1", a},
+		{"-part", "1", "-answer", "1", a},
+		{"-day", "9", "-part", "1", "-answer", "1", a},
+	} {
+		if _, _, code := h.run(append([]string{"samples", "add"}, bad...)...); code == 0 {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}
