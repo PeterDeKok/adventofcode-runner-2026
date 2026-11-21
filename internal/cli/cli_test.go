@@ -32,7 +32,7 @@ func newHarness(t *testing.T, fakeNow time.Time) *harness {
 	t.Cleanup(fake.Close)
 	cfg := filepath.Join(dir, "cfg")
 	os.MkdirAll(cfg, 0o700)
-	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n"), 0o600)
+	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n[gateway]\nmin_interval = \"10ms\"\n"), 0o600)
 	return &harness{t: t, srv: srv, env: map[string]string{
 		"AOC_BASE_URL":   fake.URL,
 		"AOC_FAKE_NOW":   anchored,
@@ -140,5 +140,42 @@ func TestEveryFormatIsVersioned(t *testing.T) {
 		if !strings.Contains(md, want) {
 			t.Errorf("FORMATS.md lacks %s", want)
 		}
+	}
+}
+
+func TestRunAndSubmitFromTheCLI(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Minute))
+	repo, _ := filepath.Abs(filepath.Join("..", "..", "examples", "go-toml"))
+	if _, _, code := h.run("fetch", "2"); code != 0 {
+		t.Fatal("fetch")
+	}
+	out, e, code := h.run("run", "2", "-repo", repo)
+	if code != 0 || !strings.Contains(out, "[unverified]") {
+		t.Fatalf("run: %d\n%s\n%s", code, out, e)
+	}
+	answer := strings.Fields(strings.TrimPrefix(out, "day 2 part 1: "))[0]
+
+	// Without a terminal, nothing is submitted.
+	if _, e, code := h.run("submit", "2"); code != 1 || !strings.Contains(e, "confirmation") {
+		t.Fatalf("submitted without confirmation: %s", e)
+	}
+	var asked string
+	var o bytes.Buffer
+	code = Run(context.Background(), Env{
+		Stdout: &o, Stderr: &o, Getenv: func(k string) string { return h.env[k] },
+		Confirm: func(p string) (bool, error) { asked = p; return true, nil },
+	}, []string{"submit", "2"})
+	if code != 0 || !strings.Contains(asked, answer) || !strings.Contains(o.String(), "accepted") {
+		t.Fatalf("submit: %d %q\n%s", code, asked, o.String())
+	}
+	if out, _, _ := h.run("status"); !regexp.MustCompile(`(?m)^2\s+unlocked\s+part 2\s+cached.*\*\s*$`).MatchString(out) {
+		t.Fatalf("status after accept:\n%s", out)
+	}
+	// Part 2 is now the default; the earlier part 1 run re-judges as correct.
+	if out, _, _ := h.run("runs", "2"); !strings.Contains(out, "correct") {
+		t.Fatalf("runs:\n%s", out)
+	}
+	if out, _, code := h.run("run", "2", "-repo", repo); code != 0 || !strings.Contains(out, "day 2 part 2:") {
+		t.Fatalf("part 2 run: %s", out)
 	}
 }

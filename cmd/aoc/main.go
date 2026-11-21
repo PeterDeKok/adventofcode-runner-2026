@@ -2,8 +2,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
 )
@@ -11,8 +14,21 @@ import (
 func main() {
 	st, _ := os.Stdin.Stat()
 	interactive := st != nil && st.Mode()&os.ModeCharDevice != 0
-	os.Exit(cli.Run(context.Background(), cli.Env{
+	env := cli.Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Getenv: os.Getenv, Interactive: interactive,
-	}, os.Args[1:]))
+	}
+	if interactive {
+		in := bufio.NewReader(os.Stdin)
+		env.Confirm = func(prompt string) (bool, error) {
+			fmt.Fprintf(os.Stderr, "%s [y/N] ", prompt)
+			line, err := in.ReadString('\n')
+			if err != nil && line == "" {
+				return false, err
+			}
+			a := strings.ToLower(strings.TrimSpace(line))
+			return a == "y" || a == "yes", nil
+		}
+	}
+	os.Exit(cli.Run(context.Background(), env, os.Args[1:]))
 }

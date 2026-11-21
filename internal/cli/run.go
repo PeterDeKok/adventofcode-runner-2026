@@ -1,0 +1,296 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/runner"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submit"
+)
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+func init() {
+	register(&Command{
+		Name:    "run",
+		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input",
+		Usage:   "[-year Y] [-part P] [-samples] [-input ID]... [-repo DIR] [-timeout D] DAY",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
+			samplesOnly := fs.Bool("samples", false, "run the samples only")
+			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
+			timeout := fs.Duration("timeout", 10*time.Minute, "time limit per phase")
+			var ids multiFlag
+			fs.Var(&ids, "input", "run against this stored input (ID prefix) instead of your own; repeatable")
+			return func(args []string) error {
+				year, d, _, err := c.dayArg(*day, args)
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				p, err := c.defaultPart(year, d, *part)
+				if err != nil {
+					return err
+				}
+				r := a.Runner(*timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
+				out, err := r.Run(c, runner.Request{
+					Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(*repo, c.Getenv("HOME")),
+					SamplesOnly: *samplesOnly, Inputs: ids,
+				})
+				for _, w := range out.Warnings {
+					fmt.Fprintf(c.Stderr, "warning: %s\n", w)
+				}
+				if err != nil {
+					return err
+				}
+				if len(out.Samples) == 0 {
+					fmt.Fprintf(c.Stderr, "no samples for part %d (see `aoc samples %d`)\n", p, d)
+				}
+				if out.Unconfirmed > 0 {
+					fmt.Fprintf(c.Stderr, "warning: %d unconfirmed sample(s) disagree; confirm or reject them with `aoc samples`\n", out.Unconfirmed)
+				}
+				if out.Blocked {
+					return errors.New("a confirmed sample failed; not running your input")
+				}
+				for _, rec := range out.Main {
+					c.Printf("day %d part %d: %s  [%s]  %s\n", d, p, orDash(rec.Answer), rec.Verdict, metricsLine(rec))
+					if rec.Reason != "" {
+						c.Printf("  %s\n", rec.Reason)
+					}
+				}
+				return nil
+			}
+		},
+	})
+	register(&Command{
+		Name:    "runs",
+		Summary: "show a day's run history",
+		Usage:   "[-year Y] [-part P] [-n N] DAY",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			part := fs.Int("part", 0, "only this part")
+			n := fs.Int("n", 20, "show the last N runs")
+			return func(args []string) error {
+				year, d, _, err := c.dayArg(*day, args)
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				recs, issues, err := a.Runs.Read(year, d)
+				if err != nil {
+					return err
+				}
+				for _, i := range issues {
+					fmt.Fprintf(c.Stderr, "warning: %s\n", i)
+				}
+				var shown []runs.Record
+				for _, r := range recs {
+					if *part == 0 || r.Part == *part {
+						shown = append(shown, r)
+					}
+				}
+				if len(shown) > *n {
+					shown = shown[len(shown)-*n:]
+				}
+				tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
+				fmt.Fprintln(tw, "WHEN\tPART\tINPUT\tANSWER\tVERDICT\tWALL\tCPU\tMEM")
+				for _, r := range shown {
+					if e, err := a.Inputs.Find(year, d, r.Input); err == nil {
+						r = runs.Rejudge(r, e.Answers)
+					}
+					in := r.InputKind
+					if r.Personal {
+						in = "mine"
+					}
+					fmt.Fprintf(tw, "%s\t%d\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, in, r.Input[:8],
+						orDash(r.Answer), r.Verdict, dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
+				}
+				return tw.Flush()
+			}
+		},
+	})
+	register(&Command{
+		Name:    "submit",
+		Summary: "submit an answer (default: your latest run's) after showing cooldown and known-wrong answers",
+		Usage:   "[-year Y] [-part P] DAY [ANSWER]",
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			day := fs.Int("day", 0, "puzzle day")
+			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
+			return func(args []string) error {
+				year, d, rest, err := c.dayArg(*day, args)
+				if err != nil {
+					return err
+				}
+				a, _ := c.App()
+				p, err := c.defaultPart(year, d, *part)
+				if err != nil {
+					return err
+				}
+				answer := strings.Join(rest, " ")
+				if answer == "" {
+					if answer, err = latestAnswer(a.Runs, year, d, p); err != nil {
+						return err
+					}
+				}
+				s, err := a.Submitter()
+				if err != nil {
+					return err
+				}
+				pv, err := s.Preview(year, d, p, answer)
+				if err != nil {
+					return err
+				}
+				printPreview(c, pv)
+				if !pv.CanSubmit() {
+					return fmt.Errorf("%w: %s", submit.ErrRefused, pv.Refusal)
+				}
+				if c.Confirm == nil {
+					return errors.New("submitting needs confirmation from a terminal")
+				}
+				ok, err := c.Confirm(fmt.Sprintf("Submit %q for %d day %d part %d?", pv.Answer, year, d, p))
+				if err != nil {
+					return err
+				}
+				if !ok {
+					c.Printf("not submitted\n")
+					return nil
+				}
+				rec, err := s.Submit(c, pv)
+				if err != nil {
+					return err
+				}
+				c.Printf("%s\n", outcomeText(rec))
+				return nil
+			}
+		},
+	})
+}
+
+// defaultPart: explicit, else the first part without an accepted answer.
+func (c *Ctx) defaultPart(year, day, part int) (int, error) {
+	if part != 0 {
+		if part != 1 && part != 2 {
+			return 0, usageErr("-part must be 1 or 2")
+		}
+		return part, nil
+	}
+	a, err := c.App()
+	if err != nil {
+		return 0, err
+	}
+	recs, _, err := a.Submissions.Read(year)
+	if err != nil {
+		return 0, err
+	}
+	if _, ok := submissions.AcceptedAt(recs, day, 1); ok {
+		return 2, nil
+	}
+	return 1, nil
+}
+
+func latestAnswer(l runs.Log, year, day, part int) (string, error) {
+	recs, _, err := l.Read(year, day)
+	if err != nil {
+		return "", err
+	}
+	for i := len(recs) - 1; i >= 0; i-- {
+		r := recs[i]
+		if r.Personal && r.Part == part && r.Answer != "" && (r.Verdict == runs.Unverified || r.Verdict == runs.Correct) {
+			return r.Answer, nil
+		}
+	}
+	return "", fmt.Errorf("no run of your input for part %d to take an answer from; run `aoc run %d` or pass the answer", part, day)
+}
+
+func printPreview(c *Ctx, p submit.Preview) {
+	c.Printf("%d day %d part %d: answer %q\n", p.Year, p.Day, p.Part, p.Answer)
+	if len(p.Wrong) > 0 {
+		var ws []string
+		for _, w := range p.Wrong {
+			s := w.Answer
+			if w.Hint != "" {
+				s += " (" + strings.ReplaceAll(w.Hint, "_", " ") + ")"
+			}
+			ws = append(ws, s)
+		}
+		c.Printf("  previously wrong: %s\n", strings.Join(ws, ", "))
+	}
+	if p.Bounds != "" {
+		c.Printf("  AoC said the answer is %s\n", p.Bounds)
+	}
+	if !p.CooldownUntil.IsZero() {
+		c.Printf("  cooldown until %s\n", p.CooldownUntil.Local().Format("15:04:05"))
+	}
+}
+
+func outcomeText(r submissions.Record) string {
+	switch r.Outcome {
+	case submissions.Accepted:
+		return "★ accepted — that's the right answer"
+	case submissions.Wrong:
+		s := "✗ wrong"
+		if r.Hint != "" {
+			s += ": " + strings.ReplaceAll(r.Hint, "_", " ")
+		}
+		return fmt.Sprintf("%s; wait %ds before the next submission", s, r.WaitSecs)
+	case submissions.TooSoon:
+		return fmt.Sprintf("not judged: still in cooldown (%ds left)", r.WaitSecs)
+	case submissions.WrongLevel:
+		return "not judged: AoC says this part is solved or not available"
+	}
+	return "AoC's response was not understood; it is stored as " + r.Response
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func dur(ns *int64) string {
+	if ns == nil {
+		return "-"
+	}
+	d := time.Duration(*ns)
+	switch {
+	case d < time.Millisecond:
+		return d.Round(time.Microsecond).String()
+	case d < time.Second:
+		return d.Round(10 * time.Microsecond).String()
+	}
+	return d.Round(time.Millisecond).String()
+}
+
+func cpu(m runs.Metrics) string {
+	if m.UserNS == nil || m.SysNS == nil {
+		return "-"
+	}
+	t := *m.UserNS + *m.SysNS
+	return dur(&t)
+}
+
+func mem(b *int64) string {
+	if b == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1fMB", float64(*b)/(1<<20))
+}
+
+func metricsLine(r runs.Record) string {
+	s := fmt.Sprintf("wall %s  cpu %s  mem %s", dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
+	if r.Metrics.SelfNS != nil {
+		s += "  self " + dur(r.Metrics.SelfNS)
+	}
+	return s
+}

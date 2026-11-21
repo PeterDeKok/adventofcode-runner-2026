@@ -3,21 +3,27 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
 	"github.com/PeterDeKok/adventofcode-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runner"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submit"
 	"github.com/PeterDeKok/adventofcode-2026/internal/unlock"
 )
 
@@ -29,6 +35,7 @@ type App struct {
 	Secrets     secrets.Secrets
 	Inputs      inputs.Store
 	Submissions submissions.Log
+	Runs        runs.Log
 	Log         *slog.Logger
 
 	// BaseURL, when set (AOC_BASE_URL), points the gateway at a fake server
@@ -83,6 +90,7 @@ func Open(o Options) (*App, error) {
 		Secrets:     secrets.FileStore{Dir: cfg.SecretsDir()},
 		Inputs:      inputs.Store{Root: cfg.Dirs.Data},
 		Submissions: submissions.Log{Root: cfg.Dirs.Data},
+		Runs:        runs.Log{Root: cfg.Dirs.Data},
 		Log:         log,
 		BaseURL:     o.Getenv("AOC_BASE_URL"),
 	}
@@ -108,7 +116,7 @@ func (a *App) Cache() gateway.Cache { return gateway.NewCache(a.DataDir()) }
 // Gateway returns the gateway, building it on first use.
 func (a *App) Gateway() (*gateway.Gateway, error) {
 	a.gwOnce.Do(func() {
-		interval, err := a.Config.MinInterval()
+		interval, err := a.Config.MinInterval(a.BaseURL != "")
 		if err != nil {
 			a.gwErr = err
 			return
@@ -128,6 +136,35 @@ func (a *App) Gateway() (*gateway.Gateway, error) {
 		})
 	})
 	return a.gw, a.gwErr
+}
+
+// Runner builds the runner (native executor until VM executors exist).
+func (a *App) Runner(timeout time.Duration, progress func(string, ...any)) *runner.Runner {
+	return &runner.Runner{
+		Inputs: a.Inputs, Runs: a.Runs, Exec: executor.Native{}, Clock: a.Clock,
+		DataDir: a.DataDir(), Timeout: timeout, Progress: progress,
+	}
+}
+
+// Submitter builds the submitter; accepted answers re-sync the day so the
+// part 2 story is fetched.
+func (a *App) Submitter() (*submit.Submitter, error) {
+	gw, err := a.Gateway()
+	if err != nil {
+		return nil, err
+	}
+	return &submit.Submitter{
+		Gateway: gw, Submissions: a.Submissions, Inputs: a.Inputs, Clock: a.Clock,
+		AfterAccept: func(ctx context.Context, year, day, part int) {
+			w, err := a.Watcher(year)
+			if err != nil {
+				return
+			}
+			if _, err := w.Sync(ctx, day); err != nil {
+				a.Log.Warn("re-fetching the story after acceptance failed", "day", day, "err", err)
+			}
+		},
+	}, nil
 }
 
 // Watcher builds the unlock watcher for a year.

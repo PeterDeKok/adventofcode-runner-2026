@@ -30,7 +30,15 @@ aoc fetch 3              # fetch day 3 now (refuses before unlock; cached foreve
 aoc story 3              # print the story from the local cache
 aoc samples 3            # list scraped sample suggestions
 aoc samples confirm -day 3 ID [-part P -answer X]
+aoc run 3                # build, samples (confirmed ones gate), then your input
+aoc run 3 -samples       # samples only
+aoc runs 3               # run history with verdicts and metrics
+aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
 ```
+
+A solution repo needs only `aoc.toml` (or a `Makefile`); see `examples/` and
+`aoc formats`. Set `repo = "~/path"` in the profile, pass `-repo`, or run from
+inside the repo.
 
 Requests to adventofcode.com go only through the gateway: at most one every
 5 seconds across all `aoc` processes, cached permanently, nothing before
@@ -64,4 +72,8 @@ hosts, never to adventofcode.com, and never reads the real session cookie.
 | `internal/store` | atomic writes, append-only JSON Lines, flock |
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/fakeaoc` | fake AoC server (invented puzzles) for tests and `aoc dev fake-server` |
+| `internal/contract` | `aoc.toml` / Makefile contract, layering |
+| `internal/executor` | native executor (VM executor later) |
+| `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
+| `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal |
 | `internal/cli` | the command grammar, shared with the dashboard's command bar |

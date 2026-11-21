@@ -27,6 +27,9 @@ type Env struct {
 	Clock          clock.Clock
 	// Interactive is true when a human can answer prompts on Stdin.
 	Interactive bool
+	// Confirm asks the user a yes/no question. Without it, actions that need
+	// confirmation (submitting) refuse to proceed.
+	Confirm func(prompt string) (bool, error)
 	// App, when set, is used instead of opening one from Getenv.
 	App *app.App
 }

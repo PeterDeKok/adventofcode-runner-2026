@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
@@ -27,6 +28,7 @@ type Profile struct {
 	Contact     string                `toml:"contact" doc:"contact address sent in the User-Agent to adventofcode.com; required before the tool contacts it"`
 	Year        int                   `toml:"year,omitempty" doc:"default event year (default: the current or most recent event)"`
 	Leaderboard string                `toml:"leaderboard,omitempty" doc:"private leaderboard id"`
+	Repo        string                `toml:"repo,omitempty" doc:"default solution repo for aoc run (default: the current directory); ~ is expanded"`
 	Years       map[string]YearConfig `toml:"years,omitempty" doc:"per-year overrides, keyed by year"`
 	Gateway     GatewayConfig         `toml:"gateway,omitempty" doc:"adventofcode.com gateway settings"`
 }
@@ -38,7 +40,7 @@ type YearConfig struct {
 
 // GatewayConfig tunes the gateway. Durations use Go syntax ("5s").
 type GatewayConfig struct {
-	MinInterval string `toml:"min_interval,omitempty" doc:"minimum time between requests to adventofcode.com (default 5s; cannot go lower)"`
+	MinInterval string `toml:"min_interval,omitempty" doc:"minimum time between requests (default 5s; cannot go lower against adventofcode.com)"`
 	FetchDelay  string `toml:"fetch_delay,omitempty" doc:"how long after unlock the watcher fetches (default 5s)"`
 }
 
@@ -88,7 +90,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return c, err
 	}
 	c.Profile = p
-	if _, err := c.MinInterval(); err != nil {
+	if _, err := c.MinInterval(false); err != nil {
 		return c, err
 	}
 	if _, err := c.FetchDelay(); err != nil {
@@ -118,11 +120,16 @@ func (c Config) Calendar() (calendar.Calendar, error) {
 // MinGatewayInterval is the floor for the throttle.
 const MinGatewayInterval = 5 * time.Second
 
-// MinInterval is the gateway throttle; it never goes below MinGatewayInterval.
-func (c Config) MinInterval() (time.Duration, error) {
+// MinInterval is the gateway throttle. Against adventofcode.com it never goes
+// below MinGatewayInterval; against a fake server (fake=true) any value is
+// allowed, so tests and rehearsals can run fast.
+func (c Config) MinInterval(fake bool) (time.Duration, error) {
 	d, err := duration(c.Profile.Gateway.MinInterval, MinGatewayInterval)
 	if err != nil {
 		return 0, fmt.Errorf("profile: gateway.min_interval: %w", err)
+	}
+	if fake {
+		return d, nil
 	}
 	return max(d, MinGatewayInterval), nil
 }
@@ -158,4 +165,20 @@ func (c Config) DefaultYear(now time.Time) int {
 		return now.Year()
 	}
 	return now.Year() - 1
+}
+
+// RepoDir returns the solution repo to use: explicit, else the profile's,
+// else the current directory.
+func (c Config) RepoDir(explicit, home string) string {
+	r := explicit
+	if r == "" {
+		r = c.Profile.Repo
+	}
+	if r == "" {
+		return "."
+	}
+	if r == "~" || strings.HasPrefix(r, "~/") {
+		r = filepath.Join(home, strings.TrimPrefix(r, "~"))
+	}
+	return r
 }
