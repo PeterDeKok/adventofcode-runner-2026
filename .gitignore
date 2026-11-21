@@ -1,8 +1,11 @@
 /bin/
 /web/node_modules/
+# web/dist must exist (with .gitkeep) for go:embed on a fresh clone. The
+# explicit "!/web/dist/" overrides a global "dist/" ignore rule.
+!/web/dist/
 /web/dist/*
+!/web/dist/.gitkeep
 # Puzzle data never belongs in this repo (see README). Belt and braces:
 input.txt
 answers.toml
 *.input
-!/web/dist/.gitkeep
