@@ -136,7 +136,7 @@ func (w *Watcher) needsPart2(day int, page gateway.Response) (bool, error) {
 		return false, err
 	}
 	for _, m := range hist {
-		if !m.FetchedAt.Before(at) {
+		if m.FetchedAt.After(at) {
 			return false, nil
 		}
 	}

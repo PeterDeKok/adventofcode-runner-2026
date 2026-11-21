@@ -27,6 +27,7 @@ func init() {
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
+			fs.IntVar(part, "p", 0, "short for -part")
 			samplesOnly := fs.Bool("samples", false, "run the samples only")
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit per phase")
@@ -126,6 +127,7 @@ func init() {
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
+			fs.IntVar(part, "p", 0, "short for -part")
 			return func(args []string) error {
 				year, d, rest, err := c.dayArg(*day, args)
 				if err != nil {

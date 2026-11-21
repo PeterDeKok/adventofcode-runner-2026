@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,7 +85,11 @@ type Gateway struct {
 	cal      calendar.Calendar
 	interval time.Duration
 	client   *http.Client
+	inflight atomic.Int32
 }
+
+// Busy reports whether a request is waiting for the throttle or in flight.
+func (g *Gateway) Busy() bool { return g.inflight.Load() > 0 }
 
 // New validates the options and builds a gateway.
 func New(o Options) (*Gateway, error) {
@@ -389,6 +394,8 @@ func (g *Gateway) do(ctx context.Context, kind string, year, day int, method, pa
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 
+	g.inflight.Add(1)
+	defer g.inflight.Add(-1)
 	release, err := g.throttle(ctx)
 	if err != nil {
 		return Response{}, err

@@ -1,0 +1,77 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"net"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-2026/web"
+)
+
+func init() {
+	cli.Register(&cli.Command{
+		Name:    "serve",
+		Summary: "serve the dashboard on localhost and fetch puzzle data automatically while it runs",
+		Usage:   "[-year Y] [-addr 127.0.0.1:8026] [-no-fetch]",
+		Flags: func(fs *flag.FlagSet, c *cli.Ctx) func([]string) error {
+			addr := fs.String("addr", "127.0.0.1:8026", "listen address (loopback only)")
+			noFetch := fs.Bool("no-fetch", false, "do not fetch puzzle data automatically")
+			return func(args []string) error {
+				host, _, err := net.SplitHostPort(*addr)
+				if err != nil {
+					return cli.UsageErr("-addr: %v", err)
+				}
+				if !LoopbackHost(host) {
+					return errors.New("aoc serve only listens on loopback addresses")
+				}
+				a, err := c.App()
+				if err != nil {
+					return err
+				}
+				year, err := c.Year()
+				if err != nil {
+					return err
+				}
+				s := New(a, year, web.Dist())
+				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
+				defer stop()
+				if !*noFetch {
+					w, err := a.Watcher(year)
+					if err != nil {
+						a.Log.Warn("auto-fetch disabled", "err", err)
+					} else {
+						s.AutoFetch = true
+						w.OnChange = s.Notify
+						go func() {
+							if err := w.Run(ctx); err != nil && ctx.Err() == nil {
+								a.Log.Error("auto-fetch stopped", "err", err)
+							}
+						}()
+					}
+				}
+				ln, err := net.Listen("tcp", *addr)
+				if err != nil {
+					return err
+				}
+				c.Printf("aoc dashboard: http://%s/\n", ln.Addr())
+				hs := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+				go func() {
+					<-ctx.Done()
+					sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					hs.Shutdown(sctx)
+				}()
+				if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+					return err
+				}
+				return nil
+			}
+		},
+	})
+}

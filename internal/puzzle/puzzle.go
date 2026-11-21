@@ -123,3 +123,48 @@ func (p Page) StoryText() string {
 	}
 	return b.String()
 }
+
+var (
+	tagTokRe  = regexp.MustCompile(`(?s)<(/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>`)
+	hrefRe    = regexp.MustCompile(`href="([^"]*)"`)
+	titleAtRe = regexp.MustCompile(`title="([^"]*)"`)
+	allowed   = map[string]bool{"p": true, "em": true, "code": true, "pre": true, "a": true, "ul": true, "ol": true,
+		"li": true, "h2": true, "span": true, "br": true, "b": true, "i": true, "strong": true, "sup": true, "sub": true}
+)
+
+// SanitizeHTML keeps a small allowlist of tags from a story fragment and drops
+// every attribute except a link's href (made absolute to base, http(s) only)
+// and a span's title (AoC's hover texts). Comments and other markup vanish;
+// text stays entity-encoded as it was.
+func SanitizeHTML(fragment, base string) string {
+	fragment = regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(fragment, "")
+	fragment = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`).ReplaceAllString(fragment, "")
+	return tagTokRe.ReplaceAllStringFunc(fragment, func(tag string) string {
+		m := tagTokRe.FindStringSubmatch(tag)
+		closing, name, attrs := m[1], strings.ToLower(m[2]), m[3]
+		if !allowed[name] {
+			return ""
+		}
+		if closing != "" {
+			return "</" + name + ">"
+		}
+		switch name {
+		case "a":
+			if h := hrefRe.FindStringSubmatch(attrs); h != nil {
+				href := html.UnescapeString(h[1])
+				if strings.HasPrefix(href, "/") {
+					href = strings.TrimRight(base, "/") + href
+				}
+				if strings.HasPrefix(href, "https://") || strings.HasPrefix(href, "http://") {
+					return `<a href="` + html.EscapeString(href) + `" target="_blank" rel="noopener noreferrer">`
+				}
+			}
+			return "<a>"
+		case "span":
+			if t := titleAtRe.FindStringSubmatch(attrs); t != nil {
+				return `<span title="` + t[1] + `">`
+			}
+		}
+		return "<" + name + ">"
+	})
+}

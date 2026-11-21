@@ -1,0 +1,388 @@
+// Package server is `aoc serve`: the dashboard and its JSON API, on loopback
+// only, for the user's own browser tab (security invariant 6):
+//   - it binds to a loopback address only;
+//   - it rejects requests whose Host header is not a loopback name (DNS
+//     rebinding) and API requests carrying a foreign Origin;
+//   - every API call needs the per-session token, which only the served page
+//     knows;
+//   - the command bar runs exactly the `aoc` command grammar, never a shell.
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
+)
+
+// Server serves the dashboard and API.
+type Server struct {
+	App   *app.App
+	Year  int
+	Token string
+	// Static is the built dashboard.
+	Static fs.FS
+	// AutoFetch reports whether the unlock watcher runs in this process.
+	AutoFetch bool
+
+	cmdMu    sync.Mutex // commands run one at a time
+	confirms confirmStore
+	events   broker
+}
+
+// New returns a server with a fresh session token.
+func New(a *app.App, year int, static fs.FS) *Server {
+	var b [24]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
+		confirms: confirmStore{m: map[string]pending{}}}
+}
+
+// Notify tells connected dashboards that data for a day changed (0: all).
+func (s *Server) Notify(day int) { s.events.publish(fmt.Sprintf(`{"kind":"change","day":%d}`, day)) }
+
+// Handler returns the full HTTP handler with the security checks applied.
+func (s *Server) Handler() http.Handler {
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/state", s.handleState)
+	api.HandleFunc("GET /api/day/{day}", s.handleDay)
+	api.HandleFunc("POST /api/command", s.handleCommand)
+	api.HandleFunc("GET /api/complete", s.handleComplete)
+	api.HandleFunc("GET /api/events", s.handleEvents)
+
+	root := http.NewServeMux()
+	root.Handle("/api/", s.requireToken(api))
+	root.HandleFunc("/", s.handleStatic)
+	return s.checkHost(root)
+}
+
+// ---- security --------------------------------------------------------------
+
+// LoopbackHost reports whether a Host header names this machine.
+func LoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !LoopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); o != "" {
+			// A same-origin request from our page carries our own origin.
+			if host := strings.TrimPrefix(strings.TrimPrefix(o, "http://"), "https://"); host != r.Host {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+		}
+		tok := r.Header.Get("X-AOC-Token")
+		if tok == "" && r.URL.Path == "/api/events" {
+			tok = r.URL.Query().Get("token") // EventSource cannot set headers
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
+			http.Error(w, "missing or wrong session token", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ---- static ----------------------------------------------------------------
+
+const tokenPlaceholder = "<!--AOC_SESSION-->"
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	if p != "" && !strings.HasSuffix(p, "/") {
+		if f, err := s.Static.Open(p); err == nil {
+			st, _ := f.Stat()
+			f.Close()
+			if st != nil && !st.IsDir() {
+				if strings.HasPrefix(p, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				http.ServeFileFS(w, r, s.Static, p)
+				return
+			}
+		}
+	}
+	// Single-page app: every other path gets index.html with the session
+	// token. Other sites cannot read this response (no CORS), and DNS
+	// rebinding is refused by the Host check.
+	b, err := fs.ReadFile(s.Static, "index.html")
+	if err != nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, "The dashboard is not built into this binary. Run `make web build` (needs Node) or use the CLI.")
+		return
+	}
+	meta := fmt.Sprintf(`<meta name="aoc-session" content="%s">`, s.Token)
+	b = bytes.Replace(b, []byte(tokenPlaceholder), []byte(meta), 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
+
+// ---- API helpers -------------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func apiError(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+func (s *Server) year(r *http.Request) int {
+	if y, err := strconv.Atoi(r.URL.Query().Get("year")); err == nil && y > 0 {
+		return y
+	}
+	return s.Year
+}
+
+// ---- command bar -------------------------------------------------------------
+
+// Commands the dashboard may not run: they block or need a terminal.
+var notFromDashboard = map[string]string{
+	"watch": "auto-fetch already runs inside `aoc serve`",
+	"serve": "already serving",
+	"dev":   "developer tools are CLI-only",
+}
+
+type commandRequest struct {
+	Line    string `json:"line"`
+	Confirm string `json:"confirm,omitempty"` // nonce from a previous confirm response
+}
+
+type commandResponse struct {
+	Code    int         `json:"code"`
+	Stdout  string      `json:"stdout"`
+	Stderr  string      `json:"stderr"`
+	Confirm *confirmAsk `json:"confirm,omitempty"`
+	Args    []string    `json:"args"`
+	Took    int64       `json:"took_ns"`
+	Changed bool        `json:"changed"`
+}
+
+type confirmAsk struct {
+	Prompt string `json:"prompt"`
+	Nonce  string `json:"nonce"`
+}
+
+// errNeedsConfirm stops a command at its confirmation prompt.
+var errNeedsConfirm = errors.New("needs confirmation")
+
+func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
+	var req commandRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	args, err := cli.Split(req.Line)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(args) == 0 {
+		apiError(w, http.StatusBadRequest, errors.New("empty command"))
+		return
+	}
+	if why, bad := notFromDashboard[args[0]]; bad {
+		apiError(w, http.StatusBadRequest, fmt.Errorf("`%s` is not available here: %s", args[0], why))
+		return
+	}
+	resp := s.RunCommand(r.Context(), args, req.Confirm)
+	writeJSON(w, resp)
+}
+
+// RunCommand runs one command line through the CLI with the shared app. A
+// confirmation prompt is answered "yes" only when nonce was issued for exactly
+// that prompt; otherwise the command stops and a new nonce is returned.
+func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) commandResponse {
+	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
+	var out, errb bytes.Buffer
+	var ask *confirmAsk
+	start := time.Now()
+	code := cli.Run(ctx, cli.Env{
+		Stdout: &out, Stderr: &errb, Getenv: func(string) string { return "" },
+		Clock: s.App.Clock, App: s.App,
+		Confirm: func(prompt string) (bool, error) {
+			if nonce != "" && s.confirms.take(nonce, prompt) {
+				return true, nil
+			}
+			ask = &confirmAsk{Prompt: prompt, Nonce: s.confirms.issue(prompt)}
+			return false, errNeedsConfirm
+		},
+	}, args)
+	resp := commandResponse{Code: code, Stdout: out.String(), Stderr: errb.String(), Args: args, Took: int64(time.Since(start))}
+	if ask != nil {
+		resp.Confirm, resp.Code, resp.Stderr = ask, 0, ""
+		return resp
+	}
+	resp.Changed = true
+	s.Notify(0)
+	return resp
+}
+
+type pending struct {
+	prompt  string
+	expires time.Time
+}
+
+type confirmStore struct {
+	mu sync.Mutex
+	m  map[string]pending
+}
+
+func (c *confirmStore) issue(prompt string) string {
+	var b [16]byte
+	rand.Read(b[:])
+	n := hex.EncodeToString(b[:])
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	for k, p := range c.m {
+		if now.After(p.expires) {
+			delete(c.m, k)
+		}
+	}
+	c.m[n] = pending{prompt: prompt, expires: now.Add(2 * time.Minute)}
+	return n
+}
+
+// take consumes a nonce if it was issued for prompt and has not expired.
+func (c *confirmStore) take(nonce, prompt string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.m[nonce]
+	delete(c.m, nonce)
+	return ok && p.prompt == prompt && time.Now().Before(p.expires)
+}
+
+func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
+	items := cli.Complete(r.URL.Query().Get("line"))
+	var out []cli.Completion
+	for _, c := range items {
+		first := strings.Fields(c.Text)
+		if len(first) > 0 {
+			if _, bad := notFromDashboard[first[0]]; bad {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	if out == nil {
+		out = []cli.Completion{}
+	}
+	writeJSON(w, map[string]any{"items": out})
+}
+
+// ---- events ------------------------------------------------------------------
+
+type broker struct {
+	mu   sync.Mutex
+	subs map[chan string]struct{}
+}
+
+func (b *broker) subscribe() chan string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.subs == nil {
+		b.subs = map[chan string]struct{}{}
+	}
+	ch := make(chan string, 16)
+	b.subs[ch] = struct{}{}
+	return ch
+}
+
+func (b *broker) unsubscribe(ch chan string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.subs, ch)
+}
+
+func (b *broker) publish(msg string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ch := range b.subs {
+		select {
+		case ch <- msg:
+		default: // slow client: it refreshes on the next event or tick
+		}
+	}
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	ch := s.events.subscribe()
+	defer s.events.unsubscribe(ch)
+	fmt.Fprint(w, "retry: 3000\n\n")
+	fl.Flush()
+	tick := time.NewTicker(25 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-ch:
+			fmt.Fprintf(w, "data: %s\n\n", msg)
+		case <-tick.C:
+			fmt.Fprint(w, ": ping\n\n")
+		}
+		fl.Flush()
+	}
+}

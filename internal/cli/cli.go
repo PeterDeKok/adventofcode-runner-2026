@@ -107,6 +107,16 @@ var commands []*Command
 
 func register(c *Command) { commands = append(commands, c) }
 
+// Register adds a command from another package (e.g. serve, which needs the
+// CLI itself for its command bar).
+func Register(c *Command) { register(c) }
+
+// UsageErr returns a usage error for commands defined outside this package.
+func UsageErr(format string, args ...any) error { return usageErr(format, args...) }
+
+// YearFlag returns the -year value (0 if not given).
+func (c *Ctx) YearFlag() int { return c.year }
+
 // Run executes args (without the program name) and returns an exit code.
 func Run(ctx context.Context, env Env, args []string) int {
 	if env.Getenv == nil {

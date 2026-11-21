@@ -179,3 +179,32 @@ func TestRunAndSubmitFromTheCLI(t *testing.T) {
 		t.Fatalf("part 2 run: %s", out)
 	}
 }
+
+func TestSplitAndComplete(t *testing.T) {
+	args, err := Split(`submit 3 -p 2 "a b" 'c\d' e\ f`)
+	if err != nil || strings.Join(args, "|") != `submit|3|-p|2|a b|c\d|e f` {
+		t.Fatalf("%q %v", args, err)
+	}
+	if _, err := Split(`run "3`); err == nil {
+		t.Fatal("unterminated quote accepted")
+	}
+	texts := func(cs []Completion) string {
+		var s []string
+		for _, c := range cs {
+			s = append(s, c.Text)
+		}
+		return strings.Join(s, ",")
+	}
+	if got := texts(Complete("ru")); got != "run ,runs " {
+		t.Fatalf("got %q", got)
+	}
+	if got := texts(Complete("samples c")); got != "samples confirm " {
+		t.Fatalf("got %q", got)
+	}
+	if got := texts(Complete("run 6 -sa")); got != "run 6 -samples " {
+		t.Fatalf("got %q", got)
+	}
+	if got := texts(Complete("d")); strings.Contains(got, "dev") {
+		t.Fatal("hidden command completed")
+	}
+}

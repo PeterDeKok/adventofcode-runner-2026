@@ -1,0 +1,334 @@
+package server
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-2026/internal/gateway"
+	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-2026/internal/submit"
+)
+
+// The API types are hand-written on both sides (web/src/api.ts mirrors them).
+
+type stateView struct {
+	Year       int        `json:"year"`
+	Now        time.Time  `json:"now"`
+	Mode       string     `json:"mode"` // live | test
+	AutoFetch  bool       `json:"auto_fetch"`
+	Gateway    string     `json:"gateway"` // idle | busy | not configured: …
+	NextUnlock *unlockRef `json:"next_unlock,omitempty"`
+	Stars      int        `json:"stars"`
+	Days       []dayTile  `json:"days"`
+	Ready      readyView  `json:"ready"`
+}
+
+type unlockRef struct {
+	Day int       `json:"day"`
+	At  time.Time `json:"at"`
+}
+
+type dayTile struct {
+	Day        int       `json:"day"`
+	Unlock     time.Time `json:"unlock"`
+	Locked     bool      `json:"locked"`
+	Stars      int       `json:"stars"`
+	StoryParts int       `json:"story_parts"`
+	Input      bool      `json:"input"`
+	BestWallNS *int64    `json:"best_wall_ns,omitempty"`
+}
+
+type readyView struct {
+	Cookie    string          `json:"cookie"` // stored | missing | test | error
+	Contact   bool            `json:"contact"`
+	Contract  string          `json:"contract"` // aoc.toml | Makefile | missing
+	Repo      string          `json:"repo"`
+	Executors map[string]bool `json:"executors"`
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	a := s.App
+	year := s.year(r)
+	now := a.Clock.Now()
+	v := stateView{Year: year, Now: now.UTC(), Mode: "live", AutoFetch: s.AutoFetch, Gateway: "idle"}
+	if a.BaseURL != "" {
+		v.Mode = "test"
+	}
+	if gw, err := a.Gateway(); err != nil {
+		v.Gateway = "not configured: " + err.Error()
+	} else if gw.Busy() {
+		v.Gateway = "busy"
+	}
+	if d, at, ok := a.Calendar.NextUnlock(year, now); ok {
+		v.NextUnlock = &unlockRef{Day: d, At: at}
+	}
+	subs, _, _ := a.Submissions.Read(year)
+	cache := a.Cache()
+	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
+		t := dayTile{Day: d, Unlock: calendar.Unlock(year, d), Locked: !calendar.Unlocked(year, d, now)}
+		for p := 1; p <= 2; p++ {
+			if _, ok := submissions.AcceptedAt(subs, d, p); ok {
+				t.Stars++
+			}
+		}
+		v.Stars += t.Stars
+		if page, ok, _ := cache.Cached("puzzle", year, d); ok {
+			t.StoryParts = puzzle.Parse(page.BodyBytes).Parts()
+		}
+		_, t.Input, _ = a.Inputs.Personal(year, d)
+		if recs, _, err := a.Runs.Read(year, d); err == nil {
+			t.BestWallNS = bestWall(recs, a.Inputs, year, d, 0)
+		}
+		v.Days = append(v.Days, t)
+	}
+	v.Ready = s.ready()
+	writeJSON(w, v)
+}
+
+func (s *Server) ready() readyView {
+	a := s.App
+	rv := readyView{Contact: a.Config.Profile.Contact != "", Executors: map[string]bool{}}
+	switch _, err := a.Secrets.Get(secrets.SessionCookie); {
+	case a.BaseURL != "":
+		rv.Cookie = "test"
+	case errors.Is(err, secrets.ErrNotFound):
+		rv.Cookie = "missing"
+	case err != nil:
+		rv.Cookie = "error"
+	default:
+		rv.Cookie = "stored"
+	}
+	home, _ := os.UserHomeDir()
+	rv.Repo = a.Config.RepoDir("", home)
+	if c, err := contract.Find(rv.Repo); err == nil {
+		rv.Contract, rv.Repo = string(c.Form), c.Dir
+	} else {
+		rv.Contract = "missing"
+	}
+	for _, e := range executor.Known {
+		_, err := exec.LookPath(e)
+		rv.Executors[e] = err == nil
+	}
+	return rv
+}
+
+// bestWall is the fastest correct personal run (part 0: either part).
+func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
+	var best *int64
+	answers := map[string]inputs.Answers{}
+	for _, r := range recs {
+		if !r.Personal || (part != 0 && r.Part != part) || r.Metrics.WallNS == nil {
+			continue
+		}
+		a, ok := answers[r.Input]
+		if !ok {
+			if e, err := st.Find(year, day, r.Input); err == nil {
+				a = e.Answers
+			}
+			answers[r.Input] = a
+		}
+		if runs.Rejudge(r, a).Verdict != runs.Correct {
+			continue
+		}
+		if best == nil || *r.Metrics.WallNS < *best {
+			best = r.Metrics.WallNS
+		}
+	}
+	return best
+}
+
+type dayView struct {
+	Year        int                  `json:"year"`
+	Day         int                  `json:"day"`
+	Unlock      time.Time            `json:"unlock"`
+	Locked      bool                 `json:"locked"`
+	Title       string               `json:"title"`
+	Articles    []string             `json:"articles"` // sanitized HTML, part 1 first
+	Input       bool                 `json:"input"`
+	Samples     []sampleView         `json:"samples"`
+	Runs        []runView            `json:"runs"` // newest first
+	Submissions []submissions.Record `json:"submissions"`
+	Parts       []partView           `json:"parts"`
+}
+
+type sampleView struct {
+	ID         string   `json:"id"`
+	Short      string   `json:"short"`
+	Index      int      `json:"index"` // 1-based, stable by ID
+	Part       int      `json:"part"`
+	Expected   string   `json:"expected"`
+	Provenance string   `json:"provenance"`
+	Input      string   `json:"input"`
+	Last       *runView `json:"last,omitempty"`
+}
+
+type runView struct {
+	runs.Record
+	Seq   int    `json:"seq"`   // #N within the day, oldest = 1
+	Label string `json:"label"` // personal | sample N | input <short>
+}
+
+type partView struct {
+	Part          int             `json:"part"`
+	Accepted      string          `json:"accepted,omitempty"`
+	BestWallNS    *int64          `json:"best_wall_ns,omitempty"`
+	Latest        *runView        `json:"latest,omitempty"`
+	DefaultAnswer string          `json:"default_answer,omitempty"`
+	FromRun       int             `json:"from_run,omitempty"`
+	Preview       *submit.Preview `json:"preview,omitempty"`
+	WrongCount    int             `json:"wrong_count"`
+}
+
+func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
+	a := s.App
+	year := s.year(r)
+	day, err := strconv.Atoi(r.PathValue("day"))
+	if err == nil {
+		err = a.Calendar.Check(year, day)
+	}
+	if err != nil {
+		apiError(w, http.StatusNotFound, err)
+		return
+	}
+	now := a.Clock.Now()
+	v := dayView{Year: year, Day: day, Unlock: calendar.Unlock(year, day), Locked: !calendar.Unlocked(year, day, now),
+		Articles: []string{}, Samples: []sampleView{}, Runs: []runView{}, Submissions: []submissions.Record{}}
+	base := gateway.RealBaseURL
+	if a.BaseURL != "" {
+		base = a.BaseURL
+	}
+	if page, ok, _ := a.Cache().Cached("puzzle", year, day); ok {
+		p := puzzle.Parse(page.BodyBytes)
+		v.Title = p.Title
+		for _, art := range p.Articles {
+			v.Articles = append(v.Articles, puzzle.SanitizeHTML(art, base))
+		}
+	}
+	personal, hasInput, _ := a.Inputs.Personal(year, day)
+	v.Input = hasInput
+
+	samples, _ := a.Inputs.Samples(year, day)
+	sort.Slice(samples, func(i, j int) bool { return samples[i].ID < samples[j].ID })
+	sampleIdx := map[string]int{}
+	byID := map[string]inputs.Answers{}
+	for i, e := range samples {
+		sampleIdx[e.ID] = i + 1
+		byID[e.ID] = e.Answers
+	}
+	if hasInput {
+		byID[personal.ID] = personal.Answers
+	}
+
+	recs, _, _ := a.Runs.Read(year, day)
+	views := make([]runView, len(recs))
+	for i, rec := range recs {
+		ans, ok := byID[rec.Input]
+		if !ok {
+			if e, err := a.Inputs.Find(year, day, rec.Input); err == nil {
+				ans = e.Answers
+				byID[rec.Input] = ans
+			}
+		}
+		rv := runView{Record: runs.Rejudge(rec, ans), Seq: i + 1}
+		switch {
+		case rec.Personal:
+			rv.Label = "personal"
+		case rec.InputKind == inputs.KindSample && sampleIdx[rec.Input] > 0:
+			rv.Label = "sample " + strconv.Itoa(sampleIdx[rec.Input])
+		default:
+			rv.Label = "input " + rec.Input[:6]
+		}
+		views[i] = rv
+	}
+	for i := len(views) - 1; i >= 0; i-- {
+		v.Runs = append(v.Runs, views[i])
+	}
+
+	for _, e := range samples {
+		b, _ := readCapped(e.InputPath(), 4096)
+		for p := 1; p <= 2; p++ {
+			x := e.Answers.Part(p)
+			if x == nil {
+				continue
+			}
+			sv := sampleView{ID: e.ID, Short: e.Short(), Index: sampleIdx[e.ID], Part: p, Expected: x.Value, Provenance: x.Provenance, Input: b}
+			for i := len(views) - 1; i >= 0; i-- {
+				if views[i].Input == e.ID && views[i].Part == p {
+					last := views[i]
+					sv.Last = &last
+					break
+				}
+			}
+			v.Samples = append(v.Samples, sv)
+		}
+	}
+
+	subs, _, _ := a.Submissions.Read(year)
+	for _, sub := range subs {
+		if sub.Day == day {
+			v.Submissions = append(v.Submissions, sub)
+		}
+	}
+	var sub *submit.Submitter
+	if !v.Locked {
+		sub, _ = a.Submitter()
+	}
+	for p := 1; p <= 2; p++ {
+		pv := partView{Part: p, BestWallNS: bestWall(recs, a.Inputs, year, day, p)}
+		if hasInput {
+			if x := personal.Answers.Part(p); x.Proven() {
+				pv.Accepted = x.Value
+			}
+		}
+		for i := len(views) - 1; i >= 0; i-- {
+			if views[i].Personal && views[i].Part == p {
+				if pv.Latest == nil {
+					latest := views[i]
+					pv.Latest = &latest
+				}
+				if pv.DefaultAnswer == "" && views[i].Answer != "" && views[i].Verdict != runs.Wrong {
+					pv.DefaultAnswer, pv.FromRun = views[i].Answer, views[i].Seq
+				}
+			}
+		}
+		for _, sr := range v.Submissions {
+			if sr.Part == p && sr.Outcome == submissions.Wrong {
+				pv.WrongCount++
+			}
+		}
+		if sub != nil {
+			if prev, err := sub.Preview(year, day, p, pv.DefaultAnswer); err == nil {
+				pv.Preview = &prev
+			}
+		}
+		v.Parts = append(v.Parts, pv)
+	}
+	writeJSON(w, v)
+}
+
+func readCapped(path string, max int) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b := make([]byte, max+1)
+	n, _ := io.ReadFull(f, b)
+	if n > max {
+		return string(b[:max]) + "\n…", nil
+	}
+	return string(b[:n]), nil
+}

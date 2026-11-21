@@ -53,3 +53,14 @@ func TestFakePuzzleParses(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestSanitizeHTML(t *testing.T) {
+	in := `<h2 id="x">T</h2><p onclick="evil()">a <a href="/2026/day/1/input" target="_top">input</a> <a href="javascript:alert(1)">x</a>
+<span title="hover &amp; text" style="x">s</span><script>alert(1)</script><img src=x onerror=alert(1)><!-- c --><iframe></iframe></p>`
+	got := SanitizeHTML(in, "https://adventofcode.com")
+	want := `<h2>T</h2><p>a <a href="https://adventofcode.com/2026/day/1/input" target="_blank" rel="noopener noreferrer">input</a> <a>x</a>
+<span title="hover &amp; text">s</span></p>`
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}

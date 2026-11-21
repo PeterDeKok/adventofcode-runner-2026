@@ -32,13 +32,15 @@ type Submitter struct {
 
 // Preview is everything the user should see before confirming.
 type Preview struct {
-	Year, Day, Part int
-	Answer          string
-	CooldownUntil   time.Time // zero if none
-	Wrong           []submissions.Record
-	Bounds          string // e.g. "> 120 and < 300", from AoC's too high/low hints
+	Year          int                  `json:"year"`
+	Day           int                  `json:"day"`
+	Part          int                  `json:"part"`
+	Answer        string               `json:"answer"`
+	CooldownUntil time.Time            `json:"cooldown_until"` // zero if none
+	Wrong         []submissions.Record `json:"wrong"`
+	Bounds        string               `json:"bounds,omitempty"` // e.g. "> 120 and < 300", from AoC's too high/low hints
 	// Refusal is set when the tool will not submit; the reason is shown.
-	Refusal string
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // CanSubmit reports whether Submit would send the answer.
