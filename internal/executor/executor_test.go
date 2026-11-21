@@ -81,3 +81,37 @@ func TestFailingCommand(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// Review item 3: a solution printing in a loop is stopped at the stdout cap
+// instead of growing memory until the time limit.
+func TestStdoutIsCapped(t *testing.T) {
+	start := time.Now()
+	r := Native{MaxStdout: 1 << 20}.Run(context.Background(), Spec{
+		Executor: "go", Dir: t.TempDir(), Command: "yes 'a line that never ends'", Timeout: 30 * time.Second,
+	})
+	if !errors.Is(r.Err, ErrStdoutLimit) || r.TimedOut {
+		t.Fatalf("want ErrStdoutLimit, got %v (timed out %v)", r.Err, r.TimedOut)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("phase not stopped promptly: %v", took)
+	}
+	if len(r.Stdout) > 1<<20 {
+		t.Fatalf("kept %d bytes of stdout", len(r.Stdout))
+	}
+	if !strings.Contains(string(r.Stdout), "a line that never ends\n") {
+		t.Fatalf("tail lost: %q", r.Stdout[max(0, len(r.Stdout)-100):])
+	}
+}
+
+func TestTailBufferKeepsTheTail(t *testing.T) {
+	b := &tailBuffer{max: 10}
+	for i := range 1000 {
+		b.Write([]byte{byte('0' + i%10)})
+	}
+	if got := string(b.Bytes()); got != "0123456789" {
+		t.Fatalf("tail %q", got)
+	}
+	if !b.overflowed || cap(b.buf) > 64 {
+		t.Fatalf("overflowed %v, cap %d", b.overflowed, cap(b.buf))
+	}
+}

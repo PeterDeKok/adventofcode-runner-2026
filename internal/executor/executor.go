@@ -8,7 +8,6 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,7 +59,17 @@ var ErrUnsupported = errors.New("no executor can run this")
 type Native struct {
 	// Getenv reads the host environment for the allowlist (default os.Getenv).
 	Getenv func(string) string
+	// MaxStdout caps a phase's stdout (default DefaultMaxStdout). A phase
+	// that prints more is stopped and fails with ErrStdoutLimit.
+	MaxStdout int
 }
+
+// DefaultMaxStdout is the stdout cap: far more than any answer needs, small
+// enough that a solution printing in a loop cannot exhaust memory.
+const DefaultMaxStdout = 16 << 20
+
+// ErrStdoutLimit is the "failed" reason for a phase that printed too much.
+var ErrStdoutLimit = errors.New("stdout limit exceeded")
 
 func (Native) Name() string { return "native" }
 
@@ -103,18 +112,27 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	if !n.Supports(s.Executor) {
 		return Result{Err: fmt.Errorf("%w: executor %q", ErrUnsupported, s.Executor), ExitCode: -1}
 	}
+	tctx := ctx
 	if s.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, s.Timeout)
+		tctx, cancel = context.WithTimeout(ctx, s.Timeout)
 		defer cancel()
+	}
+	ctx, stop := context.WithCancelCause(tctx)
+	defer stop(nil)
+	maxOut := n.MaxStdout
+	if maxOut <= 0 {
+		maxOut = DefaultMaxStdout
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", s.Command)
 	cmd.Dir = s.Dir
 	cmd.Env = n.Env()
 	cmd.Stdin = nil
-	var stdout bytes.Buffer
+	// stdout keeps its tail (the answer is the last line); going over the cap
+	// stops the phase instead of growing memory until the time limit.
+	stdout := &tailBuffer{max: maxOut, onOverflow: func() { stop(ErrStdoutLimit) }}
 	stderr := &tailBuffer{max: stderrTail}
-	cmd.Stdout, cmd.Stderr = &stdout, stderr
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// Kill the whole process group: builds and `make` spawn children.
@@ -132,7 +150,9 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 			r.PeakRSS = ru.Maxrss * 1024 // Linux reports KiB
 		}
 	}
-	if ctx.Err() == context.DeadlineExceeded {
+	if stdout.overflowed {
+		r.Err = fmt.Errorf("%w: printed more than %d MiB; the phase was stopped", ErrStdoutLimit, maxOut>>20)
+	} else if tctx.Err() == context.DeadlineExceeded {
 		r.TimedOut = true
 		r.Err = fmt.Errorf("timed out after %s", s.Timeout)
 	} else if err != nil {
@@ -175,18 +195,34 @@ func Answer(stdout []byte) string {
 	return ""
 }
 
-// tailBuffer keeps the last max bytes written.
+// tailBuffer keeps the last max bytes written. The first write past max
+// calls onOverflow (if set).
 type tailBuffer struct {
-	buf []byte
-	max int
+	buf        []byte
+	max        int
+	overflowed bool
+	onOverflow func()
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max {
-		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
+	if len(t.buf) > t.max && !t.overflowed {
+		t.overflowed = true
+		if t.onOverflow != nil {
+			t.onOverflow()
+		}
+	}
+	// Trim lazily, at twice the cap, so a stream of small writes costs
+	// amortised O(1) per byte instead of a copy of the whole tail each time.
+	if len(t.buf) > 2*t.max {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.max:]...)
 	}
 	return len(p), nil
 }
 
-func (t *tailBuffer) Bytes() []byte { return t.buf }
+func (t *tailBuffer) Bytes() []byte {
+	if len(t.buf) > t.max {
+		return t.buf[len(t.buf)-t.max:]
+	}
+	return t.buf
+}
