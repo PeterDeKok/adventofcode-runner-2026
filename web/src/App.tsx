@@ -275,9 +275,10 @@ export function App(props: { token: string }) {
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
           : next ? `auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
         {running ? (
-          <span className="warn" role="status">
-            running <code>{running.args.join(" ")}</code> · {elapsed(tick - Date.parse(running.started))}
-            {" · "}<button className="link-btn" onClick={() => void cancel()}>[x] cancel</button>
+          <span className="warn running" role="status">
+            <span>running</span><code title={running.args.join(" ")}>{running.args.join(" ")}</code>
+            <span>· {elapsed(tick - Date.parse(running.started))} ·</span>
+            <button className="link-btn" onClick={() => void cancel()}>[x] cancel</button>
           </span>
         ) : busy && <span className="warn">working…</span>}
         <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>

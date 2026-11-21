@@ -175,3 +175,5 @@ table.runs tr.details td { color: var(--muted); font-size: 13px; border-top: non
 .status .mode-normal { color: var(--green); }
 .status .mode-command { color: var(--gold); }
 .status .right { margin-left: auto; }
+.status .running { display: flex; gap: 6px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+.status .running code { overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
