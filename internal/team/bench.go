@@ -1,0 +1,143 @@
+package team
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
+)
+
+// BenchSchema is the current benchmark result schema.
+const BenchSchema = 1
+
+// BenchDay is bench/<machine>/<year>/<handle>/dDD.json: one member's
+// benchmark results for one day on one machine. Milestone 7 writes these;
+// this milestone only reads them.
+type BenchDay struct {
+	Schema   int           `json:"schema" doc:"format version"`
+	Machine  string        `json:"machine" doc:"benchmark machine fingerprint"`
+	Year     int           `json:"year" doc:"event year"`
+	Day      int           `json:"day" doc:"puzzle day"`
+	Member   string        `json:"member" doc:"member handle (team.toml)"`
+	Commit   string        `json:"commit" doc:"commit SHA of the member's code that was run"`
+	Executor string        `json:"executor,omitempty" doc:"VM executor"`
+	At       time.Time     `json:"at" doc:"when the results were recorded"`
+	Results  []BenchResult `json:"results" doc:"one entry per part and input"`
+}
+
+// BenchResult is one part on one input.
+type BenchResult struct {
+	Part    int     `json:"part" doc:"1 or 2"`
+	Input   string  `json:"input" doc:"sha256 of the input (never the input itself)"`
+	Verdict string  `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed"`
+	Reason  string  `json:"reason,omitempty" doc:"why a run failed (e.g. no executor)"`
+	WallNS  []int64 `json:"wall_ns,omitempty" doc:"raw wall-time samples, nanoseconds"`
+	PeakRSS int64   `json:"peak_rss,omitempty" doc:"peak memory, bytes"`
+}
+
+func init() {
+	formats.Register(formats.Format{
+		Name:     "bench-result",
+		Path:     "<stats repo>/bench/<machine>/<year>/<member>/d<DD>.json",
+		Encoding: "JSON",
+		Schema:   BenchSchema,
+		Doc:      "Benchmark results for one member and day on one machine, written by benchmark jobs (milestone 7). Inputs are referenced by hash only.",
+		Example:  BenchDay{Results: []BenchResult{{}}},
+	})
+}
+
+// Median of the wall-time samples (0 when there are none).
+func (r BenchResult) Median() int64 {
+	if len(r.WallNS) == 0 {
+		return 0
+	}
+	s := append([]int64(nil), r.WallNS...)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	n := len(s)
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	return (s[n/2-1] + s[n/2]) / 2
+}
+
+// Machines lists the fingerprints with results for any year.
+func Machines(dir string) ([]string, error) {
+	es, err := os.ReadDir(filepath.Join(dir, "bench"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range es {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ReadBench reads every result for machine and year, keyed by member handle
+// then day. Files it cannot use (torn, newer, misplaced) are reported as
+// issues and skipped.
+func ReadBench(dir, machine string, year int) (map[string]map[int]BenchDay, []string, error) {
+	root := filepath.Join(dir, "bench", machine, strconv.Itoa(year))
+	members, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	out := map[string]map[int]BenchDay{}
+	var issues []string
+	for _, m := range members {
+		if !m.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(root, m.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, f := range files {
+			var day int
+			if _, err := fmt.Sscanf(f.Name(), "d%02d.json", &day); err != nil || fmt.Sprintf("d%02d.json", day) != f.Name() {
+				continue
+			}
+			rel := filepath.ToSlash(filepath.Join("bench", machine, strconv.Itoa(year), m.Name(), f.Name()))
+			b, err := os.ReadFile(filepath.Join(root, m.Name(), f.Name()))
+			if err != nil {
+				return nil, nil, err
+			}
+			var bd BenchDay
+			if err := json.Unmarshal(b, &bd); err != nil {
+				issues = append(issues, rel+": "+err.Error())
+				continue
+			}
+			if err := store.CheckSchema(rel, bd.Schema, BenchSchema); err != nil {
+				issues = append(issues, err.Error())
+				continue
+			}
+			if bd.Member != m.Name() || bd.Day != day || bd.Year != year {
+				issues = append(issues, rel+": member, year or day does not match its path")
+				continue
+			}
+			if out[m.Name()] == nil {
+				out[m.Name()] = map[int]BenchDay{}
+			}
+			out[m.Name()][day] = bd
+		}
+	}
+	return out, issues, nil
+}

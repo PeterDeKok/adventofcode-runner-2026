@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
@@ -49,6 +51,11 @@ type App struct {
 	// another releases URL (a fake one in tests and rehearsals).
 	UpdateURL string
 
+	// GitEnv is the environment git runs with for the stats repo (nil: the
+	// process environment).
+	GitEnv []string
+
+	home   string
 	gwOnce sync.Once
 	gw     *gateway.Gateway
 	gwErr  error
@@ -101,6 +108,7 @@ func Open(o Options) (*App, error) {
 		Log:         log,
 		BaseURL:     o.Getenv("AOC_BASE_URL"),
 		UpdateURL:   o.Getenv("AOC_UPDATE_URL"),
+		home:        o.Getenv("HOME"),
 	}
 	return a, nil
 }
@@ -197,6 +205,18 @@ func (a *App) Watcher(year int) (*unlock.Watcher, error) {
 		Year: year, Calendar: a.Calendar, Clock: a.Clock, Gateway: gw,
 		Inputs: a.Inputs, Submissions: a.Submissions, Log: a.Log, Delay: delay,
 	}, nil
+}
+
+// Team returns the stats repo clone (URL empty when no team is configured).
+func (a *App) Team() *team.Repo {
+	url := a.Config.Profile.Team.Repo
+	if url == "~" || strings.HasPrefix(url, "~/") {
+		url = filepath.Join(a.home, strings.TrimPrefix(url, "~"))
+	}
+	return &team.Repo{
+		URL: url, Branch: a.Config.Profile.Team.Branch,
+		Root: filepath.Join(a.DataDir(), "team"), Clock: a.Clock, Env: a.GitEnv,
+	}
 }
 
 // Updater returns the self-updater for this binary.

@@ -41,6 +41,32 @@ type Profile struct {
 	Solution *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
 
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
+	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`
+}
+
+// TeamConfig is the [team] section.
+type TeamConfig struct {
+	Repo   string `toml:"repo,omitempty" doc:"stats repo, as git understands it (URL or path); read with your own git credentials"`
+	Branch string `toml:"branch,omitempty" doc:"branch to follow (default: the remote's default branch)"`
+	Sync   string `toml:"sync,omitempty" doc:"how often aoc serve syncs the stats repo, Go duration (default 10m; \"off\" for only on demand)"`
+}
+
+// DefaultTeamSync is how often aoc serve syncs the stats repo.
+const DefaultTeamSync = 10 * time.Minute
+
+// TeamSync is the stats repo sync interval (0: off).
+func (c Config) TeamSync() (time.Duration, error) {
+	if c.Profile.Team.Sync == "off" {
+		return 0, nil
+	}
+	d, err := duration(c.Profile.Team.Sync, DefaultTeamSync)
+	if err == nil && d > 0 && d < time.Minute {
+		err = errors.New("at least 1m")
+	}
+	if err != nil {
+		return 0, fmt.Errorf("profile: team.sync: %w", err)
+	}
+	return d, nil
 }
 
 // UpdateConfig is the [update] section. Quiet windows are [[update.quiet]].
@@ -169,6 +195,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return c, err
 	}
 	if _, err := c.Calendar(); err != nil {
+		return c, err
+	}
+	if _, err := c.TeamSync(); err != nil {
 		return c, err
 	}
 	if _, err := c.UpdatePolicy(); err != nil {
