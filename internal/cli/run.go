@@ -8,10 +8,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/runner"
-	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submit"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runner"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 )
 
 type multiFlag []string

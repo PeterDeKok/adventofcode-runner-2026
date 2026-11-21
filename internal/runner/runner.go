@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/contract"
-	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
-	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 // Runner runs solutions.

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
-	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
-	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
-	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 const year, day = 2026, 4

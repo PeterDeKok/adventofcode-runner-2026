@@ -3,6 +3,12 @@
 One Go binary, `aoc`, that fetches Advent of Code puzzle data, runs your
 solutions and (later) benchmarks a team.
 
+This is the runner only (`github.com/PeterDeKok/adventofcode-runner-2026`).
+Solutions live in their own repo, such as
+[adventofcode-2026](https://github.com/PeterDeKok/adventofcode-2026), which
+holds just an `aoc.toml` and code; point the profile's `repo` at it. The
+`examples/` here are test fixtures for the runner, not solutions.
+
 **Puzzle text, inputs and answers never enter this repository.** They live in
 `~/.local/share/aoc/`, described by the generated `FORMATS.md` there
 (`aoc formats` prints it). Test fixtures are invented data, and the tests run

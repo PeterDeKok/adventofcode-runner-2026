@@ -1,4 +1,4 @@
-module github.com/PeterDeKok/adventofcode-2026
+module github.com/PeterDeKok/adventofcode-runner-2026
 
 go 1.27
 

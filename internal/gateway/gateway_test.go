@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 )
 
 func setup(t *testing.T, at time.Time, interval time.Duration) (*Gateway, *fakeaoc.Server, *clock.Fake) {

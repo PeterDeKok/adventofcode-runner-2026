@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 )
 
 var now = time.Date(2026, 12, 1, 5, 0, 5, 0, time.UTC)

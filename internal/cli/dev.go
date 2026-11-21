@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 )
 
 func readFile(p string) ([]byte, error) { return os.ReadFile(p) }

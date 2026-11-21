@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
-	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
 // Schema is the current run record schema.

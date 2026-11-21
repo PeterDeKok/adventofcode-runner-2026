@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
-	"github.com/PeterDeKok/adventofcode-2026/internal/tomlx"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
 )
 
 // Schema is the current aoc.toml schema.

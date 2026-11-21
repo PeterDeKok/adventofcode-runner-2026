@@ -21,10 +21,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
-	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
-	"github.com/PeterDeKok/adventofcode-2026/internal/tomlx"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
 )
 
 // AnswersSchema is the current answers.toml schema.

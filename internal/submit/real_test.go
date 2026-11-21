@@ -3,8 +3,8 @@ package submit
 import (
 	"testing"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/realpages"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/realpages"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
 // Review item 5: every real answer response in the owner's cache must be

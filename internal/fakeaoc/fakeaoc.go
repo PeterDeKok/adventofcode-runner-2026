@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 )
 
 // Puzzle is one invented day.

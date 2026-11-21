@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/gateway"
-	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
 // Submitter submits answers.

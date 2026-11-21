@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
-	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 )
 
 const realCookie = "REAL-SESSION-COOKIE-53cr3t"

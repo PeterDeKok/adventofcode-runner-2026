@@ -10,16 +10,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/contract"
-	"github.com/PeterDeKok/adventofcode-2026/internal/executor"
-	"github.com/PeterDeKok/adventofcode-2026/internal/gateway"
-	"github.com/PeterDeKok/adventofcode-2026/internal/inputs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/puzzle"
-	"github.com/PeterDeKok/adventofcode-2026/internal/runs"
-	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submissions"
-	"github.com/PeterDeKok/adventofcode-2026/internal/submit"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 )
 
 // The API types are hand-written on both sides (web/src/api.ts mirrors them).

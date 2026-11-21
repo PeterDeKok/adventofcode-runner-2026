@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
 // ErrAuth means adventofcode.com rejected the session cookie (it expired or

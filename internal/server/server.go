@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/app"
-	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 )
 
 // Server serves the dashboard and API.

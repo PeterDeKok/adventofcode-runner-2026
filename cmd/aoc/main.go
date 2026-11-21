@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
-	_ "github.com/PeterDeKok/adventofcode-2026/internal/server" // registers `aoc serve`
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	_ "github.com/PeterDeKok/adventofcode-runner-2026/internal/server" // registers `aoc serve`
 )
 
 func main() {

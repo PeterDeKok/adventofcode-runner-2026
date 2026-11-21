@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
 // SessionCookie is the name under which the adventofcode.com session cookie is stored.

@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/cli"
-	"github.com/PeterDeKok/adventofcode-2026/web"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/web"
 )
 
 func init() {

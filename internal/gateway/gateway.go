@@ -29,11 +29,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
-	"github.com/PeterDeKok/adventofcode-2026/internal/formats"
-	"github.com/PeterDeKok/adventofcode-2026/internal/secrets"
-	"github.com/PeterDeKok/adventofcode-2026/internal/store"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
 const (
@@ -41,7 +41,7 @@ const (
 	RealBaseURL = "https://adventofcode.com"
 	realHost    = "adventofcode.com"
 	// RepoURL identifies the tool in the User-Agent.
-	RepoURL = "https://github.com/PeterDeKok/adventofcode-2026"
+	RepoURL = "https://github.com/PeterDeKok/adventofcode-runner-2026"
 	// LeaderboardInterval is the minimum time between leaderboard polls.
 	LeaderboardInterval = 15 * time.Minute
 	// DefaultTestCookie is the session cookie used in test mode.

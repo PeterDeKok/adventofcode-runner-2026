@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/app"
-	"github.com/PeterDeKok/adventofcode-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 )
 
 // Env is everything a command may use from its surroundings.

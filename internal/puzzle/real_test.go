@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/realpages"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/realpages"
 )
 
 // Review item 5: the parser checked against real pages from the owner's own

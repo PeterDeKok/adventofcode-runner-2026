@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/PeterDeKok/adventofcode-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 )
 
 // Fixtures are invented pages in AoC's structure.
