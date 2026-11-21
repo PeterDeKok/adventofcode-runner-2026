@@ -209,7 +209,8 @@ func (c *Ctx) defaultPart(year, day, part int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, ok := submissions.AcceptedAt(recs, day, 1); ok {
+	_, solved := a.Inputs.Solved(year, day, 1)
+	if _, ok := submissions.AcceptedAt(recs, day, 1); ok || solved {
 		return 2, nil
 	}
 	return 1, nil

@@ -410,6 +410,20 @@ func (s Store) Reject(e Entry, part int) error {
 	})
 }
 
+// Solved returns the accepted answer of the personal input for a part, from
+// whatever source: a submission through aoc, a puzzle page showing it (solved
+// in the browser), or aoc import.
+func (s Store) Solved(year, day, part int) (string, bool) {
+	e, ok, err := s.Personal(year, day)
+	if err != nil || !ok {
+		return "", false
+	}
+	if a := e.Answers.Part(part); a != nil && a.Provenance == Accepted {
+		return a.Value, true
+	}
+	return "", false
+}
+
 // Accept records an answer AoC accepted for the user's personal input.
 func (s Store) Accept(e Entry, part int, value, source string, now time.Time) error {
 	return s.Update(e, func(a *Answers, _ bool) error {

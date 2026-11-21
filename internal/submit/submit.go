@@ -87,6 +87,9 @@ func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error)
 			}
 		}
 	}
+	if v, ok := s.Inputs.Solved(year, day, part); ok && p.Refusal == "" {
+		p.Refusal = fmt.Sprintf("part %d is already solved (accepted %q)", part, v)
+	}
 	if !p.CooldownUntil.After(now) {
 		p.CooldownUntil = time.Time{}
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,13 @@ func TestImportADayFromFiles(t *testing.T) {
 	p1, p2 := got.Answers.Part(1), got.Answers.Part(2)
 	if p1 == nil || p1.Provenance != inputs.Accepted || !strings.Contains(p1.Source, "puzzle") || p2 == nil || p2.Value != "41" || p2.Source != "import" {
 		t.Fatalf("answers: %+v %+v", p1, p2)
+	}
+	// Accepted answers from anywhere are stars, and are not submitted again.
+	if out, _, _ := h.run("status"); !regexp.MustCompile(`(?m)^2\s.*\*\*\s*$`).MatchString(out) {
+		t.Fatalf("status:\n%s", out)
+	}
+	if _, e, code := h.run("submit", "2", "-p", "1", "123"); code == 0 || !strings.Contains(e, "already solved") {
+		t.Fatalf("submit of a solved part: %d %s", code, e)
 	}
 	if out, _, _ := h.run("samples", "2"); !strings.Contains(out, "suggested") {
 		t.Fatalf("samples:\n%s", out)

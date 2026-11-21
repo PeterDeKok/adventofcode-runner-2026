@@ -81,7 +81,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
 		t := dayTile{Day: d, Unlock: calendar.Unlock(year, d), Locked: !calendar.Unlocked(year, d, now)}
 		for p := 1; p <= 2; p++ {
-			if _, ok := submissions.AcceptedAt(subs, d, p); ok {
+			_, solved := a.Inputs.Solved(year, d, p)
+			if _, ok := submissions.AcceptedAt(subs, d, p); ok || solved {
 				t.Stars++
 			}
 		}

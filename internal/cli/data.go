@@ -389,7 +389,8 @@ func status(c *Ctx) error {
 		}
 		stars := ""
 		for p := 1; p <= 2; p++ {
-			if _, ok := submissions.AcceptedAt(subs, d, p); ok {
+			_, solved := a.Inputs.Solved(year, d, p)
+			if _, ok := submissions.AcceptedAt(subs, d, p); ok || solved {
 				stars += "*"
 			}
 		}
