@@ -152,3 +152,24 @@ func TestSamplesAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaderboardCommand(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Hour))
+	h.srv.Solve("test-session", 1, 1)
+	h.srv.Solve("test-session", 1, 2)
+	h.srv.Solve("test-session", 2, 1)
+	if _, e, code := h.run("leaderboard"); code == 0 || !strings.Contains(e, "no leaderboard id") {
+		t.Fatalf("no id: %d %s", code, e)
+	}
+	if _, e, code := h.run("leaderboard", "-cached", "-id", "4242"); code == 0 || !strings.Contains(e, "never fetched") {
+		t.Fatalf("cached before fetching: %d %s", code, e)
+	}
+	out, e, code := h.run("leaderboard", "-id", "4242")
+	if code != 0 || !regexp.MustCompile(`(?m)^tester\s+1\s+3\s+\d+\s+\*\+\.{10}$`).MatchString(out) || !strings.Contains(out, "raw JSON: http/2026/leaderboard/") || !strings.Contains(out, "everyone is shown") {
+		t.Fatalf("leaderboard: %d\n%s\n%s", code, out, e)
+	}
+	n := len(h.srv.Requests())
+	if out, _, code := h.run("leaderboard", "-id", "4242", "-cached"); code != 0 || !strings.Contains(out, "tester") || len(h.srv.Requests()) != n {
+		t.Fatalf("cached: %d %s", code, out)
+	}
+}

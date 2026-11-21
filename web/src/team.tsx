@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { BenchCell, TeamView } from "./api";
 import { duration, pad2 } from "./format";
 import { benchDays, boardRows, syncLine, type Cell } from "./teamfmt";
@@ -35,6 +36,7 @@ function BenchTd({ cell }: { cell?: BenchCell }) {
 
 /** The Team view: leaderboard snapshot and benchmark results, gaps explicit. */
 export function Team(props: { view: TeamView | null; now: number; error: string | null; onSync: () => void }) {
+  const [showOthers, setShowOthers] = useState(false);
   const v = props.view;
   if (!v) return <p className={props.error ? "bad" : "muted"}>{props.error ?? "loading team data…"}</p>;
   if (!v.configured) {
@@ -49,7 +51,9 @@ export function Team(props: { view: TeamView | null; now: number; error: string 
     );
   }
   const sync = syncLine(v, props.now);
-  const rows = boardRows(v);
+  const allRows = boardRows(v);
+  const others = allRows.filter((r) => r.other).length;
+  const rows = showOthers ? allRows : allRows.filter((r) => !r.other);
   const days = Array.from({ length: v.days }, (_, i) => i + 1);
   const bdays = benchDays(v);
   const firstOther = rows.findIndex((r) => r.other);
@@ -107,7 +111,10 @@ export function Team(props: { view: TeamView | null; now: number; error: string 
                   </tbody>
                 </table>
               </div>
-              <div className="note">** both parts · *· part 1 · ·· not yet · ? unknown · blank: locked</div>
+              <div className="note">
+                ** both parts · *· part 1 · ·· not yet · ? unknown · blank: locked
+                {others > 0 && <> · <button className="link-btn" onClick={() => setShowOthers((x) => !x)}>{showOthers ? "[hide people not in team.toml]" : `[show ${others} not in team.toml]`}</button></>}
+              </div>
             </section>
             <section>
               <div className="sec-head"><span>-- benchmarks {v.year} --</span><span className="keys">{v.bench ? `machine ${v.bench.machine}` : ""}</span></div>
