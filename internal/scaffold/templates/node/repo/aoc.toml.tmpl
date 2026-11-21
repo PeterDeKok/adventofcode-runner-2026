@@ -1,0 +1,7 @@
+# Contract with the aoc runner. Settings layer global -> [day.NN] -> [day.NN.part.P].
+# The answer is the last line on stdout; {"aoc_timing_ns": N} on stderr is optional.
+# TypeScript runs directly with Node's built-in type stripping (Node 22.18+).
+schema   = 1
+executor = "node"
+run      = "node --disable-warning=ExperimentalWarning {{.Layout}}/main.ts {part} {input}"
+test     = "node --disable-warning=ExperimentalWarning --test {{.Layout}}/main.test.ts"

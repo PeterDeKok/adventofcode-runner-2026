@@ -1,5 +1,5 @@
-// Package config loads the user's profile (~/.config/aoc/profile.toml). The
-// setup installer writes it from milestone 4 on; until then it is hand-written.
+// Package config loads the user's profile (~/.config/aoc/profile.toml), which
+// `aoc setup` writes (hand-editing it is fine too).
 package config
 
 import (
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/paths"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
@@ -31,6 +32,44 @@ type Profile struct {
 	Repo        string                `toml:"repo,omitempty" doc:"default solution repo for aoc run (default: the current directory); ~ is expanded"`
 	Years       map[string]YearConfig `toml:"years,omitempty" doc:"per-year overrides, keyed by year"`
 	Gateway     GatewayConfig         `toml:"gateway,omitempty" doc:"adventofcode.com gateway settings"`
+
+	// Handholding (written by aoc setup).
+	Level    string         `toml:"level,omitempty" doc:"managed | assisted | byo: how much the tool does in the solution repo"`
+	Lang     string         `toml:"lang,omitempty" doc:"go | node: language of the scaffolded templates (managed)"`
+	Layout   string         `toml:"layout,omitempty" doc:"directory of a day's code, with placeholders {day} {dd} (managed; default d{dd})"`
+	Solution *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
+}
+
+// Handholding levels.
+const (
+	LevelManaged  = "managed"  // the tool scaffolds days and owns build and test commands
+	LevelAssisted = "assisted" // the developer's command templates; the tool handles the rest
+	LevelBYO      = "byo"      // bring your own: an existing aoc.toml or Makefile
+)
+
+// DefaultLayout is where a managed day's code lives.
+const DefaultLayout = "d{dd}"
+
+// DayDir expands the layout for a day.
+func (p Profile) DayDir(day int) string {
+	l := p.Layout
+	if l == "" {
+		l = DefaultLayout
+	}
+	return strings.NewReplacer("{day}", strconv.Itoa(day), "{dd}", fmt.Sprintf("%02d", day)).Replace(l)
+}
+
+// WriteProfile writes the profile (0600, in a 0700 directory).
+func (c Config) WriteProfile(p Profile) error {
+	p.Schema = ProfileSchema
+	b, err := tomlx.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(c.Dirs.Config, 0o700); err != nil {
+		return err
+	}
+	return store.WriteFileAtomic(c.ProfilePath(), b) // store.FilePerm: 0600
 }
 
 // YearConfig overrides per-year facts.
@@ -50,7 +89,7 @@ func init() {
 		Path:     "~/.config/aoc/profile.toml (config dir, not data dir)",
 		Encoding: "TOML",
 		Schema:   ProfileSchema,
-		Doc:      "The user's profile. Hand-written until the setup installer exists.",
+		Doc:      "The user's profile, written by aoc setup (and fine to edit by hand). [solution] has the aoc.toml structure.",
 		Example:  Profile{},
 	})
 }

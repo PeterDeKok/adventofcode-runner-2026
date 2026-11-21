@@ -1,0 +1,48 @@
+// Day {{.Day}} of Advent of Code {{.Year}}.
+//
+//	aoc run {{.Day}}     build, check the samples, run your input
+//	aoc test {{.Day}}    go test with the confirmed samples
+//	aoc submit {{.Day}}  submit the latest answer (asks first)
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// solve returns the answer to one part for the whole puzzle input.
+func solve(part int, input string) string {
+	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+	_ = lines
+	switch part {
+	case 1:
+		return "0" // TODO: part 1
+	default:
+		return "0" // TODO: part 2
+	}
+}
+
+func main() {
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: {{.LayoutBin}} PART INPUT")
+		os.Exit(2)
+	}
+	part, err := strconv.Atoi(os.Args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "part:", err)
+		os.Exit(2)
+	}
+	input, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	start := time.Now()
+	answer := solve(part, string(input))
+	// Optional: lets the runner separate algorithm time from process startup.
+	fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
+	fmt.Println(answer)
+}

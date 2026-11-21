@@ -1,0 +1,7 @@
+# Contract with the aoc runner. Settings layer global -> [day.NN] -> [day.NN.part.P].
+# The answer is the last line on stdout; {"aoc_timing_ns": N} on stderr is optional.
+schema   = 1
+executor = "go"
+build    = "go build -o bin/{{.LayoutBin}} ./{{.Layout}}"
+run      = "bin/{{.LayoutBin}} {part} {input}"
+test     = "go test ./{{.Layout}}"

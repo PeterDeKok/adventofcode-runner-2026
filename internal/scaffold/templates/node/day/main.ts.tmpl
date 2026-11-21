@@ -1,0 +1,28 @@
+// Day {{.Day}} of Advent of Code {{.Year}}.
+//
+//   aoc run {{.Day}}     check the samples, run your input
+//   aoc test {{.Day}}    node --test with the confirmed samples
+//   aoc submit {{.Day}}  submit the latest answer (asks first)
+import { readFileSync } from "node:fs";
+
+/** The answer to one part for the whole puzzle input. */
+export function solve(part: number, input: string): string {
+  const lines = input.trimEnd().split("\n");
+  void lines;
+  if (part === 1) return "0"; // TODO: part 1
+  return "0"; // TODO: part 2
+}
+
+if (import.meta.main) {
+  const [part, path] = process.argv.slice(2);
+  if (!part || !path) {
+    console.error("usage: main.ts PART INPUT");
+    process.exit(2);
+  }
+  const input = readFileSync(path, "utf8");
+  const start = process.hrtime.bigint();
+  const answer = solve(Number(part), input);
+  // Optional: lets the runner separate algorithm time from process startup.
+  process.stderr.write(`{"aoc_timing_ns": ${process.hrtime.bigint() - start}}\n`);
+  console.log(answer);
+}

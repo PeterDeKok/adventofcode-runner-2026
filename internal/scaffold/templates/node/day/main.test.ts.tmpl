@@ -1,0 +1,20 @@
+// Checks solve against the day's confirmed samples. `aoc test {{.Day}}` passes
+// them in $PUZZLE_SAMPLES; a plain `node --test` skips.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { solve } from "./main.ts";
+
+type Sample = { part: number; input: string; answer: string };
+const path = process.env.PUZZLE_SAMPLES;
+const samples: Sample[] = path ? JSON.parse(readFileSync(path, "utf8")) : [];
+const skip = !path ? "run `aoc test {{.Day}}` to check the confirmed samples"
+  : samples.length === 0 ? "no confirmed samples yet: aoc samples {{.Day}}" : false;
+
+test("samples", { skip }, async (t) => {
+  for (const [i, s] of samples.entries()) {
+    await t.test(`part${s.part}/${i + 1}`, () => {
+      assert.equal(solve(s.part, readFileSync(s.input, "utf8")), s.answer);
+    });
+  }
+});
