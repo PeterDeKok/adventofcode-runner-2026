@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team/teamtest"
@@ -134,5 +135,44 @@ func TestAddSampleFromTheDashboard(t *testing.T) {
 	}
 	if w := r.do("POST", "/api/day/5/samples", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]any{"part": 1, "input": "1", "answer": "1"}); w.Code != 400 {
 		t.Errorf("locked day: %d", w.Code)
+	}
+}
+
+func TestBenchAPI(t *testing.T) {
+	teamtest.Isolate(t)
+	r := newRig(t, calendar.Unlock(2026, 3).Add(time.Hour))
+	var v benchView
+	r.api("GET", "/api/bench", nil, &v)
+	if v.Configured || v.Machine == "" || v.Queued == nil || v.Done == nil {
+		t.Fatalf("unconfigured: %+v", v)
+	}
+	post := func(path string, body any) int {
+		return r.do("POST", path, "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, body).Code
+	}
+	if code := post("/api/bench/jobs", map[string]any{}); code != 400 {
+		t.Fatalf("job without a team: %d", code)
+	}
+	r.s.App.Config.Profile.Team.Repo = teamtest.NewRepo(t, map[string]string{"team.toml": rigTeam})
+	r.api("GET", "/api/bench", nil, &v)
+	if !v.Configured || v.VM == "" {
+		t.Fatalf("configured, no VM assets: %+v", v)
+	}
+	if code := post("/api/bench/jobs", map[string]any{"days": []int{1}}); code != 400 {
+		t.Fatalf("job without VM assets: %d", code)
+	}
+	// A queued job (e.g. from the timer) can be cancelled from the dashboard.
+	j, _ := r.s.App.BenchQueue().Add(bench.Job{Created: r.clk.Now(), Trigger: bench.TriggerTimer, Year: 2026})
+	if code := post("/api/bench/jobs/"+j.ID+"/cancel", nil); code != 200 {
+		t.Fatalf("cancel: %d", code)
+	}
+	if code := post("/api/bench/jobs/"+j.ID+"/cancel", nil); code != 409 {
+		t.Fatalf("cancel twice: %d", code)
+	}
+	r.api("GET", "/api/bench", nil, &v)
+	if len(v.Queued) != 0 || len(v.Done) != 1 || v.Done[0].Error != "cancelled" {
+		t.Fatalf("after cancel: %+v", v)
+	}
+	if code := post("/api/bench/jobs/..%2F..%2Fx/cancel", nil); code != 409 && code != 404 {
+		t.Fatalf("path in id: %d", code)
 	}
 }

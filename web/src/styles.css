@@ -199,3 +199,5 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
   font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 8px 10px;
 }
 .add-sample textarea { width: 100%; resize: vertical; }
+.bench-panel { margin: 16px 0 8px; }
+.bench-log { max-height: 12em; overflow: auto; margin-top: 8px; }

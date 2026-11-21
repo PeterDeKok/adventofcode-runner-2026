@@ -92,6 +92,22 @@ export interface TeamView {
   syncing: boolean; interval_ns: number;
 }
 
+/** Benchmarks (GET /api/bench). */
+export interface BenchSummary {
+  entries: number; cached: number; ran: number; verdicts?: Record<string, number>;
+  skipped?: string[]; commit?: string; pushed?: boolean; bench?: string;
+}
+export interface BenchJob {
+  id: string; created: string; trigger: "manual" | "timer" | "commit"; year: number;
+  members?: string[]; days?: number[]; force?: boolean;
+  started?: string; finished?: string; deferred?: string; error?: string; summary?: BenchSummary;
+}
+export interface BenchView {
+  configured: boolean; machine: string; gate_ok: boolean; gate?: string; vm?: string;
+  worker: boolean; note?: string; log: string[];
+  queued: BenchJob[]; running: BenchJob[]; done: BenchJob[];
+}
+
 export function sessionToken(): string {
   const meta = document.querySelector('meta[name="aoc-session"]');
   if (meta) return meta.getAttribute("content") ?? "";
@@ -132,6 +148,13 @@ export class Api {
   restart(): Promise<{ restarting: boolean }> { return this.call("/api/restart", { method: "POST" }); }
   team(): Promise<TeamView> { return this.call(`/api/team${this.q()}`); }
   teamSync(): Promise<TeamView> { return this.call(`/api/team/sync${this.q()}`, { method: "POST" }); }
+  bench(): Promise<BenchView> { return this.call(`/api/bench${this.q()}`); }
+  benchJob(members: string[], days: number[], force: boolean): Promise<BenchJob> {
+    return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ members, days, force }) });
+  }
+  benchCancel(id: string): Promise<{ cancelled: boolean }> {
+    return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
   cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
     return this.call("/api/cancel", { method: "POST" });
   }

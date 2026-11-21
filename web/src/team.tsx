@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BenchCell, TeamView } from "./api";
+import type { BenchCell, BenchJob, BenchView, TeamView } from "./api";
 import { duration, pad2 } from "./format";
 import { benchDays, boardRows, syncLine, type Cell } from "./teamfmt";
 
@@ -34,8 +34,103 @@ function BenchTd({ cell }: { cell?: BenchCell }) {
   );
 }
 
+function jobLine(j: BenchJob): string {
+  const who = j.members?.length ? j.members.join(", ") : "all members";
+  const days = j.days?.length ? `days ${j.days.join(",")}` : "all days";
+  return `${j.trigger} · ${who} · ${days}${j.force ? " · forced" : ""}`;
+}
+
+function jobResult(j: BenchJob): string {
+  if (j.error) return j.error;
+  const s = j.summary;
+  if (!s) return "";
+  const v = Object.entries(s.verdicts ?? {}).map(([k, n]) => `${n} ${k.replace("_", " ")}`).join(", ");
+  return `${s.ran} ran, ${s.cached} had results${v ? ` (${v})` : ""}${s.pushed ? " · pushed" : s.commit ? " · committed locally" : ""}`;
+}
+
+/** Benchmark jobs: queue one, follow the queue, cancel queued ones. */
+export function BenchPanel(props: {
+  view: TeamView; bench: BenchView | null;
+  onQueue: (members: string[], days: number[], force: boolean) => Promise<string | null>;
+  onCancel: (id: string) => void;
+}) {
+  const b = props.bench;
+  const [open, setOpen] = useState(false);
+  const [members, setMembers] = useState<string[]>([]);
+  const [days, setDays] = useState("");
+  const [force, setForce] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!b) return null;
+  const withRepo = props.view.members.filter((m) => m.repo);
+  const queue = async () => {
+    const ds = days.split(",").map((d) => d.trim()).filter(Boolean).map(Number);
+    if (ds.some((d) => !Number.isInteger(d) || d < 1)) { setErr("days: comma-separated numbers, or empty for all"); return; }
+    const e = await props.onQueue(members, ds, force);
+    setErr(e);
+    if (!e) setOpen(false);
+  };
+  return (
+    <section className="bench-panel">
+      <div className="sec-head">
+        <span>-- benchmark jobs --</span>
+        <span className="keys">machine {b.machine} · {b.gate_ok ? <span className="ok">gate passes</span> : <span className="warn" title={b.gate}>gate fails: scheduled jobs wait, manual ones are marked ≈</span>}</span>
+      </div>
+      {b.vm && <div className="warn" style={{ marginBottom: 8 }}>{b.vm}</div>}
+      {b.note && <div className="muted" style={{ marginBottom: 8 }}>{b.note}</div>}
+      <div className="list">
+        {[...b.running.map((j) => ({ j, st: "running" })), ...b.queued.map((j) => ({ j, st: "queued" }))].map(({ j, st }) => (
+          <div className="line" key={j.id}>
+            <span className={st === "running" ? "warn" : "muted"}>[{st}]</span>
+            <span>{jobLine(j)}</span>
+            {j.deferred && <span className="muted" title={j.deferred}>waiting: {j.deferred.split(":")[0]}</span>}
+            {st === "queued" && <button className="link-btn" onClick={() => props.onCancel(j.id)}>[cancel]</button>}
+          </div>
+        ))}
+        {b.done.slice().reverse().slice(0, 5).map((j) => (
+          <div className="line" key={j.id}>
+            <span className={j.error ? "bad" : "ok"}>[{j.error === "cancelled" ? "cancelled" : j.error ? "failed" : "done"}]</span>
+            <span>{jobLine(j)}</span>
+            <span className="muted">{jobResult(j)}</span>
+          </div>
+        ))}
+        {b.running.length + b.queued.length + b.done.length === 0 && <div className="empty">no jobs yet</div>}
+      </div>
+      {b.worker && b.log.length > 0 && <pre className="snippet bench-log">{b.log.slice(-8).join("\n")}</pre>}
+      <div style={{ marginTop: 10 }}>
+        {!open ? (
+          <button className="ghost-btn" disabled={!!b.vm || withRepo.length === 0} onClick={() => { setOpen(true); setErr(null); }}>[queue a benchmark]</button>
+        ) : (
+          <form className="add-sample" onSubmit={(e) => { e.preventDefault(); void queue(); }}>
+            <div className="field-label">members (none ticked: all with a repo)</div>
+            <div className="line">
+              {withRepo.map((m) => (
+                <label key={m.handle}>
+                  <input type="checkbox" checked={members.includes(m.handle)}
+                    onChange={(e) => setMembers((xs) => e.target.checked ? [...xs, m.handle] : xs.filter((x) => x !== m.handle))} /> {m.name}
+                </label>
+              ))}
+            </div>
+            <div className="field">
+              <input aria-label="days" placeholder="days, e.g. 1,2 (empty: every unlocked day)" value={days} onChange={(e) => setDays(e.target.value)} />
+              <label className="muted"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> re-run existing</label>
+              <button className="primary">[queue]</button>
+              <button type="button" className="ghost-btn" onClick={() => setOpen(false)}>[close]</button>
+            </div>
+            <div className="hint">runs in VMs: 1 qualifying run, 2 warmups, 10 measured runs per entry; results are pushed to the stats repo{err && <span className="bad"> · {err}</span>}</div>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** The Team view: leaderboard snapshot and benchmark results, gaps explicit. */
-export function Team(props: { view: TeamView | null; now: number; error: string | null; onSync: () => void }) {
+export function Team(props: {
+  view: TeamView | null; now: number; error: string | null; onSync: () => void;
+  bench: BenchView | null;
+  onQueue: (members: string[], days: number[], force: boolean) => Promise<string | null>;
+  onCancel: (id: string) => void;
+}) {
   const [showOthers, setShowOthers] = useState(false);
   const v = props.view;
   if (!v) return <p className={props.error ? "bad" : "muted"}>{props.error ?? "loading team data…"}</p>;
@@ -119,7 +214,7 @@ export function Team(props: { view: TeamView | null; now: number; error: string 
             <section>
               <div className="sec-head"><span>-- benchmarks {v.year} --</span><span className="keys">{v.bench ? `machine ${v.bench.machine}` : ""}</span></div>
               {!v.bench ? (
-                <div className="empty">No benchmark results for {v.year} yet. Benchmark jobs run teammates' code on the benchmark machine (milestone 7).</div>
+                <div className="empty">No benchmark results for {v.year} yet. Queue a job below (or <code>aoc bench run</code>) to run teammates' code in VMs on this machine.</div>
               ) : (
                 <div className="table-wrap">
                   <table className="runs">
@@ -135,6 +230,7 @@ export function Team(props: { view: TeamView | null; now: number; error: string 
                   </table>
                 </div>
               )}
+              <BenchPanel view={v} bench={props.bench} onQueue={props.onQueue} onCancel={props.onCancel} />
               <div className="note">median wall time of correct runs (hover: spread) · benchmark machine only · ≈ the benchmark gate failed (not comparable) · nothing self-reported</div>
             </section>
           </>

@@ -227,6 +227,25 @@ func (w *Worker) Defer(j Job, why string) error {
 	return os.Remove(w.q.path(Running, j.ID))
 }
 
+// ErrNotQueued means the job is not waiting in the queue (running or done).
+var ErrNotQueued = errors.New("job is not queued")
+
+// Cancel removes a queued job: it moves to done, marked cancelled.
+func (q Queue) Cancel(id string, now time.Time) error {
+	if strings.ContainsAny(id, "/\\.") {
+		return ErrNotQueued
+	}
+	j, err := q.read(Queued, id)
+	if err != nil {
+		return ErrNotQueued
+	}
+	j.Error, j.Finished = "cancelled", now.UTC()
+	if err := q.write(Done, j); err != nil {
+		return err
+	}
+	return os.Remove(q.path(Queued, id))
+}
+
 // String renders a job in one line.
 func (j Job) String() string {
 	scope := "all members"

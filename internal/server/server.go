@@ -53,6 +53,8 @@ type Server struct {
 	confirms confirmStore
 	events   broker
 	team     teamSyncer
+	bench    benchRunner
+	ctx      context.Context // the serve context (nil in tests)
 }
 
 // New returns a server with a fresh session token.
@@ -83,6 +85,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
 	api.HandleFunc("POST /api/restart", s.handleRestart)
 	api.HandleFunc("GET /api/team", s.handleTeam)
+	api.HandleFunc("GET /api/bench", s.handleBench)
+	api.HandleFunc("POST /api/bench/jobs", s.handleBenchJob)
+	api.HandleFunc("POST /api/bench/jobs/{id}/cancel", s.handleBenchCancel)
 	api.HandleFunc("POST /api/team/sync", s.handleTeamSync)
 
 	root := http.NewServeMux()

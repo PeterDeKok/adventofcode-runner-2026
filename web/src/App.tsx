@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Api, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
+import { Api, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
@@ -35,6 +35,7 @@ export function App(props: { token: string }) {
   const [tab, setTab] = useState<Tab>(tabFromPath());
   const [team, setTeam] = useState<TeamView | null>(null);
   const [teamErr, setTeamErr] = useState<string | null>(null);
+  const [benchView, setBenchView] = useState<BenchView | null>(null);
   const [view, setView] = useState<DayView | null>(null);
   const [part, setPart] = useState<number | null>(null);
   const [sel, setSel] = useState(0);
@@ -123,6 +124,10 @@ export function App(props: { token: string }) {
     }
   }, [api]);
 
+  const loadBench = useCallback(async () => {
+    try { setBenchView(await api.bench()); } catch { /* not essential */ }
+  }, [api]);
+
   const loadDay = useCallback(async (d: number) => {
     try {
       setView(await api.day(d));
@@ -147,20 +152,21 @@ export function App(props: { token: string }) {
   useEffect(() => {
     const want = tab === "team" ? "/team" : day !== null ? `/day/${day}` : "/";
     if (location.pathname !== want) history.replaceState(null, "", want);
-    if (tab === "team") void loadTeam();
-  }, [tab, day, loadTeam]);
+    if (tab === "team") { void loadTeam(); void loadBench(); }
+  }, [tab, day, loadTeam, loadBench]);
 
   // Live updates from the server, plus a slow safety refresh.
   useEffect(() => {
     const close = api.events((d, kind) => {
       if (kind === "team") { if (tab === "team") void loadTeam(); return; }
+      if (kind === "bench") { if (tab === "team") { void loadBench(); void loadTeam(); } return; }
       void loadState();
       if (d === 0) void loadUpdate();
       if (day !== null && (d === 0 || d === day)) void loadDay(day);
     });
     const t = setInterval(() => { void loadState(); void loadUpdate(); }, 60_000);
     return () => { close(); clearInterval(t); };
-  }, [api, day, loadDay, loadState, loadTeam, loadUpdate, tab]);
+  }, [api, day, loadBench, loadDay, loadState, loadTeam, loadUpdate, tab]);
 
   // Countdown ticks; reload when the shown day or the next one unlocks.
   useEffect(() => {
@@ -302,7 +308,14 @@ export function App(props: { token: string }) {
       <div className="wrap">
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
         {error && <div className="bad">{error}</div>}
-        {tab === "team" && <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} />}
+        {tab === "team" && (
+          <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} bench={benchView}
+            onQueue={async (members, days, force) => {
+              try { await api.benchJob(members, days, force); await loadBench(); return null; }
+              catch (e) { return String(e instanceof Error ? e.message : e); }
+            }}
+            onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
+        )}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} />}
         {tab === "mine" && view && view.day === day && (
           <div className="columns">

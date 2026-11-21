@@ -59,6 +59,7 @@ func init() {
 				}
 				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
 				defer stop()
+				s.ctx = ctx
 				go cli.AutoUpdate(ctx, c, a, func() bool {
 					gw, err := a.Gateway()
 					return s.Running() != nil || (err == nil && gw.Busy())
