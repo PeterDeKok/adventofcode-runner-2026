@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Api, type CommandResult, type DayView, type State } from "./api";
 import { CommandBar } from "./CommandBar";
-import { pad2, quote, unlockText, clock } from "./format";
+import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
   allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
@@ -117,6 +117,16 @@ export function App(props: { token: string }) {
   const partView = view?.parts.find((p) => p.part === curPart);
   useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
 
+  const running = state?.running ?? null;
+  const cancel = useCallback(async () => {
+    try {
+      await api.cancel();
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    }
+    void loadState();
+  }, [api, loadState]);
+
   const runCommand = useCallback(async (line: string, nonce?: string): Promise<CommandResult | null> => {
     setBusy(true);
     try {
@@ -151,9 +161,18 @@ export function App(props: { token: string }) {
   // Normal-mode keys.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement;
       const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+      // Cancel the running command: ctrl-c (unless copying a selection) or x.
+      if ((busy || running) && !confirm) {
+        const copying = (window.getSelection()?.toString() ?? "") !== "" || (typing && (target as HTMLInputElement).selectionStart !== (target as HTMLInputElement).selectionEnd);
+        if ((e.ctrlKey && e.key === "c" && !copying) || (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "x")) {
+          e.preventDefault();
+          void cancel();
+          return;
+        }
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (confirm) {
         if (e.key === "y" || e.key === "Enter") { e.preventDefault(); const c = confirm; setConfirm(null); void runCommand(c.line, c.nonce); }
         if (e.key === "n" || e.key === "Escape") { e.preventDefault(); setConfirm(null); }
@@ -201,7 +220,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmd, confirm, curPart, day, days, help, locked, runCommand, submit, view]);
+  }, [busy, cancel, cmd, confirm, curPart, day, days, help, locked, running, runCommand, submit, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link printed by <code>aoc serve</code>.</p></div>;
@@ -255,7 +274,12 @@ export function App(props: { token: string }) {
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
           : next ? `auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
-        {busy && <span className="warn">working…</span>}
+        {running ? (
+          <span className="warn" role="status">
+            running <code>{running.args.join(" ")}</code> · {elapsed(tick - Date.parse(running.started))}
+            {" · "}<button className="link-btn" onClick={() => void cancel()}>[x] cancel</button>
+          </span>
+        ) : busy && <span className="warn">working…</span>}
         <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
       </footer>
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, countdown, duration, quote } from "./format";
+import { bytes, countdown, duration, elapsed, quote } from "./format";
 import { flushPending, handleKey } from "./keys";
 
 describe("format", () => {
@@ -40,5 +40,14 @@ describe("keys", () => {
     expect(handleKey({ pending: null }, "l", 12).action).toEqual({ kind: "day", delta: 1 });
     expect(handleKey({ pending: null }, ":", 12).action).toEqual({ kind: "command" });
     expect(handleKey({ pending: null }, "z", 12).action).toBeUndefined();
+  });
+});
+
+describe("elapsed", () => {
+  it("stays short", () => {
+    expect(elapsed(-5)).toBe("0s");
+    expect(elapsed(7_900)).toBe("7s");
+    expect(elapsed(184_000)).toBe("3m 04s");
+    expect(elapsed(3_720_000)).toBe("1h 02m");
   });
 });

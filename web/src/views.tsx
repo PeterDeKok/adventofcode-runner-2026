@@ -317,5 +317,6 @@ export const allKeys: [string, string][] = [
   ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
+  ["x / ctrl-c", "cancel the running command"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];

@@ -252,3 +252,66 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		t.Fatalf("runs: %+v", dv.Runs[0])
 	}
 }
+
+// Review item 4: a slow command does not silently queue everything behind it.
+// Others are refused at once with what is running, and it can be cancelled,
+// which kills the solution and records nothing.
+func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 1).Add(time.Minute))
+	var res commandResponse
+	r.api("POST", "/api/command", map[string]string{"line": "fetch 1"}, &res)
+	if res.Code != 0 {
+		t.Fatalf("fetch: %+v", res)
+	}
+	slow := t.TempDir()
+	os.WriteFile(filepath.Join(slow, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"sleep 60\"\n"), 0o644)
+
+	// RunCommand directly for the slow one, so its response can be read.
+	start := time.Now()
+	slowDone := make(chan commandResponse, 1)
+	go func() {
+		slowDone <- r.s.RunCommand(context.Background(), []string{"run", "1", "-p", "1", "-repo", slow}, "")
+	}()
+	var st stateView
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		r.api("GET", "/api/state", nil, &st)
+		if st.Running != nil && strings.Join(st.Running.Args, " ") == "run 1 -p 1 -repo "+slow {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slow command never showed as running: %+v", st.Running)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.api("POST", "/api/command", map[string]string{"line": "status"}, &res)
+	if !res.Busy || !strings.Contains(res.Stderr, "busy: `run 1 -p 1") {
+		t.Fatalf("second command not refused as busy: %+v", res)
+	}
+	var c struct {
+		Cancelled bool     `json:"cancelled"`
+		Args      []string `json:"args"`
+	}
+	r.api("POST", "/api/cancel", nil, &c)
+	if !c.Cancelled || c.Args[0] != "run" {
+		t.Fatalf("cancel: %+v", c)
+	}
+	select {
+	case res = <-slowDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancelled command did not stop")
+	}
+	if !res.Cancel || res.Code != 130 || time.Since(start) > 15*time.Second {
+		t.Fatalf("not reported as cancelled: %+v", res)
+	}
+	r.api("GET", "/api/state", nil, &st)
+	if st.Running != nil {
+		t.Fatalf("still running after cancel: %+v", st.Running)
+	}
+	if recs, _, err := r.s.App.Runs.Read(2026, 1); err != nil || len(recs) != 0 {
+		t.Fatalf("the cancelled run was recorded: %+v %v", recs, err)
+	}
+	r.api("POST", "/api/cancel", nil, &c)
+	if c.Cancelled {
+		t.Fatal("cancel with nothing running reported success")
+	}
+}

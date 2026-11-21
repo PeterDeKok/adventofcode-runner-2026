@@ -98,7 +98,7 @@ export function CommandBar(props: {
           ))}
         </div>
       )}
-      {busy && <pre className="output muted">running…</pre>}
+      {busy && <pre className="output muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</pre>}
       {!busy && last && (last.stdout || last.stderr) && (
         <pre className="output">
           <span className="muted">:{last.args.join(" ")}{"\n"}</span>

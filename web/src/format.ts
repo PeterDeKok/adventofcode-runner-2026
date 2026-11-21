@@ -32,6 +32,14 @@ export function countdown(ms: number): string {
   return d > 0 ? `${d}d ${hms}` : hms;
 }
 
+/** A short elapsed time: "7s", "3m 04s", "1h 02m". */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${pad2(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${pad2(Math.floor((s % 3600) / 60))}m`;
+}
+
 export function pad2(n: number): string { return String(n).padStart(2, "0"); }
 
 export function clock(iso: string): string {

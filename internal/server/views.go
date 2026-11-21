@@ -25,15 +25,16 @@ import (
 // The API types are hand-written on both sides (web/src/api.ts mirrors them).
 
 type stateView struct {
-	Year       int        `json:"year"`
-	Now        time.Time  `json:"now"`
-	Mode       string     `json:"mode"` // live | test
-	AutoFetch  bool       `json:"auto_fetch"`
-	Gateway    string     `json:"gateway"` // idle | busy | not configured: …
-	NextUnlock *unlockRef `json:"next_unlock,omitempty"`
-	Stars      int        `json:"stars"`
-	Days       []dayTile  `json:"days"`
-	Ready      readyView  `json:"ready"`
+	Year       int         `json:"year"`
+	Now        time.Time   `json:"now"`
+	Mode       string      `json:"mode"` // live | test
+	AutoFetch  bool        `json:"auto_fetch"`
+	Gateway    string      `json:"gateway"` // idle | busy | not configured: …
+	NextUnlock *unlockRef  `json:"next_unlock,omitempty"`
+	Stars      int         `json:"stars"`
+	Days       []dayTile   `json:"days"`
+	Ready      readyView   `json:"ready"`
+	Running    *runningCmd `json:"running,omitempty"` // command in progress
 }
 
 type unlockRef struct {
@@ -95,6 +96,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		v.Days = append(v.Days, t)
 	}
 	v.Ready = s.ready()
+	v.Running = s.Running()
 	writeJSON(w, v)
 }
 

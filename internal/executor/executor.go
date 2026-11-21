@@ -155,6 +155,8 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	} else if tctx.Err() == context.DeadlineExceeded {
 		r.TimedOut = true
 		r.Err = fmt.Errorf("timed out after %s", s.Timeout)
+	} else if tctx.Err() != nil {
+		r.Err = fmt.Errorf("cancelled: %w", tctx.Err())
 	} else if err != nil {
 		r.Err = err
 	}

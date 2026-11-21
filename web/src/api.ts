@@ -12,7 +12,10 @@ export interface Ready {
 export interface State {
   year: number; now: string; mode: "live" | "test"; auto_fetch: boolean; gateway: string;
   next_unlock?: UnlockRef; stars: number; days: DayTile[]; ready: Ready;
+  running?: Running;
 }
+/** The command the service is running; others are refused until it ends. */
+export interface Running { args: string[]; started: string }
 export interface Metrics {
   wall_ns?: number; user_ns?: number; sys_ns?: number; peak_rss?: number;
   instructions?: number; self_ns?: number; build_ns?: number;
@@ -52,6 +55,7 @@ export interface DayView {
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;
   changed: boolean; confirm?: { prompt: string; nonce: string };
+  busy?: boolean; cancelled?: boolean;
 }
 export interface Completion { text: string; help: string }
 
@@ -83,6 +87,9 @@ export class Api {
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
   command(line: string, confirm?: string): Promise<CommandResult> {
     return this.call("/api/command", { method: "POST", body: JSON.stringify({ line, confirm }) });
+  }
+  cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
+    return this.call("/api/cancel", { method: "POST" });
   }
   async complete(line: string): Promise<Completion[]> {
     const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}`);

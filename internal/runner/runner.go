@@ -52,6 +52,10 @@ type Outcome struct {
 	Unconfirmed int
 }
 
+// ErrCancelled means the request's context ended mid-run. The interrupted
+// run is not recorded: it says nothing about the solution.
+var ErrCancelled = errors.New("run cancelled")
+
 // ErrNoInput means the personal input has not been fetched.
 var ErrNoInput = errors.New("personal input not fetched yet (run `aoc fetch` or `aoc watch`)")
 
@@ -109,6 +113,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 			continue
 		}
 		rec := b.run(ctx, s)
+		if ctx.Err() != nil {
+			return out, ErrCancelled
+		}
 		rec.Gate = exp.Provenance == inputs.Confirmed
 		if err := r.Runs.Append(rec); err != nil {
 			return out, err
@@ -128,6 +135,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	}
 	for _, e := range main {
 		rec := b.run(ctx, e)
+		if ctx.Err() != nil {
+			return out, ErrCancelled
+		}
 		if err := r.Runs.Append(rec); err != nil {
 			return out, err
 		}

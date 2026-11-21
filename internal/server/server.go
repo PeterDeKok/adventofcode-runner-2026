@@ -40,7 +40,8 @@ type Server struct {
 	// AutoFetch reports whether the unlock watcher runs in this process.
 	AutoFetch bool
 
-	cmdMu    sync.Mutex // commands run one at a time
+	cmdMu    sync.Mutex  // guards running
+	running  *runningCmd // the command in progress; commands run one at a time
 	confirms confirmStore
 	events   broker
 }
@@ -64,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/state", s.handleState)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
 	api.HandleFunc("POST /api/command", s.handleCommand)
+	api.HandleFunc("POST /api/cancel", s.handleCancel)
 	api.HandleFunc("GET /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/events", s.handleEvents)
 
@@ -204,6 +206,8 @@ type commandRequest struct {
 
 type commandResponse struct {
 	Code    int         `json:"code"`
+	Busy    bool        `json:"busy,omitempty"`      // refused: another command is running
+	Cancel  bool        `json:"cancelled,omitempty"` // stopped by /api/cancel
 	Stdout  string      `json:"stdout"`
 	Stderr  string      `json:"stderr"`
 	Confirm *confirmAsk `json:"confirm,omitempty"`
@@ -243,12 +247,76 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// runningCmd is the command in progress.
+type runningCmd struct {
+	Args    []string  `json:"args"`
+	Started time.Time `json:"started"`
+	cancel  context.CancelFunc
+	stopped bool
+}
+
+// Running returns the command in progress, if any.
+func (s *Server) Running() *runningCmd {
+	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
+	if s.running == nil {
+		return nil
+	}
+	c := *s.running
+	return &c
+}
+
+// Cancel stops the command in progress (its context is cancelled, which kills
+// a running solution's process group). It reports what was cancelled.
+func (s *Server) Cancel() ([]string, bool) {
+	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
+	if s.running == nil {
+		return nil, false
+	}
+	s.running.stopped = true
+	s.running.cancel()
+	return s.running.Args, true
+}
+
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	args, ok := s.Cancel()
+	writeJSON(w, map[string]any{"cancelled": ok, "args": args})
+}
+
 // RunCommand runs one command line through the CLI with the shared app. A
 // confirmation prompt is answered "yes" only when nonce was issued for exactly
 // that prompt; otherwise the command stops and a new nonce is returned.
+// Commands run one at a time: while one runs, another is refused at once
+// (Busy) instead of queueing behind it.
 func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) commandResponse {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	s.cmdMu.Lock()
-	defer s.cmdMu.Unlock()
+	if cur := s.running; cur != nil {
+		s.cmdMu.Unlock()
+		return commandResponse{Code: 1, Busy: true, Args: args, Stderr: fmt.Sprintf(
+			"busy: `%s` has been running for %s; press x (or ctrl-c) to cancel it\n",
+			strings.Join(cur.Args, " "), time.Since(cur.Started).Round(time.Second))}
+	}
+	cur := &runningCmd{Args: args, Started: time.Now(), cancel: cancel}
+	s.running = cur
+	s.cmdMu.Unlock()
+	s.events.publish(`{"kind":"running","day":0}`)
+	resp := s.runLocked(ctx, cur, args, nonce)
+	s.cmdMu.Lock()
+	s.running = nil
+	s.cmdMu.Unlock()
+	s.Notify(0) // after the slot is free, so reloading dashboards see it idle
+	return resp
+}
+
+func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, nonce string) (resp commandResponse) {
+	defer func() {
+		if p := recover(); p != nil {
+			resp = commandResponse{Code: 1, Args: args, Stderr: fmt.Sprintf("internal error: %v\n", p)}
+		}
+	}()
 	var out, errb bytes.Buffer
 	var ask *confirmAsk
 	start := time.Now()
@@ -263,13 +331,19 @@ func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) co
 			return false, errNeedsConfirm
 		},
 	}, args)
-	resp := commandResponse{Code: code, Stdout: out.String(), Stderr: errb.String(), Args: args, Took: int64(time.Since(start))}
-	if ask != nil {
+	resp = commandResponse{Code: code, Stdout: out.String(), Stderr: errb.String(), Args: args, Took: int64(time.Since(start))}
+	s.cmdMu.Lock()
+	stopped := cur.stopped
+	s.cmdMu.Unlock()
+	if stopped {
+		resp.Cancel, resp.Code = true, 130
+		resp.Stderr += "cancelled\n"
+	}
+	if ask != nil && !stopped {
 		resp.Confirm, resp.Code, resp.Stderr = ask, 0, ""
 		return resp
 	}
 	resp.Changed = true
-	s.Notify(0)
 	return resp
 }
 
