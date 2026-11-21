@@ -39,6 +39,7 @@ SETUP ?= 1
 install: release ## install bin/aoc into $(PREFIX)/bin, then run `aoc setup`
 	install -d $(PREFIX)/bin
 	install -m 0755 $(BIN) $(PREFIX)/bin/aoc
+	install -m 0755 scripts/aoc-bench-mode $(PREFIX)/bin/aoc-bench-mode  # optional helper, unprivileged copy (aoc vm bench-mode)
 	@echo "installed $(PREFIX)/bin/aoc"
 	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: add $(PREFIX)/bin to your PATH";; esac
 	@if [ -n "$(SETUP)" ]; then $(PREFIX)/bin/aoc setup; fi
