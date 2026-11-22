@@ -371,14 +371,18 @@ benchmark gate (`aoc vm status`) fails; manual ones run and are marked
 non-canonical.
 
 Old years you solved elsewhere come in with `aoc import DAY -page PROBLEM.html
--input input.txt -p1 A -p2 B` (nothing is fetched).
+-input input.txt -p1 A -p2 B` (nothing is fetched). An answer already
+recorded as accepted is never overwritten silently: if the record is wrong,
+`aoc import DAY -p2 B -replace` corrects it after asking (the old value stays
+in `answers.jsonl` and in the new record's source). Runs keep the verdict
+they got when they ran.
 
 ## Develop
 
 ```sh
 make build   # bin/aoc
 make test    # go test -race; never contacts adventofcode.com
-make check   # gofmt + vet + test + fresh-clone
+make check   # gofmt + vet + test + fresh-clone (+ the VM tests when images are built)
 make dist    # release archives + SHA256SUMS + install.sh (RELEASING.md)
 make fresh-clone  # build, vet and test only the tracked files, as a clone would
 ```

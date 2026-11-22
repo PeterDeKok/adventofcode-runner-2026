@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -81,8 +83,32 @@ func TestImportADayFromFiles(t *testing.T) {
 	if out, _, code := h.run("import", "2", "-page", page, "-input", input); code != 0 || !strings.Contains(out, "page already imported") {
 		t.Fatalf("re-import: %d %s", code, out)
 	}
-	if _, e, code := h.run("import", "2", "-p2", "42"); code == 0 || !strings.Contains(e, "already recorded") {
+	if _, e, code := h.run("import", "2", "-p2", "42"); code == 0 || !strings.Contains(e, "already recorded") || !strings.Contains(e, "-replace") {
 		t.Fatalf("conflicting answer: %d %s", code, e)
+	}
+	// A wrong record is corrected with -replace, after a confirmation.
+	replace := func(yes bool) (string, string, int) {
+		var out, errb bytes.Buffer
+		asked := ""
+		code := Run(context.Background(), Env{Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return h.env[k] },
+			Confirm: func(p string) (bool, error) { asked = p; return yes, nil }}, []string{"import", "2", "-p2", "42", "-replace"})
+		return out.String() + asked, errb.String(), code
+	}
+	if out, _, code := replace(false); code != 0 || !strings.Contains(out, "not replaced") {
+		t.Fatalf("declined: %d %s", code, out)
+	}
+	if got := personal(t, h, 2); got.Answers.Part(2).Value != "41" {
+		t.Fatalf("declined: %d %s", code, out)
+	}
+	if out, e, code := replace(true); code != 0 || !strings.Contains(out, `"41", with "42"`) {
+		t.Fatalf("replace: %d %s %s", code, out, e)
+	}
+	got = personal(t, h, 2)
+	if p2 := got.Answers.Part(2); p2.Value != "42" || p2.Provenance != inputs.Accepted || p2.Source != `import, replacing "41"` {
+		t.Fatalf("replaced: %+v", p2)
+	}
+	if _, e, code := h.run("import", "2", "-p2", "43", "-replace"); code == 0 || !strings.Contains(e, "terminal") {
+		t.Fatalf("replace without a terminal: %d %s", code, e)
 	}
 	os.WriteFile(input, []byte("another input\n"), 0o644)
 	if _, e, code := h.run("import", "2", "-input", input); code == 0 || !strings.Contains(e, "different personal input") {
