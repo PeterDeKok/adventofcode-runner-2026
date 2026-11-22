@@ -140,7 +140,7 @@ func TestRunVMFreshRuns(t *testing.T) {
 	dir := assetsDir(t)
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, "solve.sh"), []byte("#!/bin/sh\nls -A . /tmp /run | tr '\\n' ' '\necho x > memo; echo x > /tmp/memo; echo x > /work/memo 2>/dev/null || echo sealed\n"), 0o755)
-	e := &Executor{Assets: dir}
+	e := &Executor{Assets: dir, ProxyPipe: testProxyPipe()}
 	ctx := context.Background()
 	v, err := e.StartRun(ctx, executor.Spec{Executor: "node", Dir: repo})
 	if err != nil {

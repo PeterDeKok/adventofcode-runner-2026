@@ -37,6 +37,9 @@ type Dev struct {
 	Log       io.Writer
 	// Idle closes a VM unused this long (0: never; the owner closes them).
 	Idle time.Duration
+	// Caches holds the dev cache disks (default: the assets' caches/); tests
+	// use their own, so they never wait on the daemon's warm VM.
+	Caches string
 
 	mu      sync.Mutex
 	vms     map[string]*devVM
@@ -57,6 +60,9 @@ type devVM struct {
 	syncedFor string // the build key /work was last synced for
 }
 
+// ErrDevBusy means another process holds an executor's dev VM.
+var ErrDevBusy = errors.New("dev VM busy")
+
 // DevBench labels dev runs (they skip the benchmark gate and fresh VMs).
 const DevBench = "dev: warm VM, not a benchmark"
 
@@ -66,7 +72,11 @@ func (*Dev) GuestInput() string { return GuestInput }
 // Supports reports whether the executor has an image here.
 func (d *Dev) Supports(name string) bool { return (&Executor{Assets: d.Assets}).Supports(name) }
 
-func devKey(executorName, repo string) string { return executorName + "\x00" + repo }
+// devKey: one dev VM per executor, whatever the repo. Every build (and
+// a run whose build key or repo changed) replaces /work with the repo's
+// files, so repos take turns; per-repo VMs would also each need the
+// executor's one dev cache disk, which only one VM can hold.
+func devKey(executorName string) string { return executorName }
 
 // Warm boots the VM for a repo and executor ahead of use (before an unlock).
 func (d *Dev) Warm(ctx context.Context, executorName, repo string) error {
@@ -120,7 +130,7 @@ func (d *Dev) get(ctx context.Context, executorName, repo string) (*devVM, error
 	if err != nil {
 		return nil, err
 	}
-	key := devKey(executorName, abs)
+	key := devKey(executorName)
 	d.mu.Lock()
 	if v, ok := d.vms[key]; ok {
 		select {
@@ -130,6 +140,7 @@ func (d *Dev) get(ctx context.Context, executorName, repo string) (*devVM, error
 			v.close()
 			d.mu.Lock()
 		default:
+			v.repo = abs // the repo it serves now (Running)
 			d.mu.Unlock()
 			return v, nil
 		}
@@ -168,10 +179,17 @@ func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, erro
 	}
 	// The dev VM's own dependency cache: the build VMs' one is locked per
 	// build, and a dev VM lives for many.
-	cachePath := filepath.Join(d.Assets, "caches", executorName+"-dev.ext4")
+	caches := d.Caches
+	if caches == "" {
+		caches = filepath.Join(d.Assets, "caches")
+	}
+	cachePath := filepath.Join(caches, executorName+"-dev.ext4")
 	lock, err := store.TryLockFile(cachePath)
 	if err != nil {
-		return nil, fmt.Errorf("another aoc process holds the %s dev VM (the daemon?): %w", executorName, err)
+		return nil, fmt.Errorf("the %s dev VM's cache disk: %w", executorName, err)
+	}
+	if lock == nil { // held elsewhere: TryLockFile reports that as no lock, not an error
+		return nil, fmt.Errorf("%w: another aoc process (the daemon, or a test) has the %s dev VM", ErrDevBusy, executorName)
 	}
 	if _, err := os.Stat(cachePath); errors.Is(err, os.ErrNotExist) {
 		if err := sparseCopy(filepath.Join(d.Assets, "cache-template.ext4"), cachePath); err != nil {
@@ -195,6 +213,12 @@ func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, erro
 		if err != nil {
 			v.close()
 			return nil, err
+		}
+		// A test binary is not aoc: run as the helper it would run the
+		// tests again, each starting VMs that start more helpers.
+		if strings.HasSuffix(exe, ".test") {
+			v.close()
+			return nil, errors.New("no ProxyPipe set: under go test this binary is the test binary, not aoc")
 		}
 		pipe = []string{exe, "vm", "proxy-pipe"}
 	}

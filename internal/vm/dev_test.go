@@ -26,7 +26,7 @@ func TestDevVM(t *testing.T) {
 	in := filepath.Join(t.TempDir(), "input.txt")
 	os.WriteFile(in, []byte("12345\n"), 0o644)
 
-	d := &Dev{Assets: dir, CPUs: 2, MemoryMB: 2048}
+	d := &Dev{Assets: dir, CPUs: 2, MemoryMB: 2048, Caches: t.TempDir(), ProxyPipe: testProxyPipe()} // not the daemon's cache disk
 	defer d.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -58,6 +58,21 @@ func TestDevVM(t *testing.T) {
 	if r := phase("run", "ls stale.txt", ""); r.ExitCode == 0 {
 		t.Fatal("a deleted file is still in /work")
 	}
+	// Another repo with the same executor takes turns in the same VM (one
+	// dev cache disk per executor), with its own files.
+	other := t.TempDir()
+	os.WriteFile(filepath.Join(other, "go.mod"), []byte("module other\n\ngo 1.21\n"), 0o644)
+	os.MkdirAll(filepath.Join(other, "d01"), 0o755)
+	os.WriteFile(filepath.Join(other, "d01", "main.go"), []byte("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"other\") }\n"), 0o644)
+	ob := d.Run(ctx, executor.Spec{Executor: "go", Dir: other, Command: "go build -o bin/d01 ./d01", Phase: "build", BuildKey: "go build", Timeout: time.Minute})
+	or := d.Run(ctx, executor.Spec{Executor: "go", Dir: other, Command: "bin/d01", Phase: "run", BuildKey: "go build", Timeout: time.Minute})
+	if ob.Err != nil || strings.TrimSpace(string(or.Stdout)) != "other" || len(d.Running()) != 1 {
+		t.Fatalf("second repo: build %v, run %q %v, running %v", ob.Err, or.Stdout, or.Err, d.Running())
+	}
+	if r := d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: "ls stale.txt d01/main.go", Phase: "run", Timeout: time.Minute}); !strings.Contains(string(r.Stdout), "d01/main.go") {
+		t.Fatalf("back to the first repo: %q %q", r.Stdout, r.Stderr)
+	}
+
 	// Output streams from the guest as it is written, with the time since
 	// the start (order is kept within a stream; stdout and stderr are
 	// separate pipes).

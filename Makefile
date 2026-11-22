@@ -16,7 +16,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.pub
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
-.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm
+.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm test-vm-if-built
 VM_ASSETS ?= $(HOME)/.cache/aoc/vm
 
 help: ## list targets
@@ -94,7 +94,15 @@ fmt: ## fail if any Go file needs gofmt
 cross: ## vet every release platform (catches Linux-only code in shared packages)
 	$(foreach p,$(PLATFORMS),GOOS=$(word 1,$(subst /, ,$(p))) GOARCH=$(word 2,$(subst /, ,$(p))) $(GO) vet ./... &&) true
 
-check: fmt vet cross test fresh-clone ## gofmt + vet + cross-platform vet + test + fresh-clone
+check: fmt vet cross test fresh-clone test-vm-if-built ## gofmt + vet + cross-platform vet + test + fresh-clone + VM tests when images are built
+
+# The VM tests, when this machine can run them (images from `make vm`, a
+# usable /dev/kvm); otherwise say why they were skipped. Images built for an
+# older agent protocol fail the tests with the rebuild hint: run `make vm`.
+test-vm-if-built:
+	@if [ ! -f "$(VM_ASSETS)/vm.json" ]; then echo "test-vm: skipped (no VM images in $(VM_ASSETS); make vm builds them)"; \
+	elif [ ! -w /dev/kvm ]; then echo "test-vm: skipped (/dev/kvm is not usable here)"; \
+	else $(MAKE) --no-print-directory test-vm; fi
 
 # What a fresh clone contains: the tracked files, including uncommitted edits
 # to them (git stash create makes a commit object without touching anything),

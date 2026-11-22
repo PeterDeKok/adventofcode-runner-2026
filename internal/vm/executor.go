@@ -143,6 +143,11 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 		if err != nil {
 			return r, err
 		}
+		// A test binary is not aoc: run as the helper it would run the
+		// tests again, each starting VMs that start more helpers.
+		if strings.HasSuffix(exe, ".test") {
+			return r, errors.New("no ProxyPipe set: under go test this binary is the test binary, not aoc")
+		}
 		pipe = []string{exe, "vm", "proxy-pipe"}
 	}
 	vmctx, cancel := phaseContext(ctx, s.Timeout)
