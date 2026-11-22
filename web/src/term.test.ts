@@ -37,6 +37,16 @@ describe("Term", () => {
     t.write("main\n\x1b[?1049hanimation\x1b[?1049l");
     expect(t.text()).toBe("main");
   });
+  it("replays a grid taller than the window that redraws by moving up its height", () => {
+    // As Grid.Fprint does: save, up H lines, draw H rows, restore.
+    const frame = (c: string) => "\x1b[s\x1b[8F" + Array.from({ length: 8 }, (_, i) => `${c}${i}\n`).join("") + "\x1b[u";
+    const t = new Term(20, 5);
+    t.write("\n".repeat(8)); // room for the grid, as the helper's caller prints
+    t.write(frame("a"));
+    t.write(frame("b"));
+    expect(t.text()).toBe(Array.from({ length: 8 }, (_, i) => `b${i}`).join("\n"));
+    expect(t.lines.filter((l) => l.length).length).toBe(8); // drawn in place, not appended
+  });
   it("clones for snapshots", () => {
     const t = new Term(20, 3);
     t.write("a");

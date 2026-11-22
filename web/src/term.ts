@@ -48,47 +48,61 @@ function sgr(st: Style, ps: number[]): Style {
 
 export class Term {
   readonly cols: number;
-  readonly rows: number;
-  lines: Cell[][];
+  readonly rows: number; // the window: absolute positions and clears are relative to it
+  /** The canvas: every line printed (the last MaxLines), the window at its end. */
+  lines: Cell[][] = [[]];
   x = 0;
-  y = 0;
+  y = 0; // a canvas line
   style: Style = {};
   private saved: [number, number] = [0, 0];
-  private main: Cell[][] | null = null; // the main screen while the alternate one shows
+  private main: { lines: Cell[][]; x: number; y: number } | null = null; // while the alternate screen shows
   private pending = ""; // an incomplete escape sequence from the last write
+  private frameTop = Infinity; // topmost line written since the frame began
+  private framed = false; // a frame began (home, clear, saved cursor): frameTop counts
+
+  static readonly MaxLines = 5000;
 
   constructor(cols = 160, rows = 48) {
     this.cols = cols;
     this.rows = rows;
-    this.lines = this.blank();
   }
 
-  private blank(): Cell[][] { return Array.from({ length: this.rows }, () => []); }
+  /** The window's first canvas line. */
+  get top(): number { return Math.max(0, this.lines.length - this.rows); }
 
   clone(): Term {
     const t = new Term(this.cols, this.rows);
     t.lines = this.lines.map((l) => l.slice());
     t.x = this.x; t.y = this.y; t.style = this.style; t.saved = this.saved;
-    t.main = this.main && this.main.map((l) => l.slice());
+    t.main = this.main && { ...this.main, lines: this.main.lines.map((l) => l.slice()) };
     t.pending = this.pending;
+    t.frameTop = this.frameTop;
+    t.framed = this.framed;
     return t;
   }
 
-  private newline() {
-    if (this.y === this.rows - 1) {
-      this.lines.shift();
-      this.lines.push([]);
-    } else {
-      this.y++;
+  /** Moves to canvas line y, creating lines down to it; old lines past MaxLines go. */
+  private goto(y: number) {
+    this.y = Math.max(0, y);
+    while (this.lines.length <= this.y) this.lines.push([]);
+    const drop = this.lines.length - Term.MaxLines;
+    if (drop > 0) {
+      this.lines.splice(0, drop);
+      this.y -= drop;
+      this.saved = [this.saved[0], Math.max(0, this.saved[1] - drop)];
+      this.frameTop = Math.max(0, this.frameTop - drop);
     }
   }
 
+  private newFrame() { this.frameTop = Infinity; this.framed = true; }
+
   private put(ch: string) {
-    if (this.x >= this.cols) { this.x = 0; this.newline(); }
+    if (this.x >= this.cols) { this.x = 0; this.goto(this.y + 1); }
     const line = this.lines[this.y];
     while (line.length < this.x) line.push({ ch: " ", style: {} });
     line[this.x] = { ch, style: this.style };
     this.x++;
+    if (this.framed) this.frameTop = Math.min(this.frameTop, this.y);
   }
 
   private eraseLine(mode: number) {
@@ -99,14 +113,16 @@ export class Term {
   }
 
   private eraseScreen(mode: number) {
+    const top = this.top;
     if (mode === 0) {
       this.eraseLine(0);
-      for (let r = this.y + 1; r < this.rows; r++) this.lines[r] = [];
+      for (let r = this.y + 1; r < this.lines.length; r++) this.lines[r] = [];
     } else if (mode === 1) {
-      for (let r = 0; r < this.y; r++) this.lines[r] = [];
+      for (let r = top; r < this.y; r++) this.lines[r] = [];
       this.eraseLine(1);
     } else {
-      this.lines = this.blank();
+      for (let r = top; r < this.lines.length; r++) this.lines[r] = [];
+      this.newFrame();
     }
   }
 
@@ -114,27 +130,33 @@ export class Term {
     const priv = params.startsWith("?");
     const ps = (priv ? params.slice(1) : params).split(";").map((p) => (p === "" ? NaN : Number(p)));
     const n = (i: number, d = 1) => (Number.isNaN(ps[i]) || ps[i] === undefined ? d : ps[i]);
-    const clampY = (v: number) => Math.max(0, Math.min(this.rows - 1, v));
+    const top = this.top;
+    const down = (v: number) => Math.min(top + this.rows - 1, v); // moving down stops at the window's bottom
     const clampX = (v: number) => Math.max(0, Math.min(this.cols - 1, v));
     switch (final) {
-      case "A": this.y = clampY(this.y - n(0)); break;
-      case "B": this.y = clampY(this.y + n(0)); break;
+      // Up may leave the window: a replay can reach every line printed.
+      case "A": this.goto(this.y - n(0)); break;
+      case "F": this.goto(this.y - n(0)); this.x = 0; break;
+      case "B": this.goto(down(this.y + n(0))); break;
+      case "E": this.goto(down(this.y + n(0))); this.x = 0; break;
       case "C": this.x = clampX(this.x + n(0)); break;
       case "D": this.x = clampX(this.x - n(0)); break;
-      case "E": this.y = clampY(this.y + n(0)); this.x = 0; break;
-      case "F": this.y = clampY(this.y - n(0)); this.x = 0; break;
       case "G": this.x = clampX(n(0) - 1); break;
-      case "d": this.y = clampY(n(0) - 1); break;
-      case "H": case "f": this.y = clampY(n(0) - 1); this.x = clampX(n(1) - 1); break;
+      case "d": this.goto(top + Math.min(this.rows - 1, n(0) - 1)); break;
+      case "H": case "f":
+        this.goto(top + Math.max(0, Math.min(this.rows - 1, n(0) - 1)));
+        this.x = clampX(n(1) - 1);
+        if (n(0) === 1 && n(1) === 1) this.newFrame();
+        break;
       case "J": this.eraseScreen(n(0, 0)); break;
       case "K": this.eraseLine(n(0, 0)); break;
       case "m": if (!priv) this.style = sgr(this.style, ps.map((p) => (Number.isNaN(p) ? 0 : p))); break;
-      case "s": this.saved = [this.x, this.y]; break;
-      case "u": [this.x, this.y] = this.saved; break;
+      case "s": this.saved = [this.x, this.y]; this.newFrame(); break;
+      case "u": this.x = this.saved[0]; this.goto(this.saved[1]); break;
       case "h": case "l":
         if (priv && (ps.includes(1049) || ps.includes(47) || ps.includes(1047))) {
-          if (final === "h" && !this.main) { this.main = this.lines; this.lines = this.blank(); this.saved = [this.x, this.y]; }
-          if (final === "l" && this.main) { this.lines = this.main; this.main = null; [this.x, this.y] = this.saved; }
+          if (final === "h" && !this.main) { this.main = { lines: this.lines, x: this.x, y: this.y }; this.lines = [[]]; this.x = this.y = 0; this.newFrame(); }
+          if (final === "l" && this.main) { ({ lines: this.lines, x: this.x, y: this.y } = this.main); this.main = null; this.newFrame(); }
         }
         break;
     }
@@ -155,13 +177,13 @@ export class Term {
         if (osc) { i += osc[0].length; continue; }
         if (/^\x1b(\[[0-9;?]*|\][^\x07\x1b]*|\x1b?)?$/.test(rest)) { this.pending = rest; return; } // incomplete
         const two = rest[1];
-        if (two === "7") this.saved = [this.x, this.y];
-        else if (two === "8") [this.x, this.y] = this.saved;
-        else if (two === "c") { this.lines = this.blank(); this.x = this.y = 0; this.style = {}; }
+        if (two === "7") { this.saved = [this.x, this.y]; this.newFrame(); }
+        else if (two === "8") { this.x = this.saved[0]; this.goto(this.saved[1]); }
+        else if (two === "c") { this.lines = [[]]; this.x = this.y = 0; this.style = {}; this.newFrame(); }
         i += 2;
         continue;
       }
-      if (c === "\n") { this.x = 0; this.newline(); } // a tty's onlcr: output was written for one
+      if (c === "\n") { this.x = 0; this.goto(this.y + 1); } // a tty's onlcr: output was written for one
       else if (c === "\r") this.x = 0;
       else if (c === "\b") this.x = Math.max(0, this.x - 1);
       else if (c === "\t") this.x = Math.min(this.cols - 1, (Math.floor(this.x / 8) + 1) * 8);
@@ -170,15 +192,20 @@ export class Term {
     }
   }
 
-  /** The lines that have content (trailing empty lines dropped). */
-  used(): Cell[][] {
+  /**
+   * What to show: the window, extended upwards to the top of the current
+   * frame (a grid redrawn by moving the cursor up its own height shows
+   * whole, however tall), trailing empty lines dropped.
+   */
+  view(): Cell[][] {
     let last = this.lines.length - 1;
     while (last > 0 && this.lines[last].length === 0) last--;
-    return this.lines.slice(0, last + 1);
+    const start = Math.min(this.top, this.frameTop, last);
+    return this.lines.slice(Math.max(0, start), last + 1);
   }
 
-  /** Plain text of the screen (for tests). */
+  /** Plain text of the view (for tests). */
   text(): string {
-    return this.used().map((l) => l.map((c) => c.ch).join("").replace(/\s+$/, "")).join("\n");
+    return this.view().map((l) => l.map((c) => c.ch).join("").replace(/\s+$/, "")).join("\n");
   }
 }
