@@ -301,13 +301,14 @@ func printBenchMode(c *Ctx, path string) {
 	c.Printf(`
 Benchmark jobs need turbo off and the performance governor (and mains power).
 aoc-bench-mode switches exactly that on while jobs run and restores the
-previous settings afterwards. It is a small root-owned script; one sudoers
-rule lets %[3]s run it with on, off or status and nothing else.
+previous settings afterwards. It is a small root-owned script with fixed
+paths that reads no environment; one sudoers rule (NOSETENV) lets %[3]s run
+it with on, off or status and nothing else.
 
 To install it (from a release archive, or this repo's scripts/):
 
   sudo install -D -o root -g root -m 0755 %[1]s %[2]s
-  echo '%[3]s ALL=(root) NOPASSWD: %[2]s on, %[2]s off, %[2]s status' | sudo tee /etc/sudoers.d/aoc-bench-mode
+  echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' | sudo tee /etc/sudoers.d/aoc-bench-mode
   sudo chmod 0440 /etc/sudoers.d/aoc-bench-mode && sudo visudo -c
 
 To remove it: sudo rm %[2]s /etc/sudoers.d/aoc-bench-mode

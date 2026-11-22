@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Mode switches the machine into benchmark mode around jobs (turbo off,
@@ -40,12 +42,19 @@ func (m SudoMode) Off(ctx context.Context) error { _, err := m.run(ctx, "off"); 
 // ModeStatus describes the bench-mode helper: "" when usable (installed
 // root-owned, not writable by others, and the sudo rule works).
 func ModeStatus(ctx context.Context, path string) (state, problem string) {
-	st, err := os.Stat(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return "", "not installed"
 	}
-	if st.Mode().Perm()&0o022 != 0 {
-		return "", "writable by others: reinstall it root-owned, mode 0755"
+	// The script and its directory must be root's alone: whoever can
+	// change them runs code as root through the sudo rule.
+	for _, p := range []string{path, filepath.Dir(path)} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return "", err.Error()
+		}
+		if fi.Mode().Perm()&0o022 != 0 || !ownedByRoot(fi) {
+			return "", p + " must be owned by root and writable by root only: reinstall it as shown"
+		}
 	}
 	out, err := SudoMode{Path: path}.run(ctx, "status")
 	if err != nil {
@@ -60,4 +69,9 @@ func WithMode(path string) Mode {
 		return nil
 	}
 	return SudoMode{Path: path}
+}
+
+func ownedByRoot(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
 }

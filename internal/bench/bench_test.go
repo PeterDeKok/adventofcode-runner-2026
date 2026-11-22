@@ -383,9 +383,50 @@ func TestBenchModeAroundScheduledJobs(t *testing.T) {
 	}
 }
 
+// testScript is a copy of aoc-bench-mode with its two fixed paths pointed
+// into dir. The installed script reads no environment at all.
+func testScript(t *testing.T, dir string) string {
+	t.Helper()
+	src, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "aoc-bench-mode"))
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, line := range []string{"cpu=/sys/devices/system/cpu\n", "state=/run/aoc-bench-mode.state\n"} {
+		if !strings.Contains(s, line) {
+			t.Fatalf("script lacks the fixed line %q", line)
+		}
+	}
+	s = strings.Replace(s, "cpu=/sys/devices/system/cpu\n", "cpu="+filepath.Join(dir, "cpu")+"\n", 1)
+	s = strings.Replace(s, "state=/run/aoc-bench-mode.state\n", "state="+filepath.Join(dir, "state")+"\n", 1)
+	p := filepath.Join(dir, "aoc-bench-mode")
+	if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The root script must not be steerable through its environment, whatever
+// sudo is configured to pass (a privilege escalation otherwise).
+func TestBenchModeScriptReadsNoEnvironment(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "scripts", "aoc-bench-mode"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Defaults like ${VAR:-...} are how environment overrides creep in; the
+	// only one allowed is the command-line argument ${1:-}.
+	src := strings.ReplaceAll(string(b), "${1:-}", "")
+	for _, bad := range []string{"${AOC", "$AOC", ":-", "$HOME", "$TMPDIR", "$USER", "$PWD"} {
+		if strings.Contains(src, bad) {
+			t.Fatalf("aoc-bench-mode uses %q: it runs as root and must read no environment", bad)
+		}
+	}
+}
+
 func TestBenchModeScript(t *testing.T) {
-	script, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "aoc-bench-mode"))
 	dir := t.TempDir()
+	script := testScript(t, dir)
 	cpu := filepath.Join(dir, "cpu")
 	for _, c := range []string{"cpu0", "cpu1"} {
 		os.MkdirAll(filepath.Join(cpu, c, "cpufreq"), 0o755)
@@ -395,9 +436,7 @@ func TestBenchModeScript(t *testing.T) {
 	os.MkdirAll(filepath.Join(cpu, "intel_pstate"), 0o755)
 	os.WriteFile(filepath.Join(cpu, "intel_pstate", "no_turbo"), []byte("0\n"), 0o644)
 	run := func(arg string) string {
-		cmd := exec.Command(script, arg)
-		cmd.Env = append(os.Environ(), "AOC_BENCH_MODE_CPU="+cpu, "AOC_BENCH_MODE_STATE="+filepath.Join(dir, "state"))
-		out, err := cmd.CombinedOutput()
+		out, err := exec.Command(script, arg).CombinedOutput()
 		if err != nil && arg != "bad" {
 			t.Fatalf("%s: %v %s", arg, err, out)
 		}
@@ -421,5 +460,27 @@ func TestBenchModeScript(t *testing.T) {
 	}
 	if !strings.Contains(run("bad"), "usage") {
 		t.Fatal("bad argument accepted")
+	}
+
+	// A tampered state file can only restore the settings "on" touches,
+	// with sysfs-shaped values: nothing else is written.
+	victim := filepath.Join(dir, "victim")
+	os.WriteFile(victim, []byte("safe\n"), 0o644)
+	os.WriteFile(filepath.Join(cpu, "cpu0", "cpufreq", "other"), []byte("x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "state"), []byte(strings.Join([]string{
+		victim + " pwned",
+		filepath.Join(cpu, "cpu0", "cpufreq", "other") + " pwned",
+		filepath.Join(cpu, "cpu0", "cpufreq", "..", "..", "cpu1", "cpufreq", "scaling_governor") + " pwned",
+		filepath.Join(cpu, "cpu1", "cpufreq", "scaling_governor") + " bad;value",
+		filepath.Join(cpu, "cpu1", "cpufreq", "scaling_governor") + " schedutil",
+	}, "\n")+"\n"), 0o600)
+	run("off")
+	if read("..", "victim") != "safe" || read("cpu0", "cpufreq", "other") != "x" || read("cpu1", "cpufreq", "scaling_governor") != "schedutil" {
+		t.Fatalf("tampered state: victim %q, other %q, governor %q", read("..", "victim"), read("cpu0", "cpufreq", "other"), read("cpu1", "cpufreq", "scaling_governor"))
+	}
+	// A symlinked state file is refused.
+	os.Symlink(victim, filepath.Join(dir, "state"))
+	if out, err := exec.Command(script, "off").CombinedOutput(); err == nil || !strings.Contains(string(out), "symlink") {
+		t.Fatalf("symlinked state: %v %s", err, out)
 	}
 }

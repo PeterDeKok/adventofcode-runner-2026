@@ -13,9 +13,11 @@ set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 
-# Overrides exist for the tests only; sudo resets the environment.
-cpu=${AOC_BENCH_MODE_CPU:-/sys/devices/system/cpu}
-state=${AOC_BENCH_MODE_STATE:-/run/aoc-bench-mode.state}
+# Fixed paths: this script runs as root and reads nothing from its
+# environment, so no sudo configuration can redirect what it writes.
+# (Tests run a copy with these two lines rewritten.)
+cpu=/sys/devices/system/cpu
+state=/run/aoc-bench-mode.state
 
 save() { # save PATH: remember the current value of a writable setting
 	if [ -w "$1" ]; then
@@ -35,6 +37,7 @@ on)
 		echo on
 		exit 0
 	fi
+	rm -f "$state.tmp"
 	: >"$state.tmp"
 	for f in "$cpu"/cpu[0-9]*/cpufreq/scaling_governor; do save "$f"; done
 	for f in "$cpu"/cpu[0-9]*/cpufreq/energy_performance_preference; do save "$f"; done
@@ -51,11 +54,24 @@ off)
 		echo off
 		exit 0
 	fi
-	# Restore in the order saved: governors before their preferences.
+	if [ -L "$state" ]; then
+		echo "aoc-bench-mode: $state is a symlink; not using it" >&2
+		exit 1
+	fi
+	# Restore in the order saved: governors before their preferences. Only
+	# the exact settings "on" saves, with values shaped like sysfs settings,
+	# are written back: a tampered state file can do no more than "on".
 	while read -r path value; do
 		case "$path" in
-		"$cpu"/*) ;;
-		*) continue ;; # only settings this script saved
+		"$cpu"/cpu[0-9]*/cpufreq/scaling_governor | "$cpu"/cpu[0-9]*/cpufreq/energy_performance_preference) ;;
+		"$cpu"/intel_pstate/no_turbo | "$cpu"/cpufreq/boost) ;;
+		*) continue ;;
+		esac
+		case "$path" in
+		*..*) continue ;;
+		esac
+		case "$value" in
+		"" | *[!a-z0-9_]*) continue ;;
 		esac
 		set_to "$value" "$path" || true
 	done <"$state"
