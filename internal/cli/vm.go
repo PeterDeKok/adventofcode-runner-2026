@@ -313,7 +313,7 @@ To install it (from a release archive, or this repo's scripts/); the
 sudoers rule is checked before it is installed:
 
   sudo install -D -o root -g root -m 0755 %[1]s %[2]s
-  rule=$(mktemp) && echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' > "$rule" \\
+  rule=$(mktemp) && echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' > "$rule" \
     && visudo -cf "$rule" && sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/aoc-bench-mode; rm -f "$rule"
 
 The installed copy is what runs as root: after aoc ships a new version of
