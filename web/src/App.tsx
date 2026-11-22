@@ -195,6 +195,20 @@ export function App(props: { token: string }) {
     seenStory.current = new Map();
   }, [state?.default_year, year]);
 
+  // A puzzle link in a story: that year and day, as if picked.
+  const goTo = useCallback((y: number, d: number) => {
+    if (y !== (year ?? state?.default_year)) {
+      setYear(y === state?.default_year ? null : y);
+      setView(null);
+      setTeam(null);
+      setLast(null);
+      seenStory.current = new Map();
+    }
+    setTab("mine");
+    pickDay(d);
+    window.scrollTo(0, 0);
+  }, [pickDay, state?.default_year, year]);
+
   useEffect(() => {
     if (day === null) return;
     void loadDay(day);
@@ -432,7 +446,7 @@ export function App(props: { token: string }) {
                 <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
               ) : (
                 <>
-                  <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} />
+                  <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
                   <Samples samples={view.samples} part={curPart}
                     onAdd={async (p, input, answer) => {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }

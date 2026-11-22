@@ -165,7 +165,7 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
   );
 }
 
-export function Story(props: { view: DayView; auto: boolean; onFetch: () => void }) {
+export function Story(props: { view: DayView; auto: boolean; onFetch: () => void; onGo: (year: number, day: number) => void }) {
   const { view } = props;
   if (view.articles.length === 0 && view.fetch) {
     const f = view.fetch;
@@ -180,7 +180,14 @@ export function Story(props: { view: DayView; auto: boolean; onFetch: () => void
   }
   // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
   return (
-    <div className="story">
+    <div className="story" onClick={(e) => {
+      // Links to other puzzles (data-aoc-day, set by the server) open here;
+      // ctrl/cmd/middle click still opens a new tab.
+      const a = (e.target as HTMLElement).closest("a[data-aoc-day]");
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      const [y, d] = (a.getAttribute("data-aoc-day") ?? "").split("/").map(Number);
+      if (y && d) { e.preventDefault(); props.onGo(y, d); }
+    }}>
       {view.articles.map((html, i) => (
         <article key={i} dangerouslySetInnerHTML={{ __html: html }} />
       ))}

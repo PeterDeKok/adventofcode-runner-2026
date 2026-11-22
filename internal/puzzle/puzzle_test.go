@@ -81,3 +81,24 @@ func TestPart2ReusesPart1Input(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// Links to other puzzles stay in the dashboard; everything else opens
+// adventofcode.com or the web in a new tab.
+func TestSanitizePuzzleLinks(t *testing.T) {
+	in := `<p><a href="/2024/day/5">an old puzzle</a>, <a href="https://adventofcode.com/2016/day/11#part2">part 2</a>,
+<a href="/2025/about">about</a>, <a href="https://en.wikipedia.org/wiki/Elf">elves</a>,
+<a href="https://evil.example/2024/day/5">look-alike</a>, <a href="/2024/day/5/input">input</a></p>`
+	got := SanitizeHTML(in, "https://adventofcode.com")
+	for _, want := range []string{
+		`<a href="/2024/day/5" data-aoc-day="2024/5">an old puzzle</a>`,
+		`<a href="/2016/day/11" data-aoc-day="2016/11">part 2</a>`,
+		`<a href="https://adventofcode.com/2025/about" target="_blank" rel="noopener noreferrer">about</a>`,
+		`<a href="https://en.wikipedia.org/wiki/Elf" target="_blank" rel="noopener noreferrer">elves</a>`,
+		`<a href="https://evil.example/2024/day/5" target="_blank" rel="noopener noreferrer">look-alike</a>`,
+		`<a href="https://adventofcode.com/2024/day/5/input" target="_blank" rel="noopener noreferrer">input</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in\n%s", want, got)
+		}
+	}
+}

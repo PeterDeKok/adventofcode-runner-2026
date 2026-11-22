@@ -5,8 +5,11 @@
 package puzzle
 
 import (
+	"fmt"
 	"html"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -136,8 +139,29 @@ var (
 		"li": true, "h2": true, "span": true, "br": true, "b": true, "i": true, "strong": true, "sup": true, "sub": true}
 )
 
+var puzzlePathRe = regexp.MustCompile(`^/(\d{4})/day/(\d{1,2})/?$`)
+
+// puzzleLink recognises a link to an AoC puzzle page (on base's host):
+// /YYYY/day/N, with or without a fragment such as #part2.
+func puzzleLink(href, base string) (year, day int, ok bool) {
+	u, err := url.Parse(href)
+	b, berr := url.Parse(base)
+	if err != nil || berr != nil || !strings.EqualFold(u.Host, b.Host) {
+		return 0, 0, false
+	}
+	m := puzzlePathRe.FindStringSubmatch(u.Path)
+	if m == nil || u.RawQuery != "" {
+		return 0, 0, false
+	}
+	year, _ = strconv.Atoi(m[1])
+	day, _ = strconv.Atoi(m[2])
+	return year, day, day >= 1 && day <= 25 && year >= 2015
+}
+
 // SanitizeHTML keeps a small allowlist of tags from a story fragment and drops
-// every attribute except a link's href (made absolute to base, http(s) only)
+// every attribute except a link's href (made absolute to base, http(s) only;
+// links to other puzzles become the dashboard's /YYYY/day/N with
+// data-aoc-day, the rest open in a new tab)
 // and a span's title (AoC's hover texts). Comments and other markup vanish;
 // text stays entity-encoded as it was.
 func SanitizeHTML(fragment, base string) string {
@@ -158,6 +182,10 @@ func SanitizeHTML(fragment, base string) string {
 				href := html.UnescapeString(h[1])
 				if strings.HasPrefix(href, "/") {
 					href = strings.TrimRight(base, "/") + href
+				}
+				if y, d, ok := puzzleLink(href, base); ok {
+					// Another puzzle: the dashboard's own day page.
+					return fmt.Sprintf(`<a href="/%d/day/%d" data-aoc-day="%d/%d">`, y, d, y, d)
 				}
 				if strings.HasPrefix(href, "https://") || strings.HasPrefix(href, "http://") {
 					return `<a href="` + html.EscapeString(href) + `" target="_blank" rel="noopener noreferrer">`
