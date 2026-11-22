@@ -353,6 +353,8 @@ export function App(props: { token: string }) {
   }
 
   const next = state.next_unlock;
+  // The daemon's watcher fetches only the default (current) event.
+  const autoHere = state.auto_fetch && state.year === state.default_year;
   return (
     <div className="app">
       <div className="wrap">
@@ -368,7 +370,7 @@ export function App(props: { token: string }) {
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
         {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
-        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} />}
+        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} auto={autoHere} />}
         {tab === "mine" && view && view.day === day && (
           <div className="columns">
             <main className="main">
@@ -376,7 +378,7 @@ export function App(props: { token: string }) {
                 <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
               ) : (
                 <>
-                  <Story view={view} />
+                  <Story view={view} auto={autoHere} />
                   <Samples samples={view.samples} part={curPart}
                     onAdd={async (p, input, answer) => {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }

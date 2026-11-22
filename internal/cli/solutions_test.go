@@ -98,3 +98,18 @@ func TestNewSolutionInAnOlderRepo(t *testing.T) {
 		t.Fatal("still ignored")
 	}
 }
+
+// The login service keeps the PATH it was installed from: systemd's own may
+// lack the language tools, and dashboard runs execute in the daemon.
+func TestDaemonServiceUnitKeepsPath(t *testing.T) {
+	c := &Ctx{Env: Env{Getenv: func(k string) string {
+		return map[string]string{"PATH": "/usr/local/go/bin:/usr/bin", "AOC_DATA_DIR": "/d"}[k]
+	}}}
+	unit, err := DaemonServiceUnit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unit, `Environment=PATH="/usr/local/go/bin:/usr/bin"`) || !strings.Contains(unit, `Environment=AOC_DATA_DIR="/d"`) {
+		t.Fatalf("unit:\n%s", unit)
+	}
+}

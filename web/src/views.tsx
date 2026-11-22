@@ -61,7 +61,7 @@ function Stars({ n }: { n: number }) {
   );
 }
 
-export function Calendar(props: { days: DayTile[]; current: number; now: number; onPick: (d: number) => void }) {
+export function Calendar(props: { days: DayTile[]; current: number; now: number; onPick: (d: number) => void; auto: boolean }) {
   const nextLocked = props.days.find((d) => d.locked)?.day;
   return (
     <section aria-label="Calendar" className="calendar">
@@ -76,10 +76,10 @@ export function Calendar(props: { days: DayTile[]; current: number; now: number;
           sub = t.day === nextLocked ? countdown(unlock - props.now) : `Dec ${t.day}`;
         } else {
           right = t.stars > 0 || t.story_parts > 0 ? <Stars n={t.stars} /> : "";
-          if (t.stars === 2) sub = duration(t.best_wall_ns);
+          if (t.stars === 2) sub = t.best_wall_ns ? duration(t.best_wall_ns) : "solved";
           else if (t.stars === 1) sub = "part 2 open";
           else if (t.story_parts > 0) sub = t.input ? "part 1 open" : "input pending";
-          else sub = "fetching…";
+          else sub = props.auto ? "fetching…" : "not fetched";
         }
         if (t.day === props.current) cls += " current";
         return (
@@ -120,10 +120,12 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
   );
 }
 
-export function Story(props: { view: DayView }) {
+export function Story(props: { view: DayView; auto: boolean }) {
   const { view } = props;
   if (view.articles.length === 0) {
-    return <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while the daemon runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>;
+    return props.auto
+      ? <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while the daemon runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>
+      : <p className="empty">The story for day {view.day} of {view.year} is not stored here. The daemon only fetches the current event by itself; <kbd>:</kbd> <code>fetch {view.day}</code> fetches it (story and your input, one request each).</p>;
   }
   // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
   return (

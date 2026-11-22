@@ -108,7 +108,7 @@ aoc daemon status        # cookie state (unlocked / locked / none), dashboard, j
 aoc daemon unlock        # read the cookie again (after aoc cookie set, or a refused approval)
 aoc daemon restart       # after make install: same address, cookie handed over
 aoc daemon stop          # forgets the cookie
-aoc daemon enable        # start at login (systemd user service); aoc setup offers it
+aoc daemon enable        # start at login (systemd user service, with this shell's PATH); aoc setup offers it
 aoc serve                # the daemon in the foreground
 ```
 

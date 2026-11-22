@@ -154,7 +154,10 @@ func DaemonServiceUnit(c *Ctx) (string, error) {
 		return "", err
 	}
 	var env strings.Builder
-	for _, k := range []string{"AOC_CONFIG_DIR", "AOC_DATA_DIR", "AOC_CACHE_DIR"} {
+	// PATH too: a login service gets systemd's, which may lack the language
+	// tools (e.g. /usr/local/go/bin), and runs from the dashboard execute in
+	// the daemon. `aoc daemon enable` again picks up a changed PATH.
+	for _, k := range []string{"AOC_CONFIG_DIR", "AOC_DATA_DIR", "AOC_CACHE_DIR", "PATH"} {
 		if v := c.Getenv(k); v != "" {
 			fmt.Fprintf(&env, "Environment=%s=%q\n", k, v)
 		}
