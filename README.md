@@ -203,6 +203,11 @@ yours, and aoc keeps it:
   run). In the dashboard, a run's details show it with colours rendered, per
   stream, and JSON lines on stderr (e.g. Go's `slog` JSON handler) as a log
   table with level filters.
+- **Replay:** a run that redraws its state (cursor home or clear screen, or
+  just printing frames of a fixed size) can be replayed in its details: a
+  small terminal emulator shows the screen at any point, plays it at its own
+  pace (long pauses shortened, 0.25× to 8×) and steps write by write or
+  frame by frame.
 - **Never for benchmarks:** benchmark runs are neither streamed nor
   recorded.
 

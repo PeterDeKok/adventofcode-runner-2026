@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { Term } from "./term";
+
+describe("Term", () => {
+  it("redraws a frame in place with home + clear", () => {
+    const t = new Term(20, 5);
+    t.write("\x1b[2J\x1b[H#..\n.#.\n");
+    t.write("\x1b[H..#\n#..\n");
+    expect(t.text()).toBe("..#\n#..");
+  });
+  it("moves the cursor and overwrites single cells", () => {
+    const t = new Term(20, 5);
+    t.write("abcde\nfghij");
+    t.write("\x1b[1;3HX\x1b[2;5H\x1b[1mY");
+    expect(t.text()).toBe("abXde\nfghiY");
+    expect(t.lines[1][4].style.bold).toBe(true);
+  });
+  it("keeps an escape sequence split across writes", () => {
+    const t = new Term(20, 5);
+    t.write("one\x1b[");
+    t.write("31mred\x1b[0m");
+    expect(t.text()).toBe("onered");
+    expect(t.lines[0][3].style.fg).toBe("#e06c75");
+  });
+  it("scrolls when output runs past the bottom (fixed-size frames by luck)", () => {
+    const t = new Term(10, 3);
+    t.write("1\n2\n3\n4\n5");
+    expect(t.text()).toBe("3\n4\n5");
+  });
+  it("erases to the end of a line and redraws a progress line", () => {
+    const t = new Term(20, 3);
+    t.write("progress 10%\r\x1b[Kprogress 100%");
+    expect(t.text()).toBe("progress 100%");
+  });
+  it("swaps to the alternate screen and back", () => {
+    const t = new Term(20, 3);
+    t.write("main\n\x1b[?1049hanimation\x1b[?1049l");
+    expect(t.text()).toBe("main");
+  });
+  it("clones for snapshots", () => {
+    const t = new Term(20, 3);
+    t.write("a");
+    const c = t.clone();
+    t.write("b");
+    expect(c.text()).toBe("a");
+    expect(t.text()).toBe("ab");
+  });
+});

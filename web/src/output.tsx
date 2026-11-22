@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
+import { Term, type Cell } from "./term";
 
 function css(s: Style): CSSProperties | undefined {
   if (!s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline) return undefined;
@@ -23,7 +24,7 @@ export function AnsiText(props: { text: string; className?: string }) {
   );
 }
 
-type Tab = "all" | "err" | "out" | "logs";
+type Tab = "all" | "err" | "out" | "logs" | "replay";
 
 const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /warn/.test(l) ? "warn" : /debug|trace/.test(l) ? "muted" : "");
 
@@ -67,12 +68,17 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
           </button>
         ))}
         {logs.length > 0 && <button className={"link-btn" + (tab === "logs" ? " on" : "")} onClick={() => setTab("logs")}>[logs: {logs.length}]</button>}
+        {chunks.filter((c) => c.stream === "err" || c.stream === "out").length > 1 && (
+          <button className={"link-btn" + (tab === "replay" ? " on" : "")} onClick={() => setTab("replay")}>[replay]</button>
+        )}
         {cut && <span className="warn">recording stopped at 4 MiB</span>}
       </div>
       {build && (
         <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
       )}
-      {tab !== "logs" ? (
+      {tab === "replay" ? (
+        <Replay chunks={chunks} />
+      ) : tab !== "logs" ? (
         <pre className="snippet out-text"><AnsiText text={text(tab) || "(empty)"} /></pre>
       ) : (
         <div className="logs">
@@ -96,6 +102,104 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+const SNAP = 200; // writes between snapshots, for seeking
+const frameStart = /\x1b\[(?:[0-9;]*H|2J|[0-9]*;?[0-9]*f)|\x1bc/;
+
+/** Rows of a screen as styled runs. */
+function ScreenView(props: { lines: Cell[][] }) {
+  return (
+    <pre className="snippet replay-screen">
+      {props.lines.map((line, r) => {
+        const runs: { text: string; style: Style }[] = [];
+        for (const c of line) {
+          const last = runs[runs.length - 1];
+          if (last && last.style === c.style) last.text += c.ch;
+          else runs.push({ text: c.ch, style: c.style });
+        }
+        return (
+          <div key={r}>
+            {runs.length === 0 ? "\u00a0" : runs.map((x, i) => <span key={i} style={css(x.style)}>{x.text}</span>)}
+          </div>
+        );
+      })}
+    </pre>
+  );
+}
+
+/**
+ * Replays what a run printed through a terminal emulator: the screen at any
+ * point of the recording, played at its own pace (long pauses shortened),
+ * or stepped write by write or frame by frame (a frame starts where the
+ * cursor goes home or the screen is cleared).
+ */
+export function Replay(props: { chunks: Chunk[] }) {
+  const [streams, setStreams] = useState<"all" | "err" | "out">("all");
+  const writes = useMemo(() => props.chunks.filter((c) => (streams === "all" ? c.stream === "err" || c.stream === "out" : c.stream === streams)), [props.chunks, streams]);
+  // Snapshots of the terminal before write k*SNAP.
+  const snaps = useMemo(() => {
+    const t = new Term(160, 60);
+    const out: Term[] = [];
+    writes.forEach((w, i) => {
+      if (i % SNAP === 0) out.push(t.clone());
+      t.write(w.data);
+    });
+    return out;
+  }, [writes]);
+  const frames = useMemo(() => writes.map((w, i) => (frameStart.test(w.data) ? i : -1)).filter((i) => i >= 0), [writes]);
+  const [pos, setPos] = useState(0); // writes applied
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  useEffect(() => { setPos(writes.length); setPlaying(false); }, [writes]);
+
+  const screen = useMemo(() => {
+    const k = Math.min(Math.floor(pos / SNAP), snaps.length - 1);
+    if (k < 0) return new Term(160, 60);
+    const t = snaps[k].clone();
+    for (let i = k * SNAP; i < pos; i++) t.write(writes[i].data);
+    return t;
+  }, [pos, snaps, writes]);
+
+  useEffect(() => {
+    if (!playing) return;
+    if (pos >= writes.length) { setPlaying(false); return; }
+    const prev = pos > 0 ? writes[pos - 1].at_ns : writes[0].at_ns;
+    const gap = Math.min(1000, Math.max(0, (writes[pos].at_ns - prev) / 1e6)) / speed;
+    const t = setTimeout(() => setPos((p) => p + 1), gap);
+    return () => clearTimeout(t);
+  }, [playing, pos, speed, writes]);
+
+  // pos at a frame's first write shows the frame before it complete.
+  const nextFrame = () => { setPlaying(false); setPos(frames.find((i) => i > pos) ?? writes.length); };
+  const prevFrame = () => {
+    setPlaying(false);
+    const before = frames.filter((i) => i < pos);
+    setPos(before.length ? before[before.length - 1] : 0);
+  };
+  const at = pos > 0 && writes.length ? writes[Math.min(pos, writes.length) - 1].at_ns : 0;
+  if (writes.length === 0) return <div className="muted">nothing on this stream</div>;
+  return (
+    <div className="replay">
+      <div className="tabs">
+        <button className="link-btn" onClick={() => { if (pos >= writes.length) setPos(0); setPlaying(!playing); }}>[{playing ? "pause" : "play"}]</button>
+        <button className="link-btn" onClick={prevFrame} disabled={frames.length === 0}>[⏮ frame]</button>
+        <button className="link-btn" onClick={() => setPos(Math.max(0, pos - 1))}>[◀]</button>
+        <button className="link-btn" onClick={() => setPos(Math.min(writes.length, pos + 1))}>[▶]</button>
+        <button className="link-btn" onClick={nextFrame} disabled={frames.length === 0}>[frame ⏭]</button>
+        <select aria-label="speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+          {[0.25, 0.5, 1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}
+        </select>
+        <select aria-label="streams" value={streams} onChange={(e) => setStreams(e.target.value as "all" | "err" | "out")}>
+          <option value="all">stdout + stderr</option><option value="err">stderr</option><option value="out">stdout</option>
+        </select>
+        <span className="muted">write {pos}/{writes.length} · {(at / 1e9).toFixed(3)} s{frames.length ? ` · ${frames.length} frames` : ""}</span>
+      </div>
+      <input className="replay-pos" type="range" min={0} max={writes.length} value={pos} aria-label="position"
+        onChange={(e) => { setPlaying(false); setPos(Number(e.target.value)); }} />
+      <ScreenView lines={screen.used()} />
     </div>
   );
 }
