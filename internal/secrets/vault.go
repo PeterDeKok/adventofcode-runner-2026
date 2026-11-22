@@ -124,7 +124,7 @@ func (s *AgentStore) derive() ([]byte, error) {
 		}
 	}
 	if k == nil {
-		return nil, fmt.Errorf("the SSH agent does not offer the key %s (locked, or not loaded?)", s.KeyID)
+		return nil, fmt.Errorf("the SSH agent does not offer the key %s (locked, not loaded, or another agent? socket %s)", s.KeyID, orNone(s.Socket))
 	}
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -268,4 +268,11 @@ func (s *AgentStore) Delete(name string) error {
 func (s *AgentStore) Unlock() error {
 	_, err := s.derive()
 	return err
+}
+
+func orNone(v string) string {
+	if v == "" {
+		return "unset"
+	}
+	return v
 }

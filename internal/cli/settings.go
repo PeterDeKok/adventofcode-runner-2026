@@ -319,7 +319,7 @@ func Fields() []Field {
 				}
 				d.P.Secret.Store = v
 				if v != secrets.KindAgent {
-					d.P.Secret.AgentKey = ""
+					d.P.Secret.AgentKey, d.P.Secret.AgentSocket = "", ""
 				}
 				return nil
 			},
@@ -355,6 +355,10 @@ func Fields() []Field {
 				for _, k := range keys {
 					if k.Fingerprint() == v {
 						d.P.Secret.AgentKey = v
+						// Remember the agent this key came from: the daemon
+						// started at login (systemd) may get another
+						// SSH_AUTH_SOCK, e.g. the desktop keyring's.
+						d.P.Secret.AgentSocket = d.agentSocket()
 						return nil
 					}
 				}

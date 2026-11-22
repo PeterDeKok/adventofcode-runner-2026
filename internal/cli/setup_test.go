@@ -328,7 +328,8 @@ func TestSetupSecretStores(t *testing.T) {
 	if !strings.Contains(prompts[4], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 signs the same way") {
 		t.Fatalf("agent not offered or not explained: %q\n%s", prompts, out)
 	}
-	if p := h.profile(); p.Secret.Store != "agent" || !strings.HasPrefix(p.Secret.AgentKey, "SHA256:") {
+	// The socket is kept: a daemon started at login may get another agent.
+	if p := h.profile(); p.Secret.Store != "agent" || !strings.HasPrefix(p.Secret.AgentKey, "SHA256:") || p.Secret.AgentSocket != sock {
 		t.Fatalf("profile: %+v", p.Secret)
 	}
 	vault, _ := os.ReadFile(filepath.Join(secretsDir, "vault.json"))
