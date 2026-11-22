@@ -329,7 +329,13 @@ func errText(r executor.Result) string {
 }
 
 func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), `{"aoc_timing_ns"`) {
+			continue // aoc's own timing line, not a reason
+		}
+		lines = append(lines, l)
+	}
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
