@@ -21,3 +21,15 @@ describe("toastFor", () => {
     expect(toastFor({ ...base, code: 0, stdout: "sample x: correct\nday 3 part 1: 42  [correct]\n", stderr: "" }).text).toBe("day 3 part 1: 42  [correct]");
   });
 });
+
+import { defaultDay } from "./App";
+import type { State } from "./api";
+describe("defaultDay", () => {
+  const tile = (day: number, story: number, locked = false) => ({ day, unlock: "", locked, stars: 0, story_parts: story, input: false });
+  const st = (year: number, days: ReturnType<typeof tile>[]) => ({ year, default_year: 2026, days } as unknown as State);
+  it("lands on a stored day in another year, never on a fetch", () => {
+    expect(defaultDay(st(2024, [tile(1, 2), tile(2, 2), tile(3, 0), tile(25, 0)]))).toBe(2);
+    expect(defaultDay(st(2019, [tile(1, 0), tile(25, 0)]))).toBe(25); // nothing stored: shows [fetch it], not fetched
+    expect(defaultDay(st(2026, [tile(1, 0), tile(2, 0, true)]))).toBe(1);
+  });
+});

@@ -45,9 +45,17 @@ export function withYear(line: string, year: number | null, def: number | undefi
   return `${line} -year ${year}`;
 }
 
-/** The day to open first: the URL's, else the newest unlocked day. */
-function defaultDay(st: State): number {
+/**
+ * The day to open first when the URL names none: the newest unlocked day of
+ * the current event; for another year, the newest day already stored (so a
+ * year switch lands on something to read, not on a fetch).
+ */
+export function defaultDay(st: State): number {
   const unlocked = st.days.filter((d) => !d.locked);
+  if (st.year !== st.default_year) {
+    const stored = unlocked.filter((d) => d.story_parts > 0);
+    if (stored.length) return stored[stored.length - 1].day;
+  }
   return unlocked.length ? unlocked[unlocked.length - 1].day : 1;
 }
 
@@ -61,6 +69,10 @@ export function App(props: { token: string }) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [day, setDay] = useState<number | null>(dayFromPath());
+  // Whether the person chose this day (click, h/l, g, a /day/N link); only
+  // a chosen day is fetched on demand, never one the dashboard landed on.
+  const [picked, setPicked] = useState(dayFromPath() !== null);
+  const pickDay = useCallback((d: number) => { setPicked(true); setDay(d); }, []);
   const [tab, setTab] = useState<Tab>(tabFromPath());
   const [team, setTeam] = useState<TeamView | null>(null);
   const [teamErr, setTeamErr] = useState<string | null>(null);
@@ -168,7 +180,7 @@ export function App(props: { token: string }) {
   }, [api]);
 
   useEffect(() => {
-    void loadState().then((st) => { if (st && day === null) setDay(defaultDay(st)); });
+    void loadState().then((st) => { if (st && day === null) { setPicked(false); setDay(defaultDay(st)); } });
     void loadUpdate();
   }, [loadState]);
 
@@ -249,11 +261,11 @@ export function App(props: { token: string }) {
   }, [api, loadDay, loadState]);
   const cookieOK = state?.ready.cookie === "stored" || state?.ready.cookie === "test";
   useEffect(() => {
-    if (!view || view.locked || view.fetch || !cookieOK || tab !== "mine") return;
+    if (!view || view.locked || view.fetch || !cookieOK || tab !== "mine" || !picked) return;
     if (view.articles.length > 0 && view.input) return;
     const t = setTimeout(() => { void fetchDay(view.day); }, 700);
     return () => clearTimeout(t);
-  }, [cookieOK, fetchDay, tab, view]);
+  }, [cookieOK, fetchDay, picked, tab, view]);
   useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
 
   const running = state?.running ?? null;
@@ -335,7 +347,7 @@ export function App(props: { token: string }) {
         keyTimer.current = window.setTimeout(() => {
           const a = flushPending(keyState.current, days);
           keyState.current = { pending: null };
-          if (a?.kind === "goto") setDay(a.day);
+          if (a?.kind === "goto") pickDay(a.day);
         }, 800);
         return;
       }
@@ -347,8 +359,8 @@ export function App(props: { token: string }) {
       if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
       const d = day ?? 1;
       switch (action.kind) {
-        case "day": setDay(Math.min(days, Math.max(1, d + action.delta))); break;
-        case "goto": setDay(action.day); break;
+        case "day": pickDay(Math.min(days, Math.max(1, d + action.delta))); break;
+        case "goto": pickDay(action.day); break;
         case "part": setPart(curPart === 1 ? 2 : 1); break;
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
@@ -385,7 +397,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
+  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -412,7 +424,7 @@ export function App(props: { token: string }) {
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
         {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
-        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} auto={autoHere} />}
+        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={pickDay} auto={autoHere} />}
         {tab === "mine" && view && view.day === day && (
           <div className="columns">
             <main className="main">
