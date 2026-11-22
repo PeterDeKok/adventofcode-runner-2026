@@ -63,36 +63,161 @@ type Sample struct {
 	Answer string // empty if none was found
 }
 
-// Samples suggests samples from the visible articles. Heuristic: the sample
-// input is the first <pre><code> block after a mention of "example" (else the
-// first block); the expected answer is the last <code><em> in the article.
+// Samples suggests samples from the visible articles, as many per part as
+// the page has examples with an answer.
 //
-// Part 2 reuses part 1's input: its own blocks are mostly diagrams of part
-// 1's example. Measured on 2024-2025 real pages against hand-curated samples,
-// reusing part 1's input matched 19 of 24 part 2 samples, part 2's own first
-// block 12 (no structural feature told the two apart reliably).
+// An example is a block introduced as one: the mention of "example" right
+// before it reads "for example", "a larger example", "another example" and
+// the like, while "this example" or "the above example" refer back to one
+// already shown. A block that repeats, redraws (same shape) or excerpts
+// (only lines of) an earlier block is not a new example; a redraw has the
+// same line lengths, or each line of the earlier block with something added. Each example's
+// answer is the last <code><em> before the next example. Part 2 starts on
+// part 1's first example, so its answers pair with that until part 2
+// introduces an example of its own. When nothing in part 1 is introduced as
+// an example, the first block after a mention of "example" (else the first
+// block) is the example and the article's last <code><em> its answer.
+//
+// Measured on 2024-2025 real pages against 56 hand-curated samples
+// (TestRealSampleSuggestions in internal/inputs): 44 found, 8 suggestions
+// matching none; the single-example rule before it found 36 with 14.
 func (p Page) Samples() []Sample {
 	var out []Sample
-	prevInput := ""
+	var earlier []string // every block so far, both parts
+	first := ""          // part 1's first example
 	for i, a := range p.Articles {
 		if i > 1 {
 			break
 		}
-		in := prevInput
-		if in == "" {
-			in = sampleInput(a)
+		part := i + 1
+		cur, answer, mention, introduced := "", "", "", false
+		if part == 2 {
+			cur = first
 		}
-		ans := ""
-		if ms := emCodeRe.FindAllStringSubmatch(a, -1); len(ms) > 0 {
-			last := ms[len(ms)-1]
-			ans = strings.TrimSpace(Text(last[1] + last[2]))
+		var segs []Sample
+		flush := func() {
+			if cur != "" && answer != "" {
+				segs = append(segs, Sample{Part: part, Input: cur, Answer: answer})
+			}
 		}
-		if in != "" {
-			out = append(out, Sample{Part: i + 1, Input: in, Answer: ans})
-			prevInput = in
+		for _, m := range cueRe.FindAllStringSubmatch(a, -1) {
+			switch {
+			case m[4] != "":
+				mention = strings.ToLower(m[4])
+			case m[1] == "" && !strings.HasPrefix(m[0], "<pre"):
+				answer = strings.TrimSpace(Text(m[2] + m[3]))
+			default:
+				in := blockText(m[1])
+				isNew := introducing[mention] && !derived(in, earlier)
+				mention = ""
+				earlier = append(earlier, in)
+				if isNew {
+					introduced = true
+					flush()
+					cur, answer = in, ""
+				}
+			}
 		}
+		flush()
+		if part == 1 && !introduced {
+			segs = nil
+			if in := sampleInput(a); in != "" {
+				segs = []Sample{{Part: 1, Input: in, Answer: lastEm(a)}}
+			}
+		}
+		if part == 1 && len(segs) > 0 {
+			first = segs[0].Input
+		}
+		out = append(out, segs...)
 	}
 	return out
+}
+
+// cueRe finds, in page order: a block, an emphasized answer, or a mention of
+// "example" with the word before it.
+var cueRe = regexp.MustCompile(`(?is)<pre><code>(.*?)</code></pre>|<code><em>(.*?)</em></code>|<em><code>(.*?)</code></em>|(\w+)\W+example`)
+
+// introducing are the words before "example" that introduce a new one.
+var introducing = map[string]bool{
+	"for": true, "another": true, "smaller": true, "larger": true, "bigger": true,
+	"longer": true, "shorter": true, "some": true, "of": true, "second": true,
+	"third": true, "new": true, "different": true, "an": true, "following": true,
+}
+
+// derived reports whether a block repeats, redraws or excerpts an earlier one.
+func derived(in string, earlier []string) bool {
+	lines := strings.Split(strings.TrimRight(in, "\n"), "\n")
+	for _, e := range earlier {
+		if e == in {
+			return true
+		}
+		el := strings.Split(strings.TrimRight(e, "\n"), "\n")
+		if len(lines) > 1 && (sameShape(lines, el) || extends(lines, el)) {
+			return true // a drawing of it: same line lengths, or its lines annotated
+		}
+		have := map[string]bool{}
+		for _, l := range el {
+			have[l] = true
+		}
+		excerpt, some := true, false
+		for _, l := range lines {
+			if strings.TrimSpace(l) == "" {
+				continue
+			}
+			some = true
+			if !have[l] {
+				excerpt = false
+				break
+			}
+		}
+		if some && excerpt {
+			return true
+		}
+	}
+	return false
+}
+
+func sameShape(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if len(a[i]) != len(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// extends reports whether each line of a starts with the same line of b.
+func extends(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !strings.HasPrefix(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// lastEm is an article's last <code><em> ("" without one).
+func lastEm(article string) string {
+	ms := emCodeRe.FindAllStringSubmatch(article, -1)
+	if len(ms) == 0 {
+		return ""
+	}
+	last := ms[len(ms)-1]
+	return strings.TrimSpace(Text(last[1] + last[2]))
+}
+
+func blockText(inner string) string {
+	in := Text(inner)
+	if !strings.HasSuffix(in, "\n") {
+		in += "\n"
+	}
+	return in
 }
 
 func sampleInput(article string) string {
@@ -109,11 +234,7 @@ func sampleInput(article string) string {
 			}
 		}
 	}
-	in := Text(article[pick[2]:pick[3]])
-	if !strings.HasSuffix(in, "\n") {
-		in += "\n"
-	}
-	return in
+	return blockText(article[pick[2]:pick[3]])
 }
 
 // StoryText renders the visible story as plain text for the terminal.

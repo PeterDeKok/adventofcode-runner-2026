@@ -1,6 +1,7 @@
 package puzzle
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -100,5 +101,54 @@ func TestSanitizePuzzleLinks(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in\n%s", want, got)
 		}
+	}
+}
+
+// Every example on the page gets a suggestion, paired with the last answer
+// before the next example; drawings and excerpts of an example are not new
+// examples. (Invented page.)
+func TestSamplesOnePerExample(t *testing.T) {
+	raw := `<article class="day-desc"><h2>--- Day 9: Invented ---</h2>
+<p>For example:</p><pre><code>ab
+cd
+</code></pre><p>After one step, this example looks like this:</p><pre><code>xb
+cx
+</code></pre><p>The answer is <code><em>7</em></code> after <code><em>2</em></code> steps, so <code><em>14</em></code>.</p>
+<p>For example, only these lines count:</p><pre><code>cd
+</code></pre>
+<p>Here is a larger example:</p><pre><code>abc
+def
+ghi
+</code></pre><p>Its answer is <code><em>99</em></code>.</p></article>
+<article class="day-desc"><h2 id="part2">--- Part Two ---</h2>
+<p>In the above example, the answer is now <code><em>5</em></code>.</p>
+<p>For example, take this other list:</p><pre><code>1
+2
+3
+4
+</code></pre><p>Its answer is <code><em>42</em></code>.</p></article>`
+	got := Parse([]byte(raw)).Samples()
+	want := []Sample{
+		{Part: 1, Input: "ab\ncd\n", Answer: "14"}, // the drawing (same shape) and the excerpt are not examples
+		{Part: 1, Input: "abc\ndef\nghi\n", Answer: "99"},
+		{Part: 2, Input: "ab\ncd\n", Answer: "5"}, // part 2 starts on part 1's first example
+		{Part: 2, Input: "1\n2\n3\n4\n", Answer: "42"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// When nothing is introduced as an example, the first block after a mention
+// of "example" is the sample and the article's last answer its answer, as
+// before. (Invented page.)
+func TestSamplesWithoutAnIntroducedExample(t *testing.T) {
+	raw := `<article class="day-desc"><h2>--- Day 9: Invented ---</h2>
+<pre><code>legend
+</code></pre><p>Consider the example below:</p><pre><code>1 2
+</code></pre><p>So it is <code><em>3</em></code>, then <code><em>4</em></code>.</p></article>`
+	got := Parse([]byte(raw)).Samples()
+	if want := []Sample{{Part: 1, Input: "1 2\n", Answer: "4"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
