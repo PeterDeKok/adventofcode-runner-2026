@@ -336,7 +336,7 @@ func TestStateListsEveryYear(t *testing.T) {
 		} `json:"years"`
 	}
 	r.api("GET", "/api/state", nil, &st)
-	if st.Default != 2026 || len(st.Years) != 12 || st.Years[0].Year != 2026 || st.Years[11].Year != 2015 {
+	if st.Default != 2026 || len(st.Years) != 12 || st.Years[0].Year != 2015 || st.Years[11].Year != 2026 {
 		t.Fatalf("years: %+v", st.Years)
 	}
 	for _, y := range st.Years {
@@ -354,5 +354,50 @@ func TestStateListsEveryYear(t *testing.T) {
 	r.api("GET", "/api/state?year=2024", nil, &st)
 	if st.Year != 2024 || len(st.Days) != 25 || st.Days[24].Locked || st.Stars != 1 || st.Default != 2026 {
 		t.Fatalf("2024 state: year %d days %d stars %d", st.Year, len(st.Days), st.Stars)
+	}
+}
+
+// Opening an unlocked day that is not stored queues an on-demand fetch; its
+// state is on the day and tile until the story is there. Locked days are
+// refused, and the gateway endpoint reports the rate limiting state.
+func TestOnDemandFetchAndGatewayStatus(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 3).Add(time.Hour))
+	var st map[string]any
+	r.api("POST", "/api/day/2/fetch", nil, &st)
+	if st["state"] != "queued" && st["state"] != "fetching" {
+		t.Fatalf("enqueue: %v", st)
+	}
+	var dv dayView
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r.api("GET", "/api/day/2", nil, &dv)
+		if len(dv.Articles) == 1 && dv.Input && dv.Fetch == nil {
+			break
+		}
+		if dv.Fetch != nil && dv.Fetch.State == "failed" {
+			t.Fatalf("fetch failed: %s", dv.Fetch.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not fetched: %+v", dv.Fetch)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.api("POST", "/api/day/2/fetch", nil, &st)
+	if st["state"] != "stored" {
+		t.Fatalf("second request: %v", st)
+	}
+	if w := r.do("POST", "/api/day/9/fetch", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, nil); w.Code != http.StatusConflict {
+		t.Fatalf("locked day: %d", w.Code)
+	}
+	var gs struct {
+		Status struct {
+			MinIntervalNS int64     `json:"min_interval_ns"`
+			LastRequest   time.Time `json:"last_request"`
+		} `json:"status"`
+		FetchQueue int `json:"fetch_queue"`
+	}
+	r.api("GET", "/api/gateway", nil, &gs)
+	if gs.Status.LastRequest.IsZero() || gs.FetchQueue != 0 {
+		t.Fatalf("gateway: %+v", gs)
 	}
 }

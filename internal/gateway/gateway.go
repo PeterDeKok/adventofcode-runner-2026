@@ -86,6 +86,35 @@ type Gateway struct {
 	interval time.Duration
 	client   *http.Client
 	inflight atomic.Int32
+	current  atomic.Value // string: the request being sent
+}
+
+// Status is the gateway's rate limiting state, for the dashboard.
+type Status struct {
+	MinIntervalNS         int64     `json:"min_interval_ns"`         // between any two requests, across processes
+	LeaderboardIntervalNS int64     `json:"leaderboard_interval_ns"` // between polls of one leaderboard
+	LastRequest           time.Time `json:"last_request,omitzero"`   // by any aoc process
+	NextAllowed           time.Time `json:"next_allowed,omitzero"`   // the earliest the next request may go
+	Pending               int       `json:"pending"`                 // in this process: waiting for the throttle or in flight
+	Current               string    `json:"current,omitempty"`       // the request being sent, e.g. GET /2025/day/3/input
+	TestMode              bool      `json:"test_mode"`
+}
+
+// Status reads the shared throttle state (no lock: a snapshot).
+func (g *Gateway) Status() Status {
+	st := Status{MinIntervalNS: int64(g.interval), LeaderboardIntervalNS: int64(LeaderboardInterval),
+		Pending: int(g.inflight.Load()), TestMode: g.testMode}
+	if v, ok := g.current.Load().(string); ok {
+		st.Current = v
+	}
+	var t throttleState
+	if b, err := os.ReadFile(filepath.Join(g.dataDir, "http", "throttle.json")); err == nil && json.Unmarshal(b, &t) == nil && !t.LastRequest.IsZero() {
+		st.LastRequest = t.LastRequest
+		if next := t.LastRequest.Add(g.interval); next.After(g.clock.Now()) {
+			st.NextAllowed = next
+		}
+	}
+	return st
 }
 
 // Busy reports whether a request is waiting for the throttle or in flight.
@@ -404,6 +433,8 @@ func (g *Gateway) do(ctx context.Context, kind string, year, day int, method, pa
 	if err != nil {
 		return Response{}, err
 	}
+	g.current.Store(method + " " + path)
+	defer g.current.Store("")
 	resp, rerr := g.client.Do(req)
 	var data []byte
 	status := 0

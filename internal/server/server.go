@@ -56,9 +56,10 @@ type Server struct {
 	bench    benchRunner
 	ctx      context.Context // the serve context (nil in tests)
 
-	keeper keeper     // the session cookie (daemon)
-	sched  *scheduler // scheduled jobs (daemon; nil in tests)
-	stop   func()     // ends the daemon
+	fetches fetchQueue // on-demand fetches of days not stored yet
+	keeper  keeper     // the session cookie (daemon)
+	sched   *scheduler // scheduled jobs (daemon; nil in tests)
+	stop    func()     // ends the daemon
 	// DashboardURL is where the dashboard listens ("" until it does).
 	DashboardURL string
 }
@@ -82,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/state", s.handleState)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
 	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
+	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
+	api.HandleFunc("GET /api/gateway", s.handleGateway)
 	api.HandleFunc("POST /api/command", s.handleCommand)
 	api.HandleFunc("POST /api/cancel", s.handleCancel)
 	api.HandleFunc("GET /api/complete", s.handleComplete)

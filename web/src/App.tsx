@@ -4,7 +4,7 @@ import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  About, allKeys, Calendar, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Calendar, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -220,6 +220,22 @@ export function App(props: { token: string }) {
   const curSol = view?.solutions?.includes(solution) ? solution : "main";
   const solFlag = curSol === "main" ? "" : ` -s ${curSol}`;
   const partView = view?.parts.find((p) => p.part === curPart);
+
+  // On demand: a day that is open for a moment, unlocked and not stored is
+  // fetched (once; a failed fetch waits for [retry]). Paging through days
+  // with h/l sends nothing.
+  const fetchDay = useCallback(async (d: number) => {
+    try { await api.fetchDay(d); } catch (e) { setError(String(e instanceof Error ? e.message : e)); }
+    await loadDay(d);
+    void loadState();
+  }, [api, loadDay, loadState]);
+  const cookieOK = state?.ready.cookie === "stored" || state?.ready.cookie === "test";
+  useEffect(() => {
+    if (!view || view.locked || view.fetch || !cookieOK || tab !== "mine") return;
+    if (view.articles.length > 0 && view.input) return;
+    const t = setTimeout(() => { void fetchDay(view.day); }, 700);
+    return () => clearTimeout(t);
+  }, [cookieOK, fetchDay, tab, view]);
   useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
 
   const running = state?.running ?? null;
@@ -316,9 +332,9 @@ export function App(props: { token: string }) {
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
         case "year": {
-          // [ older, ] newer; the list is newest first.
+          // [ older, ] newer; the list is oldest first, as on screen.
           const ys = state?.years.map((y) => y.year) ?? [];
-          const i = ys.indexOf(state?.year ?? 0) - action.delta;
+          const i = ys.indexOf(state?.year ?? 0) + action.delta;
           if (i >= 0 && i < ys.length) pickYear(ys[i]);
           break;
         }
@@ -378,7 +394,7 @@ export function App(props: { token: string }) {
                 <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
               ) : (
                 <>
-                  <Story view={view} auto={autoHere} />
+                  <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} />
                   <Samples samples={view.samples} part={curPart}
                     onAdd={async (p, input, answer) => {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
@@ -452,6 +468,7 @@ export function App(props: { token: string }) {
             <div className="keygrid">
               {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
             </div>
+            <div style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}><GatewayCard api={api} /></div>
             <About info={upd} busy={updBusy} message={updMsg}
               onCheck={() => void updateAction("check")} onUpdate={() => void updateAction("apply")} onRestart={() => void updateAction("restart")} />
           </div>

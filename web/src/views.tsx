@@ -1,9 +1,53 @@
-import { useState, type ReactNode } from "react";
-import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef } from "./api";
+import { useEffect, useState, type ReactNode } from "react";
+import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
+
+/** A fetch state as a tile label. */
+export function fetchLabel(f: FetchState): string {
+  return f.state === "queued" ? "queued" : f.state === "fetching" ? "fetching…" : "fetch failed";
+}
+
+/** The gateway's rate limiting, refreshed while shown. */
+export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> } }) {
+  const [g, setG] = useState<GatewayInfo | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    let live = true;
+    const load = () => { props.api.gateway().then((x) => { if (live) { setG(x); setNow(Date.now()); } }, () => {}); };
+    load();
+    const t = setInterval(load, 2000);
+    return () => { live = false; clearInterval(t); };
+  }, [props.api]);
+  if (!g) return null;
+  const st = g.status;
+  const ago = (iso?: string) => {
+    if (!iso) return "never";
+    const s = Math.round((now - Date.parse(iso)) / 1000);
+    return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : new Date(iso).toLocaleString();
+  };
+  const span = (ns: number) => { const sec = Math.round(ns / 1e9); return sec < 120 ? `${sec}s` : `${Math.round(sec / 60)}m`; };
+  const next = st?.next_allowed ? Math.max(0, Math.ceil((Date.parse(st.next_allowed) - now) / 1000)) : 0;
+  return (
+    <section className="card plain">
+      <div className="title"><span>-- gateway --</span><span>{st?.test_mode ? "test mode" : "adventofcode.com"}</span></div>
+      {g.error ? <p className="bad">{g.error}</p> : st && (
+        <div className="kv">
+          <div><span>spacing</span><span>one request per {span(st.min_interval_ns)}, across aoc processes</span></div>
+          <div><span>leaderboards</span><span>at most every {span(st.leaderboard_interval_ns)}</span></div>
+          <div><span>last request</span><span>{ago(st.last_request)}</span></div>
+          <div><span>next allowed</span><span className={next > 0 ? "warn" : undefined}>{next > 0 ? `in ${next}s` : "now"}</span></div>
+          <div><span>in flight</span><span>{st.current ? <code>{st.current}</code> : st.pending > 0 ? `${st.pending} waiting` : "nothing"}</span></div>
+          <div><span>fetch queue</span><span>{g.fetch_queue ? `${g.fetch_queue} day(s)` : "empty"}</span></div>
+          <div><span>session cookie</span><span className={g.cookie === "stored" || g.cookie === "test" ? undefined : "warn"}>{g.cookie}{g.auth_rejected_at ? ` (rejected ${ago(g.auth_rejected_at)})` : ""}</span></div>
+        </div>
+      )}
+      <p className="hint">Responses are cached for good: a day is fetched once.</p>
+    </section>
+  );
+}
 
 /**
  * Every event year: yours (with stars) bright, the others as placeholders.
@@ -78,8 +122,9 @@ export function Calendar(props: { days: DayTile[]; current: number; now: number;
           right = t.stars > 0 || t.story_parts > 0 ? <Stars n={t.stars} /> : "";
           if (t.stars === 2) sub = t.best_wall_ns ? duration(t.best_wall_ns) : "solved";
           else if (t.stars === 1) sub = "part 2 open";
-          else if (t.story_parts > 0) sub = t.input ? "part 1 open" : "input pending";
-          else sub = props.auto ? "fetching…" : "not fetched";
+          else if (t.fetch) sub = fetchLabel(t.fetch);
+          else if (t.story_parts > 0) sub = t.input ? "part 1 open" : "input not fetched";
+          else sub = "not fetched";
         }
         if (t.day === props.current) cls += " current";
         return (
@@ -120,12 +165,18 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
   );
 }
 
-export function Story(props: { view: DayView; auto: boolean }) {
+export function Story(props: { view: DayView; auto: boolean; onFetch: () => void }) {
   const { view } = props;
+  if (view.articles.length === 0 && view.fetch) {
+    const f = view.fetch;
+    return f.state === "failed"
+      ? <p className="empty"><span className="bad">Fetching day {view.day} failed: {f.error}</span> <button className="link-btn" onClick={props.onFetch}>[retry]</button></p>
+      : <p className="empty">{f.state === "queued" ? "Queued" : "Fetching"}: the story and your input for day {view.day} of {view.year} (one request each, spaced by the gateway; see the gateway card under <kbd>?</kbd>).</p>;
+  }
   if (view.articles.length === 0) {
     return props.auto
       ? <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while the daemon runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>
-      : <p className="empty">The story for day {view.day} of {view.year} is not stored here. The daemon only fetches the current event by itself; <kbd>:</kbd> <code>fetch {view.day}</code> fetches it (story and your input, one request each).</p>;
+      : <p className="empty">The story for day {view.day} of {view.year} is not stored here yet. <button className="link-btn" onClick={props.onFetch}>[fetch it]</button> (story and your input, one request each)</p>;
   }
   // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
   return (

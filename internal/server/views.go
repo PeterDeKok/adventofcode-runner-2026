@@ -35,7 +35,7 @@ type stateView struct {
 	Days       []dayTile   `json:"days"`
 	Ready      readyView   `json:"ready"`
 	Running    *runningCmd `json:"running,omitempty"` // command in progress
-	// Years are every event so far, newest first; Default is the one the
+	// Years are every event so far, oldest first (left to right, like ] moving on); Default is the one the
 	// dashboard opens with (profile year, else the current/upcoming event).
 	Years   []yearRef `json:"years"`
 	Default int       `json:"default_year"`
@@ -61,6 +61,8 @@ type dayTile struct {
 	StoryParts int       `json:"story_parts"`
 	Input      bool      `json:"input"`
 	BestWallNS *int64    `json:"best_wall_ns,omitempty"`
+	// Fetch is an on-demand fetch of this day: queued, fetching or failed.
+	Fetch *fetchState `json:"fetch,omitempty"`
 }
 
 type readyView struct {
@@ -104,6 +106,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			t.StoryParts = puzzle.Parse(page.BodyBytes).Parts()
 		}
 		_, t.Input, _ = a.Inputs.Personal(year, d)
+		t.Fetch = s.fetchStatus(year, d)
 		if recs, _, err := a.Runs.Read(year, d); err == nil {
 			t.BestWallNS = bestWall(recs, a.Inputs, year, d, 0)
 		}
@@ -190,6 +193,7 @@ type dayView struct {
 	Runs        []runView            `json:"runs"` // newest first
 	Submissions []submissions.Record `json:"submissions"`
 	Parts       []partView           `json:"parts"`
+	Fetch       *fetchState          `json:"fetch,omitempty"` // an on-demand fetch: queued, fetching or failed
 	Solutions   []string             `json:"solutions"`       // main first, then the declared ones
 	Bench       string               `json:"bench,omitempty"` // the team board's solution (pin, else main)
 }
@@ -251,6 +255,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	personal, hasInput, _ := a.Inputs.Personal(year, day)
 	v.Input = hasInput
+	v.Fetch = s.fetchStatus(year, day)
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()
 	if c, err := contract.Find(a.Config.RepoDir("", home)); err == nil {
@@ -393,7 +398,7 @@ func (s *Server) years(shown, shownStars int) []yearRef {
 	a := s.App
 	last := max(s.Year, shown)
 	var out []yearRef
-	for y := last; y >= 2015; y-- {
+	for y := 2015; y <= last; y++ {
 		r := yearRef{Year: y, Days: a.Calendar.DaysIn(y)}
 		if r.Days == 0 {
 			continue

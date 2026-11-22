@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, Setting, SettingsPage, SettingsResult } from "./api";
 import { changes, move, rows, shown } from "./settingsmodel";
+import { GatewayCard } from "./views";
 
 const cliOnlyWhy = "changes which code runs or where your credentials go, so only `aoc setup` in a terminal changes it";
 
@@ -189,6 +190,7 @@ export function Settings(props: { api: Api; onSaved: () => void }) {
             {cur.cliOnly && <p className="hint">Only <code>aoc setup</code> changes this: it {cliOnlyWhy.replace(/, so .*/, "")}.</p>}
           </div>
         )}
+        <GatewayCard api={api} />
         <div className="card plain">
           <div className="title"><span>keys</span></div>
           <div className="keygrid">

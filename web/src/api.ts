@@ -1,9 +1,11 @@
 // Hand-written mirror of the Go API types (internal/server/views.go).
 
 export interface UnlockRef { day: number; at: string }
+/** An on-demand fetch of a day (internal/server/fetchq.go). */
+export interface FetchState { state: "queued" | "fetching" | "failed"; error?: string; at: string }
 export interface DayTile {
   day: number; unlock: string; locked: boolean; stars: number;
-  story_parts: number; input: boolean; best_wall_ns?: number;
+  story_parts: number; input: boolean; best_wall_ns?: number; fetch?: FetchState;
 }
 export interface Ready {
   cookie: "stored" | "rejected" | "missing" | "off" | "locked" | "test" | "error"; store: "agent" | "file" | "none";
@@ -56,7 +58,7 @@ export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
   submissions: Submission[]; parts: Part[];
-  solutions: string[]; bench?: string;
+  solutions: string[]; bench?: string; fetch?: FetchState;
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;
@@ -125,6 +127,15 @@ export interface SettingsPage { fields: Setting[]; profile: string }
 export interface SettingsResult { level: "ok" | "warn" | "info"; text: string }
 export interface SettingsSaved { results: SettingsResult[] | null; error?: string; restarting?: boolean; settings: SettingsPage }
 
+/** The gateway's rate limiting state (GET /api/gateway). */
+export interface GatewayInfo {
+  cookie: string; error?: string; auth_rejected_at?: string; fetch_queue: number;
+  status?: {
+    min_interval_ns: number; leaderboard_interval_ns: number; last_request?: string; next_allowed?: string;
+    pending: number; current?: string; test_mode: boolean;
+  };
+}
+
 export function sessionToken(): string {
   const meta = document.querySelector('meta[name="aoc-session"]');
   if (meta) return meta.getAttribute("content") ?? "";
@@ -173,6 +184,10 @@ export class Api {
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   }
+  fetchDay(day: number): Promise<{ state: string }> {
+    return this.call(`/api/day/${day}/fetch${this.q()}`, { method: "POST" });
+  }
+  gateway(): Promise<GatewayInfo> { return this.call("/api/gateway"); }
   settings(): Promise<SettingsPage> { return this.call("/api/settings"); }
   saveSettings(values: Record<string, string>): Promise<SettingsSaved> {
     return this.call("/api/settings", { method: "PUT", body: JSON.stringify({ values }) });
