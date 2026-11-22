@@ -221,3 +221,11 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
   .settings-row .value, .settings-row .st { grid-column: 2; text-align: left; }
   .settings-edit { margin-left: 16px; }
 }
+
+/* years */
+.years { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: -8px 0 18px; font-size: 13px; }
+.years .year { color: var(--dim); }
+.years .year.mine { color: var(--text); }
+.years .year:hover { color: var(--bright); }
+.years .year.current { color: var(--green); text-shadow: 0 0 5px rgba(0, 204, 0, .5); }
+.years .keys { margin-left: auto; }

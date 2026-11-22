@@ -19,6 +19,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 )
 
 type rig struct {
@@ -313,5 +314,45 @@ func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 	r.api("POST", "/api/cancel", nil, &c)
 	if c.Cancelled {
 		t.Fatal("cancel with nothing running reported success")
+	}
+}
+
+// Every event year is listed for the year picker; years with local data
+// carry their stars, and any year can be shown.
+func TestStateListsEveryYear(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 1))
+	if _, err := r.s.App.Inputs.Add(2024, 5, []byte("1\n2\n"), inputs.Answers{Kind: inputs.KindInput, Personal: true,
+		P1: &inputs.Answer{Value: "3", Provenance: inputs.Accepted}}); err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Year    int                     `json:"year"`
+		Default int                     `json:"default_year"`
+		Stars   int                     `json:"stars"`
+		Days    []struct{ Locked bool } `json:"days"`
+		Years   []struct {
+			Year, Days, Stars int
+			Data              bool
+		} `json:"years"`
+	}
+	r.api("GET", "/api/state", nil, &st)
+	if st.Default != 2026 || len(st.Years) != 12 || st.Years[0].Year != 2026 || st.Years[11].Year != 2015 {
+		t.Fatalf("years: %+v", st.Years)
+	}
+	for _, y := range st.Years {
+		switch y.Year {
+		case 2024:
+			if !y.Data || y.Stars != 1 || y.Days != 25 {
+				t.Errorf("2024: %+v", y)
+			}
+		case 2019:
+			if y.Data || y.Stars != 0 {
+				t.Errorf("2019 is a placeholder: %+v", y)
+			}
+		}
+	}
+	r.api("GET", "/api/state?year=2024", nil, &st)
+	if st.Year != 2024 || len(st.Days) != 25 || st.Days[24].Locked || st.Stars != 1 || st.Default != 2026 {
+		t.Fatalf("2024 state: year %d days %d stars %d", st.Year, len(st.Days), st.Stars)
 	}
 }

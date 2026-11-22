@@ -1,9 +1,30 @@
 import { useState, type ReactNode } from "react";
-import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo } from "./api";
+import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
+
+/**
+ * Every event year: yours (with stars) bright, the others as placeholders.
+ * [ and ] step through them.
+ */
+export function Years(props: { years: YearRef[]; current: number; def: number; onPick: (y: number) => void }) {
+  return (
+    <nav className="years" aria-label="Event years">
+      {props.years.map((y) => (
+        <a key={y.year} href={y.year === props.def ? "/" : `/${y.year}`}
+          className={`year${y.year === props.current ? " current" : ""}${y.data ? " mine" : ""}`}
+          aria-current={y.year === props.current ? "page" : undefined}
+          title={y.data ? `${y.stars} of ${y.days * 2} stars` : "nothing stored for this year yet"}
+          onClick={(e) => { e.preventDefault(); props.onPick(y.year); }}>
+          {y.year}{y.data && <span className="gold"> {y.stars}*</span>}
+        </a>
+      ))}
+      <span className="muted keys"><kbd>[</kbd> <kbd>]</kbd></span>
+    </nav>
+  );
+}
 
 export function Header(props: { state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void }) {
   const { state } = props;
@@ -368,7 +389,7 @@ export const allKeys: [string, string][] = [
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
-  ["v", "next view: Mine, Team, Settings"], ["r (Team)", "sync the stats repo"],
+  ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];
 

@@ -14,7 +14,10 @@ export interface State {
   year: number; now: string; mode: "live" | "test"; auto_fetch: boolean; gateway: string;
   next_unlock?: UnlockRef; stars: number; days: DayTile[]; ready: Ready;
   running?: Running;
+  years: YearRef[]; default_year: number;
 }
+/** An event year for the year picker; data: anything stored locally. */
+export interface YearRef { year: number; days: number; stars: number; data: boolean }
 /** The command the service is running; others are refused until it ends. */
 export interface Running { args: string[]; started: string }
 export interface Metrics {

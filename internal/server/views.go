@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
@@ -34,6 +35,17 @@ type stateView struct {
 	Days       []dayTile   `json:"days"`
 	Ready      readyView   `json:"ready"`
 	Running    *runningCmd `json:"running,omitempty"` // command in progress
+	// Years are every event so far, newest first; Default is the one the
+	// dashboard opens with (profile year, else the current/upcoming event).
+	Years   []yearRef `json:"years"`
+	Default int       `json:"default_year"`
+}
+
+type yearRef struct {
+	Year  int  `json:"year"`
+	Days  int  `json:"days"`
+	Stars int  `json:"stars"`
+	Data  bool `json:"data"` // anything stored locally: inputs, runs, submissions
 }
 
 type unlockRef struct {
@@ -99,6 +111,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Ready = s.ready()
 	v.Running = s.Running()
+	v.Default = s.Year
+	v.Years = s.years(year, v.Stars)
 	writeJSON(w, v)
 }
 
@@ -371,4 +385,45 @@ func readCapped(path string, max int) (string, error) {
 		return string(b[:max]) + "\n…", nil
 	}
 	return string(b[:n]), nil
+}
+
+// years lists every event from 2015 to the dashboard's year (or the one
+// shown, if later), with stars for those that have local data.
+func (s *Server) years(shown, shownStars int) []yearRef {
+	a := s.App
+	last := max(s.Year, shown)
+	var out []yearRef
+	for y := last; y >= 2015; y-- {
+		r := yearRef{Year: y, Days: a.Calendar.DaysIn(y)}
+		if r.Days == 0 {
+			continue
+		}
+		for _, dir := range []string{
+			filepath.Join(a.Inputs.Root, "inputs", strconv.Itoa(y)),
+			filepath.Join(a.Runs.Root, "runs", strconv.Itoa(y)),
+		} {
+			if st, err := os.Stat(dir); err == nil && st.IsDir() {
+				r.Data = true
+			}
+		}
+		subs, _, _ := a.Submissions.Read(y)
+		if len(subs) > 0 {
+			r.Data = true
+		}
+		switch {
+		case y == shown:
+			r.Stars, r.Data = shownStars, r.Data || shownStars > 0
+		case r.Data:
+			for d := 1; d <= r.Days; d++ {
+				for p := 1; p <= 2; p++ {
+					_, solved := a.Inputs.Solved(y, d, p)
+					if _, ok := submissions.AcceptedAt(subs, d, p); ok || solved {
+						r.Stars++
+					}
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }

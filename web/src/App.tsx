@@ -4,7 +4,7 @@ import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  About, allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Calendar, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -12,13 +12,27 @@ import { Settings } from "./settings";
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
 
+// Paths: /, /day/N, /team, /settings, each optionally under /YYYY (another
+// year than the default one).
+function splitPath(): { year: number | null; rest: string } {
+  const m = /^\/(\d{4})(\/.*)?$/.exec(location.pathname);
+  return m ? { year: Number(m[1]), rest: m[2] ?? "/" } : { year: null, rest: location.pathname };
+}
+
 function tabFromPath(): Tab {
-  return location.pathname === "/team" ? "team" : location.pathname === "/settings" ? "settings" : "mine";
+  const { rest } = splitPath();
+  return rest === "/team" ? "team" : rest === "/settings" ? "settings" : "mine";
 }
 
 function dayFromPath(): number | null {
-  const m = /^\/day\/(\d+)/.exec(location.pathname);
+  const m = /^\/day\/(\d+)/.exec(splitPath().rest);
   return m ? Number(m[1]) : null;
+}
+
+/** Appends -year to a command line when another year than the default is shown. */
+export function withYear(line: string, year: number | null, def: number | undefined): string {
+  if (year === null || year === def || /(^|\s)-{1,2}year(\s|=|$)/.test(line)) return line;
+  return `${line} -year ${year}`;
 }
 
 /** The day to open first: the URL's, else the newest unlocked day. */
@@ -32,7 +46,8 @@ function notifyPermission(): NotificationPermission | "unsupported" {
 }
 
 export function App(props: { token: string }) {
-  const api = useMemo(() => new Api(props.token), [props.token]);
+  const [year, setYear] = useState<number | null>(splitPath().year);
+  const api = useMemo(() => new Api(props.token, year ?? undefined), [props.token, year]);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [day, setDay] = useState<number | null>(dayFromPath());
@@ -146,6 +161,17 @@ export function App(props: { token: string }) {
     void loadUpdate();
   }, [loadState]);
 
+  // Another year: its own days (the newest solved-or-unlocked one first).
+  const pickYear = useCallback((y: number) => {
+    if (y === (year ?? state?.default_year)) return;
+    setYear(y === state?.default_year ? null : y);
+    setDay(null);
+    setView(null);
+    setTeam(null);
+    setLast(null);
+    seenStory.current = new Map();
+  }, [state?.default_year, year]);
+
   useEffect(() => {
     if (day === null) return;
     void loadDay(day);
@@ -155,10 +181,11 @@ export function App(props: { token: string }) {
   }, [day, loadDay]);
 
   useEffect(() => {
-    const want = tab === "team" ? "/team" : tab === "settings" ? "/settings" : day !== null ? `/day/${day}` : "/";
+    const rest = tab === "team" ? "/team" : tab === "settings" ? "/settings" : day !== null ? `/day/${day}` : "/";
+    const want = year !== null ? `/${year}${rest === "/" ? "" : rest}` : rest;
     if (location.pathname !== want) history.replaceState(null, "", want);
     if (tab === "team") { void loadTeam(); void loadBench(); }
-  }, [tab, day, loadTeam, loadBench]);
+  }, [tab, day, year, loadTeam, loadBench]);
 
   // Live updates from the server, plus a slow safety refresh.
   useEffect(() => {
@@ -205,8 +232,9 @@ export function App(props: { token: string }) {
     void loadState();
   }, [api, loadState]);
 
-  const runCommand = useCallback(async (line: string, nonce?: string): Promise<CommandResult | null> => {
+  const runCommand = useCallback(async (input: string, nonce?: string): Promise<CommandResult | null> => {
     setBusy(true);
+    const line = withYear(input, year, state?.default_year);
     try {
       const res = await api.command(line, nonce);
       if (res.confirm) {
@@ -226,7 +254,7 @@ export function App(props: { token: string }) {
     } finally {
       setBusy(false);
     }
-  }, [api, cmd, day, loadDay, loadState]);
+  }, [api, cmd, day, loadDay, loadState, state?.default_year, year]);
 
   const submit = useCallback(() => {
     if (!view || !answer.trim()) return;
@@ -275,8 +303,9 @@ export function App(props: { token: string }) {
         return;
       }
       if (!action) return;
-      if (tab === "team" && !["view", "run", "help", "command", "escape"].includes(action.kind)) return;
-      if (tab === "settings" && !["view", "help", "command"].includes(action.kind)) return; // the view has its own keys
+      if (tab === "team" && !["view", "run", "help", "command", "escape", "year"].includes(action.kind)) return;
+      if (tab === "settings" && !["view", "help", "command"].includes(action.kind)) return;
+      if (tab === "team" && action.kind === "year") { /* allowed: the team view is per year */ } // the view has its own keys
       e.preventDefault();
       if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
       const d = day ?? 1;
@@ -286,6 +315,13 @@ export function App(props: { token: string }) {
         case "part": setPart(curPart === 1 ? 2 : 1); break;
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
+        case "year": {
+          // [ older, ] newer; the list is newest first.
+          const ys = state?.years.map((y) => y.year) ?? [];
+          const i = ys.indexOf(state?.year ?? 0) - action.delta;
+          if (i >= 0 && i < ys.length) pickYear(ys[i]);
+          break;
+        }
         case "solution": {
           const all = view?.solutions ?? ["main"];
           setSolution(all[(all.indexOf(curSol) + 1) % all.length]);
@@ -307,7 +343,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, running, runCommand, solFlag, submit, tab, view]);
+  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -321,6 +357,7 @@ export function App(props: { token: string }) {
     <div className="app">
       <div className="wrap">
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
+        {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{error}</div>}
         {tab === "team" && (
           <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} bench={benchView}
@@ -371,6 +408,7 @@ export function App(props: { token: string }) {
       </div>
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
+        {state.year !== state.default_year && <span className="warn">{state.year}</span>}
         <span>{tab === "settings" ? "settings" : tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}${curSol !== "main" ? ` · solution ${curSol}` : ""}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
