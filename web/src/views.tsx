@@ -231,7 +231,7 @@ export function Samples(props: {
     return (
       <div className="line" key={s.id + s.part} title={s.input}>
         {tag}
-        <span>sample {s.index} · part {s.part}</span>
+        <span>sample {s.index}</span>
         <span className="muted">{detail}</span>
         {s.provenance === "suggested" && (
           <>
