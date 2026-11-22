@@ -98,6 +98,7 @@ export function App(props: { token: string }) {
   const [updMsg, setUpdMsg] = useState<string | null>(null);
   const keyState = useRef<KeyState>({ pending: null });
   const keyTimer = useRef<number | undefined>(undefined);
+  const [jump, setJump] = useState<string | null>(null); // a g jump waiting for digits (shown in the footer)
   const seenStory = useRef<Map<number, number>>(new Map());
 
   const now = tick + skew;
@@ -376,14 +377,16 @@ export function App(props: { token: string }) {
       if (cmd !== null) return;
       const { st, action, wait } = handleKey(keyState.current, e.key, days);
       keyState.current = st;
+      setJump(st.pending);
       clearTimeout(keyTimer.current);
       if (wait) {
         e.preventDefault();
         keyTimer.current = window.setTimeout(() => {
           const a = flushPending(keyState.current, days);
           keyState.current = { pending: null };
+          setJump(null);
           if (a?.kind === "goto") pickDay(a.day);
-        }, 800);
+        }, 1500);
         return;
       }
       if (!action) return;
@@ -509,6 +512,7 @@ export function App(props: { token: string }) {
       )}
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
+        {jump !== null && <span className="warn" role="status">go to day {jump}_ <span className="muted">(enter: go · esc: cancel)</span></span>}
         {state.year !== state.default_year && <span className="warn">{state.year}</span>}
         <span>{tab === "settings" ? "settings" : tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}${curSol !== "main" ? ` · solution ${curSol}` : ""}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
