@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
+import type { BenchVersion, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 type Tab = "mine" | "team" | "settings";
@@ -445,7 +445,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["s"], "submit"], [["S"], "next solution"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -462,6 +462,7 @@ export function Keys(props: { locked: boolean }) {
 export const allKeys: [string, string][] = [
   ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
+  ["b", "benchmark this part and solution (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
@@ -504,5 +505,52 @@ export function About(props: {
       )}
       {props.message && <p className="muted" style={{ fontSize: 13 }}>{props.message}</p>}
     </div>
+  );
+}
+
+function benchMarks(v: BenchVersion): string {
+  return (v.canonical ? "" : " ≈") + (v.team ? " ⇡" : "") + (v.personal ? "" : " *");
+}
+
+/** Your own benchmarks for the day: newest code version first, per solution and part. */
+export function Benchmarks(props: { view: DayView; part: number; solution: string; onBench: () => void }) {
+  const { view } = props;
+  const many = new Set(view.benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
+  const job = view.bench_job;
+  return (
+    <section>
+      <div className="sec-head">
+        <span>-- benchmarks --</span>
+        <span className="keys">
+          {job ? <span className="warn">{job === "running" ? "measuring…" : "queued…"}</span>
+            : <button className="link-btn" onClick={props.onBench}>[bench part {props.part}{props.solution !== "main" ? ` · ${props.solution}` : ""}]</button>} <kbd>b</kbd>
+        </span>
+      </div>
+      {view.benchmarks.length === 0 ? (
+        <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (a fresh VM per run, 2 warmups, 10 measured runs)</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="runs">
+            <thead>
+              <tr>{many && <th>solution</th>}<th>part</th><th>code</th><th className="num">median</th><th className="num">range</th><th>verdict</th><th>when</th></tr>
+            </thead>
+            <tbody>
+              {view.benchmarks.map((b, i) => (
+                <tr key={i} title={b.reason ?? ""}>
+                  {many && <td>{b.solution}</td>}
+                  <td>{b.part}</td>
+                  <td><code>{b.code}</code></td>
+                  <td className="num">{b.runs ? duration(b.median_ns) : "–"}</td>
+                  <td className="num muted">{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}</td>
+                  <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}</td>
+                  <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · <code>aoc bench stats {view.day}</code></div>
+    </section>
   );
 }

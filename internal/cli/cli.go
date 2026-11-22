@@ -55,9 +55,10 @@ type Command struct {
 	// state (fetch, submit, ...): while a daemon runs for this data dir,
 	// they run inside it (no agent prompt per command); else locally.
 	Daemon bool
-	// Runs marks run and test: they go to the daemon too (its warm dev VM),
-	// with the repo resolved here (the daemon does not know this directory),
-	// unless -native asks for this machine's toolchain.
+	// Runs marks run, test and bench: they go to the daemon too (its warm
+	// dev VM, its benchmark worker), with the repo resolved here (the daemon
+	// does not know this directory), unless -native asks for this machine's
+	// toolchain.
 	Runs bool
 	// Flags declares the command's flags on fs and returns the runner.
 	Flags func(fs *flag.FlagSet, c *Ctx) func(args []string) error

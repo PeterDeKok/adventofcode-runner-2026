@@ -47,6 +47,7 @@ type Job struct {
 	Days    []int     `json:"days,omitempty" doc:"days (empty: every unlocked day)"`
 	Force   bool      `json:"force,omitempty" doc:"re-run entries that already have results"`
 	NoPush  bool      `json:"no_push,omitempty" doc:"commit results to the local stats clone only"`
+	Mine    *Mine     `json:"mine,omitempty" doc:"a benchmark of your own working tree instead of members' commits"`
 
 	Started  time.Time `json:"started,omitzero" doc:"when a worker took it"`
 	Finished time.Time `json:"finished,omitzero" doc:"when it ended"`
@@ -259,6 +260,12 @@ func (j Job) String() string {
 			ds = append(ds, fmt.Sprint(d))
 		}
 		days = "days " + strings.Join(ds, ",")
+	}
+	if j.Mine != nil {
+		scope = "your code"
+		if len(j.Mine.Solutions) > 0 {
+			scope += " (" + strings.Join(j.Mine.Solutions, ",") + ")"
+		}
 	}
 	return fmt.Sprintf("%s  %-6s %d  %s, %s", j.ID, j.Trigger, j.Year, scope, days)
 }

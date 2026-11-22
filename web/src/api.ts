@@ -59,6 +59,13 @@ export interface DayView {
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
+  benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
+}
+/** One measured version of your code (aoc bench DAY), newest first. */
+export interface BenchVersion {
+  solution: string; part: number; code: string; commit?: string; dirty?: boolean;
+  median_ns?: number; lo_ns?: number; hi_ns?: number; runs: number;
+  verdict: string; reason?: string; canonical: boolean; team?: boolean; personal: boolean; at: string;
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;
@@ -229,6 +236,10 @@ export class Api {
   bench(): Promise<BenchView> { return this.call(`/api/bench${this.q()}`); }
   benchJob(members: string[], days: number[], force: boolean): Promise<BenchJob> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ members, days, force }) });
+  }
+  /** Benchmarks your own code (the profile's repo) for one day. */
+  benchMine(day: number, part: number, solution: string, force = false): Promise<BenchJob> {
+    return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, days: [day], part, solution, force }) });
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });

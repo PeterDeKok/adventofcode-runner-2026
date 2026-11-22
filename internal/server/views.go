@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
@@ -213,6 +214,11 @@ type dayView struct {
 	Fetch       *fetchState          `json:"fetch,omitempty"` // an on-demand fetch: queued, fetching or failed
 	Solutions   []string             `json:"solutions"`       // main first, then the declared ones
 	Bench       string               `json:"bench,omitempty"` // the team board's solution (pin, else main)
+	// Benchmarks is the history of benchmarks of your own code (newest
+	// version first per solution and part); BenchJob is "queued" or
+	// "running" while one for this day is.
+	Benchmarks []bench.Version `json:"benchmarks"`
+	BenchJob   string          `json:"bench_job,omitempty"`
 }
 
 type sampleView struct {
@@ -281,6 +287,12 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Bench, _ = c.BenchSolution(day)
 	}
+
+	v.Benchmarks = []bench.Version{}
+	if rs, err := bench.ReadLocal(a.DataDir(), year, day); err == nil {
+		v.Benchmarks = bench.History(rs, 5)
+	}
+	v.BenchJob = mineJobState(a.BenchQueue(), year, day)
 
 	samples, _ := a.Inputs.Samples(year, day)
 	sort.Slice(samples, func(i, j int) bool { return samples[i].ID < samples[j].ID })

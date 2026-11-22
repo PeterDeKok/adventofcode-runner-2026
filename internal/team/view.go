@@ -253,7 +253,7 @@ func benchCells(days map[int]BenchDay) []BenchCell {
 		}
 		for _, p := range parts {
 			p.MedianNS = BenchResult{WallNS: medians[p.Part]}.Median()
-			p.MinNS, p.MaxNS, p.Runs = trimmedRange(walls[p.Part])
+			p.MinNS, p.MaxNS, p.Runs = TrimmedRange(walls[p.Part])
 			cell.Parts = append(cell.Parts, *p)
 		}
 		sort.Slice(cell.Parts, func(i, j int) bool { return cell.Parts[i].Part < cell.Parts[j].Part })
@@ -277,9 +277,9 @@ func need(min, current string) bool {
 	return have.Less(want)
 }
 
-// trimmedRange returns the range of samples without the single fastest and
+// TrimmedRange returns the range of samples without the single fastest and
 // slowest one (all of them when there are fewer than 5), and the count.
-func trimmedRange(ws []int64) (lo, hi int64, n int) {
+func TrimmedRange(ws []int64) (lo, hi int64, n int) {
 	if len(ws) == 0 {
 		return 0, 0, 0
 	}

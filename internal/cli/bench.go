@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -13,9 +16,85 @@ import (
 
 func init() {
 	register(&Command{
-		Name: "bench", Summary: "maintainers: benchmark teammates' code in VMs and push the results to the stats repo",
-		Usage: "run|jobs",
+		Name: "bench", Summary: "benchmark your own code in VMs (aoc bench DAY); maintainers: teammates' code (run)",
+		Usage: "DAY [-p P] [-s NAME|all] [-force] [-no-team] | stats DAY | run | jobs",
+		Runs:  true,
+		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+			part := fs.Int("p", 0, "part 1 or 2 (default: both)")
+			sol := solutionFlag(fs)
+			force := fs.Bool("force", false, "measure again even if this exact code was measured")
+			noTeam := fs.Bool("no-team", false, "keep the results local even when they could go to the team")
+			repo := fs.String("repo", "", "solutions repo (default: the profile's)")
+			return func(args []string) error {
+				year, day, rest, err := c.dayArg(0, args)
+				if err != nil {
+					return err
+				}
+				if len(rest) > 0 {
+					return usageErr("unexpected %q", rest[0])
+				}
+				a, err := c.App()
+				if err != nil {
+					return err
+				}
+				if err := ensureVM(c, a); err != nil {
+					return err
+				}
+				dir, err := filepath.Abs(a.Config.RepoDir(*repo, c.home()))
+				if err != nil {
+					return err
+				}
+				m := &bench.Mine{Repo: dir, NoTeam: *noTeam}
+				switch *part {
+				case 0:
+				case 1, 2:
+					m.Parts = []int{*part}
+				default:
+					return usageErr("-p is 1 or 2")
+				}
+				if *sol != "" {
+					if *sol == "all" {
+						m.Solutions = []string{"all"}
+					} else if m.Solutions, err = c.solutions(year, day, *repo, *sol); err != nil {
+						return err
+					}
+				}
+				j, err := a.BenchQueue().Add(bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: year,
+					Days: []int{day}, Force: *force, Mine: m})
+				if err != nil {
+					return err
+				}
+				c.Printf("benchmarking your code, %d day %d: 1 qualifying run, %d warmups, %d measured runs per part and input, each in a fresh VM\n",
+					year, day, bench.DefaultWarmups, bench.DefaultReps)
+				if err := mineWork(c, a, j); err != nil {
+					return err
+				}
+				printLocal(c, a, year, day, 3)
+				return nil
+			}
+		},
 		Sub: []*Command{
+			{
+				Name: "stats", Summary: "your benchmark history for a day: median and spread per solution, part and code version",
+				Usage: "[-year Y] DAY [-n N]",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					n := fs.Int("n", 10, "versions to show per solution and part")
+					return func(args []string) error {
+						year, day, _, err := c.dayArg(0, args)
+						if err != nil {
+							return err
+						}
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						if !printLocal(c, a, year, day, *n) {
+							c.Printf("no benchmarks of your code for %d day %d yet: aoc bench %d\n", year, day, day)
+						}
+						return nil
+					}
+				},
+			},
 			{
 				Name: "run", Summary: "queue a benchmark job and work the queue now (entries with results are skipped)",
 				Daemon: true,
@@ -125,6 +204,56 @@ func benchWork(c *Ctx, a *app.App) error {
 		return nil
 	}
 	return err
+}
+
+// DaemonBenchWait, set inside the daemon, hands a job to its worker and
+// relays the worker's log to w until that job is done.
+var DaemonBenchWait func(ctx context.Context, id string, w io.Writer) (bench.Job, error)
+
+// mineWork works a benchmark of your own code and waits for it: in the
+// daemon through its worker (so it never runs beside team jobs), else here.
+func mineWork(c *Ctx, a *app.App, j bench.Job) error {
+	if DaemonBenchWait != nil {
+		done, err := DaemonBenchWait(c, j.ID, c.Stderr)
+		if err != nil {
+			return err
+		}
+		printJobResult(c, done)
+		if done.Error != "" {
+			return errors.New(done.Error)
+		}
+		return nil
+	}
+	return benchWork(c, a)
+}
+
+// printLocal prints the local benchmark history of a day, newest code
+// first, n versions per solution and part. It reports whether there was any.
+func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
+	rs, err := bench.ReadLocal(a.DataDir(), year, day)
+	if err != nil || len(rs) == 0 {
+		return false
+	}
+	c.Printf("\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
+	for _, v := range bench.History(rs, n) {
+		med, rng := "-", "-"
+		if v.Runs > 0 {
+			med, rng = dur(&v.MedianNS), dur(&v.LoNS)+"–"+dur(&v.HiNS)
+		}
+		verdict := strings.ReplaceAll(v.Verdict, "_", " ")
+		if !v.Canonical {
+			verdict += " ≈"
+		}
+		if v.Team {
+			verdict += " ⇡"
+		}
+		if !v.Personal {
+			verdict += " *"
+		}
+		c.Printf("%-10s %-4d %-26s %-10s %-21s %-12s %s\n", v.Solution, v.Part, v.Code, med, rng, verdict, v.At.Local().Format("Jan 2 15:04"))
+	}
+	c.Printf("median and range (without the fastest and slowest) of the measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input\n")
+	return true
 }
 
 func printJobResult(c *Ctx, j bench.Job) {

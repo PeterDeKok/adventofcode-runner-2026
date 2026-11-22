@@ -301,7 +301,7 @@ func (a *App) BenchEngine(log io.Writer) *bench.Engine {
 		ReposRoot: filepath.Join(a.Config.Dirs.Cache, "bench", "repos"), GitEnv: a.GitEnv,
 		Calendar: a.Calendar, Clock: a.Clock, Log: log,
 		Warmups: bench.DefaultWarmups, Reps: bench.DefaultReps,
-		Mode: bench.WithMode(a.BenchModePath),
+		Mode: bench.WithMode(a.BenchModePath), LocalRoot: a.DataDir(),
 	}
 }
 

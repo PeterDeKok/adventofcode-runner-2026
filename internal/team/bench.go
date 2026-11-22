@@ -64,11 +64,14 @@ func init() {
 }
 
 // Median of the wall-time samples (0 when there are none).
-func (r BenchResult) Median() int64 {
-	if len(r.WallNS) == 0 {
+func (r BenchResult) Median() int64 { return Median(r.WallNS) }
+
+// Median of wall-time samples (0 when there are none).
+func Median(ws []int64) int64 {
+	if len(ws) == 0 {
 		return 0
 	}
-	s := append([]int64(nil), r.WallNS...)
+	s := append([]int64(nil), ws...)
 	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
 	n := len(s)
 	if n%2 == 1 {

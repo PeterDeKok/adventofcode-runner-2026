@@ -222,6 +222,32 @@ kernel (pinned Linux LTS, everything built in) and the executor images (plain
 pinned Dockerfiles in `internal/vm/files/`, plus the injected agent) are
 described in `aoc formats`.
 
+### Benchmarking your own code
+
+```sh
+aoc bench 3                # both parts of main, your working tree as it is now
+aoc bench 3 -p 2 -s fast   # one part, another solution (-s all: every one)
+aoc bench stats 3          # your history: median and spread per code version
+```
+
+The same protocol as team benchmarks: the working tree is copied once (later
+edits change nothing), built in a build VM, then each part and input gets
+1 qualifying run, 2 warmups and 10 measured runs, each in a fresh run VM. `b`
+on a day in the dashboard does the same for the selected part and solution,
+and the day shows the history under its runs.
+
+- **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
+  data dir, tagged with the commit and whether the tree had edits, so you
+  can compare versions. The same code is not measured twice (`-force` does).
+- **Shared with the team** when one is set up, the repo's `origin` is a
+  member's `repo` in `team.toml`, the tree is clean and HEAD is pushed: the
+  result also goes to the stats repo under that member, labelled with this
+  machine. `-no-team` keeps it local.
+- **Time limit:** the team's `time_limit`, else one minute per run.
+- Runs on your input without an accepted answer are measured and marked
+  unverified. Only the benchmark machine with the gate passing gives
+  canonical numbers; elsewhere they are marked ≈.
+
 ## Dashboard
 
 ```sh
@@ -281,7 +307,7 @@ December, daily otherwise) and commits and pushes the snapshot only when it
 changed. Its commits are deliberately unsigned and touch only the snapshot
 file. `aoc team poll` does one poll now.
 
-### Benchmarks (maintainers, on the benchmark machine)
+### Team benchmarks (maintainers, on the benchmark machine)
 
 ```sh
 aoc bench run [-member a,b] [-day 1,2] [-force]   # queue a job (the daemon works it)

@@ -75,6 +75,9 @@ type Engine struct {
 	BuildTimeout time.Duration
 	// Mode, when set, switches benchmark mode on while jobs run.
 	Mode Mode
+	// LocalRoot is the data dir: results of your own benchmarks go to
+	// bench/mine/ there.
+	LocalRoot string
 }
 
 // ErrDeferred means a scheduled job waits: the benchmark gate failed.
@@ -127,12 +130,14 @@ type entry struct {
 	key      string
 	plan     contract.Plan
 	exeVer   string
+	commit   string // of the code that runs
 
-	verdict string
-	reason  string
-	walls   []int64
-	peak    int64
-	live    bool // still being measured
+	verdict    string
+	unverified bool // no proven answer: measured, judged unverified
+	reason     string
+	walls      []int64
+	peak       int64
+	live       bool // still being measured
 }
 
 // unit is the entries that share one build (one run VM per round).
@@ -147,6 +152,9 @@ type unit struct {
 // Do runs one job. A scheduled job whose gate fails returns ErrDeferred.
 func (e *Engine) Do(ctx context.Context, j Job) (Summary, error) {
 	e.defaults()
+	if j.Mine != nil {
+		return e.doMine(ctx, j)
+	}
 	sum := Summary{Verdicts: map[string]int{}}
 	okGate, why := e.Machine.Gate()
 	sum.Bench = "canonical"
@@ -283,7 +291,7 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				for _, in := range ins {
 					sum.Entries++
 					en := &entry{member: m, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan, exeVer: exeVer,
-						key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
+						commit: commit, key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
 					if !j.Force && done[en.key] {
 						sum.Cached++
 						continue
@@ -444,6 +452,9 @@ func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration
 		for _, en := range u.entries {
 			if en.live {
 				en.verdict, en.live = runs.Correct, false
+				if en.unverified {
+					en.verdict = runs.Unverified
+				}
 			}
 		}
 	}
@@ -481,6 +492,9 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 			return ctx.Err()
 		}
 		verdict, reason := judge(res, err, en, limit)
+		if verdict == runs.Unverified {
+			verdict, en.unverified = runs.Correct, true // nothing to judge against: keep measuring
+		}
 		if verdict != runs.Correct {
 			if round > 0 {
 				reason = fmt.Sprintf("run %d: %s", round+1, reason)
@@ -601,7 +615,7 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 	var paths []string
 	for _, k := range keys {
 		ens := groups[k]
-		commit := commitOf(e, ens[0])
+		commit := ens[0].commit
 		sol := ens[0].solution
 		if sol == contract.Main {
 			sol = ""
@@ -643,10 +657,4 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 		paths = append(paths, rel)
 	}
 	return paths, nil
-}
-
-// commitOf is the pinned commit of the entry's member checkout.
-func commitOf(e *Engine, en *entry) string {
-	r := &team.Repo{URL: en.member.Repo, Root: filepath.Join(e.ReposRoot, en.member.Handle)}
-	return r.State().Head
 }

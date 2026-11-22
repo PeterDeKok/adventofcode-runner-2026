@@ -358,6 +358,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	s.sched = newScheduler(a.DataDir(), a.Clock)
 	s.addJobs(ctx, year)
 	cli.DaemonKick = func(job string) { s.sched.RunNow(ctx, job) }
+	cli.DaemonBenchWait = s.waitBench
 	go s.sched.loop(ctx, 30*time.Second)
 	go s.prewarm(ctx, year)
 	go cli.AutoUpdate(ctx, c, a, func() bool {
@@ -471,8 +472,9 @@ func (s *Server) addJobs(ctx context.Context, year int) {
 			s.sched.add(Job{Name: "team-sync", Every: func(time.Time) time.Duration { return every },
 				Run: func(ctx context.Context) error { s.SyncTeam(ctx); return nil }})
 		}
-		s.sched.add(Job{Name: "bench", Every: func(time.Time) time.Duration { return 5 * time.Minute }, Run: s.workBench})
 	}
+	// The benchmark worker: team jobs and benchmarks of your own code.
+	s.sched.add(Job{Name: "bench", Every: func(time.Time) time.Duration { return 5 * time.Minute }, Run: s.workBench})
 	if a.Config.Profile.Team.Poll {
 		s.sched.add(Job{Name: "leaderboard", Every: func(now time.Time) time.Duration {
 			if now.UTC().Month() == time.December {

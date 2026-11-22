@@ -4,7 +4,7 @@ import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  About, allKeys, Calendar, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Benchmarks, Calendar, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -229,7 +229,11 @@ export function App(props: { token: string }) {
   useEffect(() => {
     const close = api.events((d, kind) => {
       if (kind === "team") { if (tab === "team") void loadTeam(); return; }
-      if (kind === "bench") { if (tab === "team") { void loadBench(); void loadTeam(); } return; }
+      if (kind === "bench") {
+        if (tab === "team") { void loadBench(); void loadTeam(); }
+        if (tab === "mine" && day !== null) void loadDay(day);
+        return;
+      }
       void loadState();
       if (d === 0) void loadUpdate();
       if (day !== null && (d === 0 || d === day)) void loadDay(day);
@@ -322,6 +326,18 @@ export function App(props: { token: string }) {
     }
   }, [api, cmd, day, loadDay, loadState, state?.default_year, year]);
 
+  // b: benchmark your own code for this day and part (the benchmark worker
+  // runs it; the day view follows it through bench events).
+  const benchMine = useCallback(async (d: number, p: number) => {
+    try {
+      await api.benchMine(d, p, curSol);
+      setToast({ ok: true, text: `benchmark queued: day ${d} part ${p}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
+      await loadDay(d);
+    } catch (e) {
+      setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
+    }
+  }, [api, curSol, loadDay]);
+
   const submit = useCallback(() => {
     if (!view || !answer.trim()) return;
     void runCommand(`submit ${view.day} -p ${curPart} ${quote(answer.trim())}`);
@@ -381,6 +397,7 @@ export function App(props: { token: string }) {
         case "part": setPart(curPart === 1 ? 2 : 1); break;
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
+        case "bench": if (!locked) void benchMine(d, curPart); break;
         case "year": {
           // [ older, ] newer; the list is oldest first, as on screen.
           const ys = state?.years.map((y) => y.year) ?? [];
@@ -414,7 +431,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
+  }, [benchMine, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -457,6 +474,7 @@ export function App(props: { token: string }) {
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
+                  <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
                 </>
               )}
             </main>
