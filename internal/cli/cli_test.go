@@ -96,7 +96,7 @@ func TestUsageErrors(t *testing.T) {
 	if _, e, code := h.run("fetch", "13"); code != 1 || !strings.Contains(e, "days 1-12") {
 		t.Fatalf("out of range day: %d %s", code, e)
 	}
-	if out, _, code := h.run("help"); code != 0 || !strings.Contains(out, "watch") || strings.Contains(out, "fake-server") {
+	if out, _, code := h.run("help"); code != 0 || !strings.Contains(out, "leaderboard") || strings.Contains(out, "watch") || strings.Contains(out, "fake-server") {
 		t.Fatal("help")
 	}
 }

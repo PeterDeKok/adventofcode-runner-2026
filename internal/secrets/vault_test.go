@@ -1,109 +1,30 @@
 package secrets
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/binary"
-	"io"
-	"net"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets/agenttest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// fakeAgent is an SSH agent holding one ed25519 key; it counts sign
-// requests and can be told to refuse them.
-type fakeAgent struct {
-	sock   string
-	priv   ed25519.PrivateKey
-	signs  atomic.Int32
-	refuse atomic.Bool
-}
-
-func keyBlob(pub ed25519.PublicKey) []byte {
-	return append(sshString([]byte("ssh-ed25519")), sshString(pub)...)
-}
-
-func newFakeAgent(t *testing.T) *fakeAgent {
-	t.Helper()
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	a := &fakeAgent{sock: filepath.Join(t.TempDir(), "agent.sock"), priv: priv}
-	ln, err := net.Listen("unix", a.sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go a.serve(c)
-		}
-	}()
-	return a
-}
-
-func (a *fakeAgent) blob() []byte { return keyBlob(a.priv.Public().(ed25519.PublicKey)) }
-
-func (a *fakeAgent) serve(c net.Conn) {
-	defer c.Close()
-	var hdr [4]byte
-	if _, err := io.ReadFull(c, hdr[:]); err != nil {
-		return
-	}
-	body := make([]byte, binary.BigEndian.Uint32(hdr[:]))
-	if _, err := io.ReadFull(c, body); err != nil {
-		return
-	}
-	reply := func(typ byte, payload []byte) {
-		c.Write(append(append(binary.BigEndian.AppendUint32(nil, uint32(len(payload)+1)), typ), payload...))
-	}
-	switch body[0] {
-	case agentRequestIdentites:
-		// An RSA-looking key first (skipped), then ours.
-		rsa := append(sshString([]byte("ssh-rsa")), sshString([]byte{1, 2, 3})...)
-		p := binary.BigEndian.AppendUint32(nil, 2)
-		p = append(p, sshString(rsa)...)
-		p = append(p, sshString([]byte("rsa key"))...)
-		p = append(p, sshString(a.blob())...)
-		p = append(p, sshString([]byte("aoc secrets"))...)
-		reply(agentIdentitiesAnswer, p)
-	case agentSignRequest:
-		a.signs.Add(1)
-		if a.refuse.Load() {
-			reply(agentFailure, nil)
-			return
-		}
-		_, rest, _ := readSSHString(body[1:])
-		data, _, _ := readSSHString(rest)
-		sig := append(sshString([]byte("ssh-ed25519")), sshString(ed25519.Sign(a.priv, data))...)
-		reply(agentSignResponse, sshString(sig))
-	default:
-		reply(agentFailure, nil)
-	}
-}
-
 func TestAgentVault(t *testing.T) {
-	ag := newFakeAgent(t)
+	ag := agenttest.New(t)
 	dir := filepath.Join(t.TempDir(), "secrets")
-	keys, err := AgentKeys(ag.sock)
+	keys, err := AgentKeys(ag.Sock)
 	if err != nil || len(keys) != 1 || keys[0].Comment != "aoc secrets" {
 		t.Fatalf("keys: %+v %v", keys, err)
 	}
-	s := &AgentStore{Dir: dir, KeyID: keys[0].Fingerprint(), Socket: ag.sock}
+	s := &AgentStore{Dir: dir, KeyID: keys[0].Fingerprint(), Socket: ag.Sock}
 	if ok, _ := s.Has(SessionCookie); ok {
 		t.Fatal("has a cookie before any was stored")
 	}
 	if _, err := s.Get(SessionCookie); err != ErrNotFound {
 		t.Fatalf("get before set: %v", err)
 	}
-	if ag.signs.Load() != 0 {
+	if ag.Signs.Load() != 0 {
 		t.Fatal("asked the agent for a missing secret")
 	}
 	const cookie = "53616c7465645f5f53616c7465645f5f"
@@ -118,34 +39,34 @@ func TestAgentVault(t *testing.T) {
 		t.Fatalf("vault mode %v", st.Mode().Perm())
 	}
 	// The same process asks the agent once.
-	if v, err := s.Get(SessionCookie); err != nil || v != cookie || ag.signs.Load() != 1 {
-		t.Fatalf("get: %q %v (%d signs)", v, err, ag.signs.Load())
+	if v, err := s.Get(SessionCookie); err != nil || v != cookie || ag.Signs.Load() != 1 {
+		t.Fatalf("get: %q %v (%d signs)", v, err, ag.Signs.Load())
 	}
 	// Another process (a fresh store) asks again and gets the same key.
-	s2 := &AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.sock}
-	if ok, _ := s2.Has(SessionCookie); !ok || ag.signs.Load() != 1 {
+	s2 := &AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.Sock}
+	if ok, _ := s2.Has(SessionCookie); !ok || ag.Signs.Load() != 1 {
 		t.Fatal("Has signed or failed")
 	}
-	if v, err := s2.Get(SessionCookie); err != nil || v != cookie || ag.signs.Load() != 2 {
+	if v, err := s2.Get(SessionCookie); err != nil || v != cookie || ag.Signs.Load() != 2 {
 		t.Fatalf("second process: %q %v", v, err)
 	}
 	// A refused approval is an error, not a crash.
-	ag.refuse.Store(true)
-	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.sock}).Get(SessionCookie); err == nil || !strings.Contains(err.Error(), "refused") {
+	ag.Refuse.Store(true)
+	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.Sock}).Get(SessionCookie); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("refused: %v", err)
 	}
-	ag.refuse.Store(false)
+	ag.Refuse.Store(false)
 	// A different key in the agent with the same fingerprint cannot happen;
 	// a different agent (other key) is reported as such.
-	other := newFakeAgent(t)
-	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: other.sock}).Get(SessionCookie); err == nil || !strings.Contains(err.Error(), "does not offer the key") {
+	other := agenttest.New(t)
+	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: other.Sock}).Get(SessionCookie); err == nil || !strings.Contains(err.Error(), "does not offer the key") {
 		t.Fatalf("other agent: %v", err)
 	}
 	// A tampered check (as if the agent signed differently) is detected.
 	v, _ := s.load()
 	v.Check = "AAAA"
 	s.write(v)
-	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.sock}).Get(SessionCookie); err != ErrAgentChanged {
+	if _, err := (&AgentStore{Dir: dir, KeyID: s.KeyID, Socket: ag.Sock}).Get(SessionCookie); err != ErrAgentChanged {
 		t.Fatalf("changed agent: %v", err)
 	}
 	if err := s.Delete(SessionCookie); err != nil {

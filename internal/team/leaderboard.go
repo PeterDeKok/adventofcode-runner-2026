@@ -42,7 +42,7 @@ func init() {
 		Path:     "<stats repo>/leaderboard/<year>.json",
 		Encoding: "JSON",
 		Schema:   SnapshotSchema,
-		Doc:      "The private leaderboard, normalised from adventofcode.com's JSON by `aoc team poll` and committed by a maintainer. Rewritten (in git history) only when it changes.",
+		Doc:      "The private leaderboard, normalised from adventofcode.com's JSON by the leaderboard poller (a maintainer's daemon with [team] poll, or aoc team poll). Rewritten (in git history) only when it changes.",
 		Example:  Snapshot{Members: []BoardMember{{}}},
 	})
 }

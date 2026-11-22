@@ -58,7 +58,7 @@ type Outcome struct {
 var ErrCancelled = errors.New("run cancelled")
 
 // ErrNoInput means the personal input has not been fetched.
-var ErrNoInput = errors.New("personal input not fetched yet (run `aoc fetch` or `aoc watch`)")
+var ErrNoInput = errors.New("personal input not fetched yet (run `aoc fetch`, or keep the daemon running: aoc daemon start)")
 
 func (r *Runner) progress(format string, args ...any) {
 	if r.Progress != nil {

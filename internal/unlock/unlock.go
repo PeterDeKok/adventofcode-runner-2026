@@ -1,7 +1,7 @@
 // Package unlock fetches puzzle data automatically: a few seconds after each
 // day unlocks it fetches the story and the personal input (once), proposes the
 // story's samples, and re-fetches the story after part 1 is accepted so the
-// part 2 story appears. It runs inside `aoc watch` and, later, `aoc serve`.
+// part 2 story appears. It runs inside the daemon (aoc daemon start, or aoc serve in the foreground).
 package unlock
 
 import (

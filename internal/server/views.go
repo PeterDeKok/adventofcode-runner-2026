@@ -54,6 +54,7 @@ type dayTile struct {
 type readyView struct {
 	Cookie    string          `json:"cookie"` // stored | rejected | missing | off | test | error
 	Store     string          `json:"store"`  // agent | file | none
+	CookieWhy string          `json:"cookie_why,omitempty"`
 	Contact   bool            `json:"contact"`
 	Contract  string          `json:"contract"` // aoc.toml | Makefile | missing
 	Repo      string          `json:"repo"`
@@ -106,9 +107,12 @@ func (s *Server) ready() readyView {
 	rv := readyView{Contact: a.Config.Profile.Contact != "", Executors: map[string]bool{}}
 	// Has never asks the SSH agent: this runs on every dashboard refresh.
 	rv.Store = a.Config.SecretStore()
+	kstate, kwhy, _, _ := s.keeper.snapshot()
 	switch has, err := secrets.Has(a.Secrets, secrets.SessionCookie); {
 	case a.BaseURL != "":
 		rv.Cookie = "test"
+	case kstate == CookieLocked:
+		rv.Cookie, rv.CookieWhy = "locked", kwhy
 	case rv.Store == secrets.KindNone:
 		rv.Cookie = "off"
 	case err != nil:

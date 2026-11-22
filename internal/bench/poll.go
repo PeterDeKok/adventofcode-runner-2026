@@ -20,9 +20,8 @@ const SeenSchema = 1
 // Seen is <data>/bench/seen.json: the commit last seen on each member's repo
 // (commit polling), and when the last scheduled full job was queued.
 type Seen struct {
-	Schema    int               `json:"schema" doc:"format version"`
-	Heads     map[string]string `json:"heads" doc:"member handle -> commit of the repo's default branch when last polled"`
-	LastTimer time.Time         `json:"last_timer,omitzero" doc:"when the last scheduled full job was queued"`
+	Schema int               `json:"schema" doc:"format version"`
+	Heads  map[string]string `json:"heads" doc:"member handle -> commit of the repo's default branch when last polled"`
 }
 
 func init() {
@@ -31,7 +30,7 @@ func init() {
 		Path:     "bench/seen.json",
 		Encoding: "JSON",
 		Schema:   SeenSchema,
-		Doc:      "Commit polling state: the head last seen per member repo, and when the daily full job was last queued.",
+		Doc:      "Commit polling state: the head last seen per member repo.",
 		Example:  Seen{},
 	})
 }
@@ -85,4 +84,46 @@ func PollCommits(ctx context.Context, members []team.Member, seen *Seen, env []s
 		}
 	}
 	return changed, problems
+}
+
+// QueueNewCommits polls the members of the team in the stats checkout for
+// new commits and queues one job per member whose head changed, unless a
+// queued job already covers them. It returns what it queued and what could
+// not be polled.
+func QueueNewCommits(ctx context.Context, q Queue, statsDir, dataDir string, year int, now time.Time, env []string) (queued, problems []string, err error) {
+	f, err := team.ReadFile(statsDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen := LoadSeen(dataDir)
+	changed, problems := PollCommits(ctx, f.Members, &seen, env)
+	pending, _ := q.List(Queued)
+	covered := func(h string) bool {
+		for _, j := range pending {
+			if j.Year == year && len(j.Days) == 0 && (len(j.Members) == 0 || contains(j.Members, h)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, h := range changed {
+		if covered(h) {
+			continue
+		}
+		j, err := q.Add(Job{Created: now, Trigger: TriggerCommit, Year: year, Members: []string{h}})
+		if err != nil {
+			return queued, problems, err
+		}
+		queued = append(queued, h+" ("+j.ID+")")
+	}
+	return queued, problems, seen.Save(dataDir)
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }

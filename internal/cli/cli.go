@@ -45,6 +45,10 @@ type Command struct {
 	Hidden  bool
 	// Sub lists subcommands (e.g. samples confirm); Run is then optional.
 	Sub []*Command
+	// Daemon marks commands that need the session cookie or the daemon's
+	// state (fetch, submit, ...): while a daemon runs for this data dir,
+	// they run inside it (no agent prompt per command); else locally.
+	Daemon bool
 	// Flags declares the command's flags on fs and returns the runner.
 	Flags func(fs *flag.FlagSet, c *Ctx) func(args []string) error
 }
@@ -147,6 +151,11 @@ func Run(ctx context.Context, env Env, args []string) int {
 	if cmd.Flags == nil {
 		printCommandHelp(env.Stderr, cmd, path)
 		return 2
+	}
+	if cmd.Daemon && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" {
+		if code, ok := forward(ctx, env, args); ok {
+			return code
+		}
 	}
 	fs := flag.NewFlagSet(path, flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)

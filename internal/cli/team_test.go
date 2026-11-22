@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,36 +39,30 @@ func TestTeamCommands(t *testing.T) {
 		t.Fatalf("status without access: %d %s", code, out)
 	}
 
-	// The timer: units written to the user's systemd dir, systemctl called.
-	if _, e, code := h.run("team", "timer"); code == 0 || !strings.Contains(e, "fake server") {
-		t.Fatalf("timer against a fake server: %d %s", code, e)
-	}
-	if out, _, code := h.run("team", "timer", "-print"); code != 0 || !strings.Contains(out, "team poll") || !strings.Contains(out, "AOC_DATA_DIR=") {
-		t.Fatalf("timer -print: %d %s", code, out)
-	}
+	// The login service installer: unit written to the user's systemd dir,
+	// systemctl called; removal undoes both.
 	log := filepath.Join(t.TempDir(), "systemctl.log")
 	fake := filepath.Join(t.TempDir(), "systemctl")
 	os.WriteFile(fake, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o755)
 	old := Systemctl
 	Systemctl = fake
 	t.Cleanup(func() { Systemctl = old })
-	delete(h.env, "AOC_BASE_URL")
-	delete(h.env, "AOC_FAKE_NOW")
-	if out, e, code := h.run("team", "timer"); code != 0 || !strings.Contains(out, "installed") {
-		t.Fatalf("timer: %d %s %s", code, out, e)
-	}
-	unit := filepath.Join(h.env["HOME"], ".config", "systemd", "user", "aoc-team-poll.timer")
-	if _, err := os.Stat(unit); err != nil {
+	c := &Ctx{Context: context.Background(), Env: Env{Stdout: io.Discard, Stderr: io.Discard, Getenv: func(k string) string { return h.env[k] }}}
+	if err := InstallUserService(c, "aoc-daemon", "[Service]\nExecStart=/x daemon run\n", false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, e, code := h.run("team", "timer", "-remove"); code != 0 {
-		t.Fatal(e)
+	unit := filepath.Join(h.env["HOME"], ".config", "systemd", "user", "aoc-daemon.service")
+	if b, err := os.ReadFile(unit); err != nil || !strings.Contains(string(b), "daemon run") {
+		t.Fatalf("unit: %q %v", b, err)
+	}
+	if err := InstallUserService(c, "aoc-daemon", "", true, false); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(unit); !os.IsNotExist(err) {
-		t.Fatal("timer unit not removed")
+		t.Fatal("unit not removed")
 	}
 	calls, _ := os.ReadFile(log)
-	if want := "--user daemon-reload\n--user enable --now aoc-team-poll.timer\n--user disable --now aoc-team-poll.timer\n--user daemon-reload\n"; string(calls) != want {
+	if want := "--user daemon-reload\n--user enable aoc-daemon.service\n--user disable aoc-daemon.service\n--user daemon-reload\n"; string(calls) != want {
 		t.Fatalf("systemctl calls:\n%s", calls)
 	}
 }

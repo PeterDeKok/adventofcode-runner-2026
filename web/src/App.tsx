@@ -106,7 +106,7 @@ export function App(props: { token: string }) {
             if (!want || u.current === want) { setUpd(u); setUpdMsg(`now running ${u.current}`); void loadState(); return; }
           } catch { /* still restarting */ }
         }
-        setUpdMsg("the server did not come back; start `aoc serve` again");
+        setUpdMsg("the daemon did not come back; start it again: aoc daemon start");
       }
     } catch (e) {
       setUpdMsg(String(e instanceof Error ? e.message : e));
@@ -296,7 +296,7 @@ export function App(props: { token: string }) {
   }, [busy, cancel, cmd, confirm, curPart, day, days, help, loadTeam, locked, running, runCommand, submit, tab, view]);
 
   if (!props.token) {
-    return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link printed by <code>aoc serve</code>.</p></div>;
+    return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
   }
   if (!state || day === null) {
     return <div className="wrap"><p className={error ? "bad" : "muted"}>{error ?? "loading…"}</p></div>;
@@ -338,6 +338,7 @@ export function App(props: { token: string }) {
             <aside className="aside">
               {view.locked ? (
                 <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
+                  onUnlock={() => { void api.daemonUnlock().then(loadState, loadState); }}
                   onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />
               ) : (
                 <>
@@ -358,6 +359,8 @@ export function App(props: { token: string }) {
         <span>{tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
+          : state.ready.cookie === "locked"
+          ? <span className="bad">cookie locked: nothing is fetched · <button className="link-btn" onClick={() => { void api.daemonUnlock().then(loadState, loadState); }}>[unlock]</button></span>
           : next ? `auto-fetch ${state.auto_fetch ? "on" : "off"}` : "every day unlocked"}</span>
         {running ? (
           <span className="warn running" role="status">

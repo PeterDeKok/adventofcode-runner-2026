@@ -182,7 +182,7 @@ export function Team(props: {
                 <span className="keys">{v.board ? `snapshot ${new Date(v.board.fetched_at).toLocaleString()} · board ${v.board.id}` : ""}</span>
               </div>
               {!v.board && (
-                <div className="empty" style={{ marginBottom: 10 }}>No leaderboard snapshot for {v.year} yet: a maintainer runs <code>aoc team poll</code> (or its timer).</div>
+                <div className="empty" style={{ marginBottom: 10 }}>No leaderboard snapshot for {v.year} yet: a maintainer's daemon polls it (<code>[team] poll</code>), or <code>aoc team poll</code> once.</div>
               )}
               <div className="table-wrap">
                 <table className="runs team-board">

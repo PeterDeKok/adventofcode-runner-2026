@@ -129,32 +129,36 @@ func (s *Server) handleBenchCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"cancelled": true})
 }
 
-// StartBenchWorker works the queue in the background (one at a time; a
-// worker elsewhere, e.g. the timer, keeps the queue and this one notes it).
+// StartBenchWorker asks the daemon's scheduler to work the queue now.
+// Outside a daemon (tests) there is no worker.
 func (s *Server) StartBenchWorker() {
-	s.bench.mu.Lock()
-	if s.bench.running {
-		s.bench.mu.Unlock()
-		return
+	if s.sched != nil && s.ctx != nil {
+		s.sched.RunNow(s.ctx, "bench")
 	}
+}
+
+// workBench works the queue until it is empty (the scheduler's "bench" job:
+// one run at a time).
+func (s *Server) workBench(ctx context.Context) error {
+	if queued, _ := s.App.BenchQueue().List(bench.Queued); len(queued) == 0 {
+		return nil
+	}
+	s.bench.mu.Lock()
 	s.bench.running, s.bench.note, s.bench.log = true, "", nil
 	s.bench.mu.Unlock()
-	go func() {
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		e := s.App.BenchEngine(&s.bench)
-		err := e.Work(ctx, s.App.BenchQueue(), func(bench.Job) { s.events.publish(`{"kind":"bench","day":0}`) })
+	defer func() {
 		s.bench.mu.Lock()
 		s.bench.running = false
-		switch {
-		case errors.Is(err, bench.ErrBusy):
-			s.bench.note = "another benchmark worker (the timer or a terminal) is running; it will pick the job up"
-		case err != nil && ctx.Err() == nil:
-			s.bench.note = "worker stopped: " + err.Error()
-		}
 		s.bench.mu.Unlock()
 		s.events.publish(`{"kind":"bench","day":0}`)
 	}()
+	e := s.App.BenchEngine(&s.bench)
+	err := e.Work(ctx, s.App.BenchQueue(), func(bench.Job) { s.events.publish(`{"kind":"bench","day":0}`) })
+	if errors.Is(err, bench.ErrBusy) {
+		s.bench.mu.Lock()
+		s.bench.note = "another benchmark worker is running; it will pick the job up"
+		s.bench.mu.Unlock()
+		return nil
+	}
+	return err
 }

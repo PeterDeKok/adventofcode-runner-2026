@@ -147,7 +147,7 @@ func TestCommandBarIsTheCLIGrammarOnly(t *testing.T) {
 	if resp.Code == 0 {
 		t.Fatalf("%+v", resp)
 	}
-	for _, line := range []string{"watch", "serve", "dev fake-server"} {
+	for _, line := range []string{"daemon stop", "serve", "dev fake-server", "setup", "import 1 -input x"} {
 		if w := r.do("POST", "/api/command", "127.0.0.1:8026", "", r.s.Token, map[string]string{"line": line}); w.Code != http.StatusBadRequest {
 			t.Errorf("%s allowed from the dashboard: %d", line, w.Code)
 		}

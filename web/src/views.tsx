@@ -99,7 +99,7 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
 export function Story(props: { view: DayView }) {
   const { view } = props;
   if (view.articles.length === 0) {
-    return <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while <code>aoc serve</code> runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>;
+    return <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while the daemon runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>;
   }
   // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
   return (
@@ -308,7 +308,7 @@ export function SubmitCard(props: {
   );
 }
 
-export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: NotificationPermission | "unsupported"; onNotify: () => void }) {
+export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: NotificationPermission | "unsupported"; onNotify: () => void; onUnlock: () => void }) {
   const r = props.ready;
   const ok = (b: boolean, yes: string, no: string) => <span className={b ? "ok" : "warn"}>{b ? yes : no}</span>;
   return (
@@ -318,6 +318,7 @@ export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: No
         <div><span>session cookie</span>{r.cookie === "test" ? <span className="warn">fake (test mode)</span>
           : r.cookie === "rejected" ? <span className="bad">rejected (expired?): aoc cookie set</span>
           : r.cookie === "off" ? <span className="muted">off by choice (no requests)</span>
+          : r.cookie === "locked" ? <span className="bad" title={r.cookie_why}>locked: <button className="link-btn" onClick={props.onUnlock}>[unlock]</button> (approve in your SSH agent)</span>
           : ok(r.cookie === "stored", r.store === "agent" ? "stored (encrypted, SSH agent)" : "stored (file)", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
         <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
         <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>

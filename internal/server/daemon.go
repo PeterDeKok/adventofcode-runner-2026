@@ -1,0 +1,297 @@
+package server
+
+// The daemon is the one long-running aoc process: it holds the session
+// cookie (unlocked once, by an interactive start), owns the gateway, runs
+// every scheduled job (unlock watcher, stats repo sync, leaderboard poll,
+// benchmarks, self-update), serves the dashboard on loopback and a control
+// socket for the CLI. Nothing else holds the cookie or schedules work.
+//
+// Threat model of the cookie in memory: the same as any process that sends
+// a request, for longer. It never leaves the process through the API (the
+// API performs actions, it never returns the cookie); the process is not
+// dumpable (no core files, no ptrace or /proc/<pid>/mem by other processes
+// of the user); the control socket is private to the user and checks the
+// peer's uid. A restart hands the cookie to the daemon's own executable
+// over an inherited pipe (see handOver).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/paths"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
+)
+
+// Cookie states, as the daemon sees them.
+const (
+	CookieUnlocked = "unlocked" // held in memory
+	CookieLocked   = "locked"   // stored, but the SSH agent did not open it (yet)
+	CookieMissing  = "missing"  // the store holds none: aoc cookie set
+	CookieOff      = "off"      // [secrets] store = none
+)
+
+// ErrLocked is what requests get while the cookie is locked.
+var ErrLocked = errors.New("the daemon's session cookie is locked: approve it in your SSH agent with `aoc daemon unlock` (or the dashboard)")
+
+// keeper holds the cookie for the gateway (a secrets.Secrets).
+type keeper struct {
+	mu    sync.Mutex
+	value string
+	state string
+	why   string // last unlock failure
+	store string
+	at    time.Time
+}
+
+func (k *keeper) Get(name string) (string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if name != secrets.SessionCookie {
+		return "", secrets.ErrNotFound
+	}
+	switch k.state {
+	case CookieUnlocked:
+		return k.value, nil
+	case CookieOff:
+		return "", secrets.ErrDisabled
+	case CookieLocked:
+		return "", ErrLocked
+	}
+	return "", secrets.ErrNotFound
+}
+
+func (k *keeper) Has(name string) (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return name == secrets.SessionCookie && (k.state == CookieUnlocked || k.state == CookieLocked), nil
+}
+
+func (k *keeper) Set(string, string) error {
+	return errors.New("the daemon keeps the cookie; use aoc cookie set")
+}
+func (k *keeper) Delete(string) error {
+	return errors.New("the daemon keeps the cookie; use aoc cookie delete")
+}
+
+func (k *keeper) set(state, value, why string) {
+	k.mu.Lock()
+	k.state, k.value, k.why, k.at = state, value, why, time.Now()
+	k.mu.Unlock()
+}
+
+// State reports the cookie state and the last failure.
+func (k *keeper) snapshot() (state, why, store string, at time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.state, k.why, k.store, k.at
+}
+
+// Unlock (re)reads the cookie from the configured store: a file read, or
+// for the agent store one signature request (the person approves it).
+func (s *Server) Unlock() string {
+	a := s.App
+	if a.BaseURL != "" { // the fake server takes the test cookie
+		s.keeper.set(CookieUnlocked, "", "")
+		return CookieUnlocked
+	}
+	s.keeper.mu.Lock()
+	s.keeper.store = a.Config.SecretStore()
+	s.keeper.mu.Unlock()
+	st := app.OpenSecrets(a.Config, a.Getenv)
+	if a.Config.SecretStore() == secrets.KindNone {
+		s.keeper.set(CookieOff, "", "")
+		return CookieOff
+	}
+	if has, err := secrets.Has(st, secrets.SessionCookie); err != nil || !has {
+		why := ""
+		if err != nil {
+			why = err.Error()
+		}
+		s.keeper.set(CookieMissing, "", why)
+		return CookieMissing
+	}
+	v, err := st.Get(secrets.SessionCookie)
+	if err != nil {
+		s.keeper.set(CookieLocked, "", err.Error())
+		a.Log.Warn("session cookie locked", "err", err)
+		return CookieLocked
+	}
+	s.keeper.set(CookieUnlocked, v, "")
+	a.Cache().ClearAuth() // a fresh unlock resumes fetching paused on a rejection
+	return CookieUnlocked
+}
+
+// ---- control socket ---------------------------------------------------------
+
+type trustedKey struct{}
+
+// isTrusted reports whether a request came over the control socket from
+// this user.
+func isTrusted(r *http.Request) bool { v, _ := r.Context().Value(trustedKey{}).(bool); return v }
+
+// ListenControl opens the control socket (removing a stale one) in a
+// directory private to the user.
+func ListenControl(path string) (net.Listener, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// The directory must be ours alone: another user could otherwise have
+	// created it (under /tmp) and catch the socket.
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() || !ownedByUs(st) {
+		return nil, fmt.Errorf("%s is not a directory owned by you; refusing to put the daemon's socket there", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c.Close()
+		return nil, fmt.Errorf("a daemon is already running (%s)", path)
+	}
+	os.Remove(path) // stale
+	old := syscall.Umask(0o177)
+	ln, err := net.Listen("unix", path)
+	syscall.Umask(old)
+	return ln, err
+}
+
+// controlServer serves the API on the control socket: requests from
+// processes of this user skip the session token (the socket is private and
+// the peer's uid is checked); anything else is refused.
+func (s *Server) controlServer() *http.Server {
+	return &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, trustedKey{}, peerIsUs(c))
+		},
+	}
+}
+
+// ---- daemon API -------------------------------------------------------------
+
+// DaemonStatus is GET /api/daemon.
+type DaemonStatus struct {
+	PID       int        `json:"pid"`
+	Version   string     `json:"version"`
+	Started   time.Time  `json:"started"`
+	Store     string     `json:"store"`
+	Cookie    string     `json:"cookie"`
+	CookieWhy string     `json:"cookie_why,omitempty"`
+	Dashboard string     `json:"dashboard"`
+	Jobs      []JobState `json:"jobs"`
+}
+
+func (s *Server) daemonStatus() DaemonStatus {
+	st, why, store, _ := s.keeper.snapshot()
+	return DaemonStatus{PID: os.Getpid(), Version: version.String(), Started: s.started, Store: store, Cookie: st, CookieWhy: why,
+		Dashboard: s.DashboardURL, Jobs: s.sched.states()}
+}
+
+func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.daemonStatus()) }
+
+func (s *Server) handleDaemonUnlock(w http.ResponseWriter, r *http.Request) {
+	s.Unlock()
+	s.events.publish(`{"kind":"change","day":0}`)
+	writeJSON(w, s.daemonStatus())
+}
+
+func (s *Server) handleDaemonStop(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]bool{"stopping": true})
+	if s.stop != nil {
+		go func() { time.Sleep(100 * time.Millisecond); s.stop() }()
+	}
+}
+
+func (s *Server) handleDaemonRestart(w http.ResponseWriter, r *http.Request) {
+	if s.ReExec == nil {
+		apiError(w, http.StatusConflict, errors.New("this daemon cannot restart in place"))
+		return
+	}
+	writeJSON(w, map[string]bool{"restarting": true})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		if err := s.ReExec(s.Token); err != nil {
+			s.App.Log.Error("restart", "err", err)
+		}
+	}()
+}
+
+// ---- hand-over on restart -----------------------------------------------------
+
+// HandOverEnv names the inherited descriptor carrying the cookie to the
+// restarted daemon. Only the number travels in the environment.
+const HandOverEnv = "AOC_DAEMON_HANDOVER_FD"
+
+// handOver prepares an exec of the daemon's own executable: the unlocked
+// cookie goes into a pipe whose read end the new process inherits. It
+// returns the environment addition, or nil when there is nothing to hand
+// over.
+func (s *Server) handOver() ([]string, error) {
+	st, _, _, _ := s.keeper.snapshot()
+	if st != CookieUnlocked || s.App.BaseURL != "" {
+		return nil, nil
+	}
+	v, _ := s.keeper.Get(secrets.SessionCookie)
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(w, v); err != nil {
+		r.Close()
+		w.Close()
+		return nil, err
+	}
+	w.Close()
+	fd := int(r.Fd())
+	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_SETFD, 0); e != 0 { // keep it across exec
+		r.Close()
+		return nil, e
+	}
+	return []string{HandOverEnv + "=" + strconv.Itoa(fd)}, nil
+}
+
+// takeHandOver reads a cookie handed over by the previous daemon, if any.
+func takeHandOver() (string, bool) {
+	n, err := strconv.Atoi(os.Getenv(HandOverEnv))
+	os.Unsetenv(HandOverEnv)
+	if err != nil || n < 3 {
+		return "", false
+	}
+	f := os.NewFile(uintptr(n), "handover")
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil || len(b) == 0 {
+		return "", false
+	}
+	return string(b), true
+}
+
+// controlSocket is this data dir's control socket path.
+func controlSocket(a *app.App) string { return paths.DaemonSocket(a.DataDir(), a.Getenv) }
+
+func writeLine(w io.Writer, v any) {
+	b, _ := json.Marshal(v)
+	w.Write(append(b, '\n'))
+}
+
+func ownedByUs(st os.FileInfo) bool {
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	return ok && int(sys.Uid) == os.Getuid()
+}

@@ -48,8 +48,8 @@ Release builds: see [RELEASING.md](RELEASING.md).
 
 ### Updates
 
-Binaries installed from a GitHub release keep themselves up to date. `aoc serve`
-and `aoc watch` check GitHub at most once a day. They install a new release
+Binaries installed from a GitHub release keep themselves up to date. The
+daemon checks GitHub at most once a day. They install a new release
 only when all of these hold:
 
 - its `SHA256SUMS` is signed by a key built into your binary;
@@ -57,7 +57,7 @@ only when all of these hold:
 - nothing is running;
 - the time is outside every quiet window.
 
-A running `aoc serve` then offers a restart in the dashboard.
+The daemon then offers a restart in the dashboard (or `aoc daemon restart`).
 
 Major versions, and a version you rolled back from, wait for `aoc update`.
 Other commands never contact GitHub; they mention a newer release when one is
@@ -81,10 +81,39 @@ note = "solving with the team"
 
 Binaries built from source never replace themselves: `git pull && make install`.
 
+## The daemon
+
+One background process does everything that runs by itself or needs the session
+cookie: it fetches each day's story and input a few seconds after unlock, syncs
+the team's stats repo, runs the jobs your profile asks for (leaderboard poller,
+benchmarks), checks for updates, and serves the dashboard on
+http://127.0.0.1:8026/. It is the only process that holds the cookie.
+
+```sh
+aoc daemon start         # in the background; the agent store asks for approval now
+aoc daemon status        # cookie state (unlocked / locked / none), dashboard, jobs
+aoc daemon unlock        # read the cookie again (after aoc cookie set, or a refused approval)
+aoc daemon restart       # after make install: same address, cookie handed over
+aoc daemon stop          # forgets the cookie
+aoc daemon enable        # start at login (systemd user service); aoc setup offers it
+aoc serve                # the daemon in the foreground
+```
+
+While it runs, commands that need the cookie (`fetch`, `submit`, `leaderboard`,
+`cookie check`, `team poll`, `bench run`) run inside it: no approval per
+command. Without it they run on their own (the agent store then asks each
+time).
+
+Where the cookie lives is your choice in `aoc setup`: `agent` (encrypted; the
+key comes from your SSH agent, which approves once per daemon start), `file`
+(plain text readable by you alone) or `none` (no cookie, no requests). The
+daemon keeps it in memory only, never hands it out over its API, cannot be
+core-dumped or attached to by your other processes, and on `restart` passes it
+to its own new executable through an inherited descriptor.
+
 ## Use
 
 ```sh
-aoc watch                # fetch each day's story + input a few seconds after unlock
 aoc status               # every day: locked/countdown, story, input, samples, stars
 aoc fetch 3              # fetch day 3 now (refuses before unlock; cached forever)
 aoc story 3              # print the story from the local cache
@@ -137,14 +166,14 @@ described in `aoc formats`.
 
 ```sh
 make release             # builds the dashboard into the binary (Node needed only here)
-aoc serve                # http://127.0.0.1:8026/ — Mine view, auto-fetch while open
+aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
 `s` submit, `c` confirm sample, `j`/`k` runs, `?` help, `:` command bar (the
 same grammar as the CLI, no shell). Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or
-`ctrl-c` cancels it (killing the solution). `aoc serve` listens on loopback only,
+`ctrl-c` cancels it (killing the solution). The dashboard listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
 
@@ -170,7 +199,8 @@ later, `bench/` results. Members only read it, with their own git credentials:
 [team]
 repo = "git@github.com:<org>/<stats-repo>.git"
 # branch = "main"   # default: the remote's default branch
-# sync = "10m"      # how often aoc serve syncs; "off" for on demand
+# sync = "10m"      # how often the daemon syncs; "off" for on demand
+# poll = true       # maintainers: the daemon snapshots the leaderboard
 ```
 
 ```sh
@@ -178,33 +208,27 @@ aoc team sync            # fetch the stats repo (git, no prompts)
 aoc team status          # what is held locally, no network
 ```
 
-`aoc serve` syncs in the background and shows it under `[Team]` (`v`
+The daemon syncs in the background; the dashboard shows it under `[Team]` (`v`
 switches views, `r` syncs). Missing data is shown as missing: no snapshot yet,
 a member without an AoC id, a member not on the leaderboard. Without access the
 view says so and keeps the last synced data; the Mine view never depends on it.
 
-Maintainers run the leaderboard poller. It fetches the private leaderboard
-through the gateway (at most every 15 minutes), and commits and pushes the
-snapshot only when it changed. Its commits are deliberately unsigned and touch
-only the snapshot file:
-
-```sh
-aoc team poll            # once
-aoc team timer           # systemd user timer: every 15 min in December, daily otherwise
-aoc team timer -remove
-```
-
-The poller needs only the profile, the session cookie and git push access, so
-it can run elsewhere (CI) with `AOC_CONFIG_DIR` / `AOC_DATA_DIR` pointing at
-them.
+Maintainers run the leaderboard poller: with `poll = true`, their daemon
+fetches the private leaderboard through the gateway (every 15 minutes in
+December, daily otherwise) and commits and pushes the snapshot only when it
+changed. Its commits are deliberately unsigned and touch only the snapshot
+file. `aoc team poll` does one poll now.
 
 ### Benchmarks (maintainers, on the benchmark machine)
 
 ```sh
-aoc bench run [-member a,b] [-day 1,2] [-force]   # queue a job and run it now
+aoc bench run [-member a,b] [-day 1,2] [-force]   # queue a job (the daemon works it)
 aoc bench jobs                                    # queued, running, done
-aoc bench timer                                   # every 30 min: new commits, plus a full job daily
 ```
+
+With `[bench] schedule = true` the daemon also queues jobs by itself: for
+members' new commits (polled every 30 minutes) and a full job daily; the
+dashboard's Team view queues and follows jobs too.
 
 Every member's code (`repo` in `team.toml`) runs in VMs only, against every
 input on this machine with a proven answer: a qualifying run, then 2 warmups
@@ -235,7 +259,7 @@ Requires Go 1.27; Node 24 only to build the dashboard (`make web`, `make web-tes
 ```sh
 bin/aoc dev fake-server -now 2026-12-01T04:59:50Z      # prints the env to use
 AOC_BASE_URL=http://127.0.0.1:8099 AOC_FAKE_NOW=... \
-AOC_DATA_DIR=/tmp/aoc-dev AOC_CONFIG_DIR=/tmp/aoc-dev-cfg bin/aoc watch
+AOC_DATA_DIR=/tmp/aoc-dev AOC_CONFIG_DIR=/tmp/aoc-dev-cfg bin/aoc serve
 ```
 
 `AOC_BASE_URL` puts the gateway in test mode: it then talks only to loopback
@@ -266,6 +290,6 @@ skip without it; never commit real pages.
 | `internal/executor` | native executor (VM executor later) |
 | `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
 | `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal |
-| `internal/server` | `aoc serve`: API, security checks, command bar, SSE |
+| `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |
 | `internal/cli` | the command grammar, shared with the dashboard's command bar |

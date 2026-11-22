@@ -4,31 +4,22 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 )
-
-// BenchTimerName is the systemd user unit of the benchmark timer.
-const BenchTimerName = "aoc-bench"
-
-// fullJobEvery is how often `bench tick` queues a full scheduled job.
-const fullJobEvery = 24 * time.Hour
 
 func init() {
 	register(&Command{
 		Name: "bench", Summary: "maintainers: benchmark teammates' code in VMs and push the results to the stats repo",
-		Usage: "run|jobs|poll|tick|timer",
+		Usage: "run|jobs",
 		Sub: []*Command{
 			{
 				Name: "run", Summary: "queue a benchmark job and work the queue now (entries with results are skipped)",
-				Usage: "[-year Y] [-member a,b] [-day 1,2] [-force] [-no-push]",
+				Daemon: true,
+				Usage:  "[-year Y] [-member a,b] [-day 1,2] [-force] [-no-push]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					members := fs.String("member", "", "only these member handles, comma-separated")
 					days := fs.String("day", "", "only these days, comma-separated")
@@ -93,66 +84,6 @@ func init() {
 					}
 				},
 			},
-			{
-				Name: "poll", Summary: "queue a job for each member whose repo has new commits",
-				Usage: "[-year Y]",
-				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					return func(args []string) error {
-						a, year, err := benchApp(c)
-						if err != nil {
-							return err
-						}
-						_, err = benchPoll(c, a, year)
-						return err
-					}
-				},
-			},
-			{
-				Name: "tick", Summary: "what the timer runs: poll for new commits, queue the daily full job when due, work the queue",
-				Usage: "[-year Y]",
-				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					return func(args []string) error {
-						a, year, err := benchApp(c)
-						if err != nil {
-							return err
-						}
-						seen := bench.LoadSeen(a.DataDir())
-						if now := a.Clock.Now(); now.Sub(seen.LastTimer) >= fullJobEvery {
-							j, err := a.BenchQueue().Add(bench.Job{Created: now, Trigger: bench.TriggerTimer, Year: year})
-							if err != nil {
-								return err
-							}
-							seen.LastTimer = now
-							if err := seen.Save(a.DataDir()); err != nil {
-								return err
-							}
-							c.Printf("queued %s\n", j)
-						}
-						// Poll after queuing the full job, so it covers new commits.
-						if _, err := benchPoll(c, a, year); err != nil {
-							return err
-						}
-						return benchWork(c, a)
-					}
-				},
-			},
-			{
-				Name: "timer", Summary: "install the benchmark timer (a systemd user timer running `aoc bench tick` every 30 minutes)",
-				Usage: "[-remove] [-print]",
-				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					remove := fs.Bool("remove", false, "disable and remove the timer")
-					show := fs.Bool("print", false, "print the units instead of installing them")
-					return func(args []string) error {
-						return installTimer(c, *remove, *show, "every 30 minutes: new commits, plus a full job daily", func(exe string, env map[string]string) team.Unit {
-							return team.Unit{
-								Name: BenchTimerName, Description: "aoc: benchmark teammates' code (queued jobs, new commits, daily full job)",
-								TimerDescription: "aoc: benchmark tick every 30 minutes",
-								Exe:              exe, Args: "bench tick", Env: env, Calendars: []string{"*:05/30:00"},
-							}
-						})
-					}
-				},
-			},
 		},
 	})
 }
@@ -169,7 +100,16 @@ func benchApp(c *Ctx) (*app.App, int, error) {
 	return a, year, nil
 }
 
+// DaemonKick, set inside the daemon, hands a job to its scheduler (e.g.
+// "bench" after a job was queued) instead of working it in the command.
+var DaemonKick func(job string)
+
 func benchWork(c *Ctx, a *app.App) error {
+	if DaemonKick != nil {
+		DaemonKick("bench")
+		c.Printf("the daemon works the queue now; follow it with aoc bench jobs or the dashboard\n")
+		return nil
+	}
 	e := a.BenchEngine(c.Stderr)
 	err := e.Work(c, a.BenchQueue(), func(j bench.Job) {
 		switch {
@@ -214,45 +154,4 @@ func printJobResult(c *Ctx, j bench.Job) {
 	case s.Commit != "":
 		c.Printf("    results committed locally (%s), not pushed\n", short(s.Commit))
 	}
-}
-
-// benchPoll queues one commit job per member whose repo changed.
-func benchPoll(c *Ctx, a *app.App, year int) (bench.Seen, error) {
-	st := a.Team()
-	if _, err := st.Sync(c); err != nil {
-		return bench.Seen{}, fmt.Errorf("stats repo: %w", err)
-	}
-	f, err := team.ReadFile(st.Dir())
-	if err != nil {
-		return bench.Seen{}, err
-	}
-	seen := bench.LoadSeen(a.DataDir())
-	changed, problems := bench.PollCommits(c, f.Members, &seen, a.GitEnv)
-	for _, p := range problems {
-		c.Printf("poll: %s\n", p)
-	}
-	queued, _ := a.BenchQueue().List(bench.Queued)
-	covered := func(h string) bool {
-		for _, j := range queued {
-			if j.Year == year && (len(j.Days) == 0) && (len(j.Members) == 0 || slices.Contains(j.Members, h)) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, h := range changed {
-		if covered(h) {
-			c.Printf("new commits from %s: a queued job already covers them\n", h)
-			continue
-		}
-		j, err := a.BenchQueue().Add(bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerCommit, Year: year, Members: []string{h}})
-		if err != nil {
-			return seen, err
-		}
-		c.Printf("new commits from %s: queued %s\n", h, j.ID)
-	}
-	if len(changed) == 0 {
-		c.Printf("no new commits (%s members polled)\n", strconv.Itoa(len(f.Members)))
-	}
-	return seen, seen.Save(a.DataDir())
 }

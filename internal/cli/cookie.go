@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
@@ -101,6 +102,14 @@ func storeCookie(c *Ctx, a *app.App, v string) error {
 		where = "encrypted in " + a.Config.SecretsDir() + "/vault.json (key from your SSH agent)"
 	}
 	c.Printf("  -> stored %s; %d characters, ends ...%s\n", where, len(v), v[len(v)-4:])
+	// A running daemon reads it again (one agent approval for the agent store).
+	if ok, err := DaemonCall(c.Getenv, "POST", "/api/daemon/unlock", nil, nil, 3*time.Minute); ok {
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "  -> the daemon could not read it: %v\n", err)
+		} else {
+			c.Printf("  -> the running daemon uses it now\n")
+		}
+	}
 	return nil
 }
 

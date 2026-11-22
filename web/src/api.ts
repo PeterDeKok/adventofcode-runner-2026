@@ -6,7 +6,8 @@ export interface DayTile {
   story_parts: number; input: boolean; best_wall_ns?: number;
 }
 export interface Ready {
-  cookie: "stored" | "rejected" | "missing" | "off" | "test" | "error"; store: "agent" | "file" | "none"; contact: boolean;
+  cookie: "stored" | "rejected" | "missing" | "off" | "locked" | "test" | "error"; store: "agent" | "file" | "none";
+  cookie_why?: string; contact: boolean;
   contract: string; repo: string; executors: Record<string, boolean>;
 }
 export interface State {
@@ -145,6 +146,7 @@ export class Api {
   updateApply(major: boolean): Promise<UpdateInfo> {
     return this.call("/api/update/apply", { method: "POST", body: JSON.stringify({ major }) });
   }
+  daemonUnlock(): Promise<unknown> { return this.call("/api/daemon/unlock", { method: "POST" }); }
   restart(): Promise<{ restarting: boolean }> { return this.call("/api/restart", { method: "POST" }); }
   team(): Promise<TeamView> { return this.call(`/api/team${this.q()}`); }
   teamSync(): Promise<TeamView> { return this.call(`/api/team/sync${this.q()}`, { method: "POST" }); }

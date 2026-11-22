@@ -55,6 +55,12 @@ type Server struct {
 	team     teamSyncer
 	bench    benchRunner
 	ctx      context.Context // the serve context (nil in tests)
+
+	keeper keeper     // the session cookie (daemon)
+	sched  *scheduler // scheduled jobs (daemon; nil in tests)
+	stop   func()     // ends the daemon
+	// DashboardURL is where the dashboard listens ("" until it does).
+	DashboardURL string
 }
 
 // New returns a server with a fresh session token.
@@ -84,6 +90,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
 	api.HandleFunc("POST /api/restart", s.handleRestart)
+	api.HandleFunc("GET /api/daemon", s.handleDaemon)
+	api.HandleFunc("POST /api/daemon/unlock", s.handleDaemonUnlock)
+	api.HandleFunc("POST /api/daemon/stop", s.handleDaemonStop)
+	api.HandleFunc("POST /api/daemon/restart", s.handleDaemonRestart)
 	api.HandleFunc("GET /api/team", s.handleTeam)
 	api.HandleFunc("GET /api/bench", s.handleBench)
 	api.HandleFunc("POST /api/bench/jobs", s.handleBenchJob)
@@ -114,7 +124,7 @@ func LoopbackHost(hostport string) bool {
 
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !LoopbackHost(r.Host) {
+		if !isTrusted(r) && !LoopbackHost(r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -128,6 +138,10 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 
 func (s *Server) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isTrusted(r) { // the control socket: this user's processes only
+			next.ServeHTTP(w, r)
+			return
+		}
 		if o := r.Header.Get("Origin"); o != "" {
 			// A same-origin request from our page carries our own origin.
 			if host := strings.TrimPrefix(strings.TrimPrefix(o, "http://"), "https://"); host != r.Host {
@@ -215,17 +229,13 @@ func (s *Server) year(r *http.Request) int {
 
 // Commands the dashboard may not run: they block or need a terminal.
 var notFromDashboard = map[string]string{
-	"watch":       "auto-fetch already runs inside `aoc serve`",
-	"serve":       "already serving",
+	"serve":       "the daemon is already running",
+	"daemon":      "manage the daemon from a terminal",
 	"dev":         "developer tools are CLI-only",
 	"setup":       "it asks questions and writes the profile; run it in a terminal",
 	"import":      "it reads files from your disk; run it in a terminal",
 	"samples add": "it reads a file from your disk; run it in a terminal",
 	// Two-word keys refuse one subcommand.
-	"team timer":  "it installs systemd units; run it in a terminal",
-	"bench run":   "benchmark jobs take long; run it in a terminal or use the timer",
-	"bench tick":  "benchmark jobs take long; run it in a terminal or use the timer",
-	"bench timer": "it installs systemd units; run it in a terminal",
 }
 
 // refused returns why args may not run from the dashboard.
@@ -240,8 +250,9 @@ func refused(args []string) (string, string, bool) {
 }
 
 type commandRequest struct {
-	Line    string `json:"line"`
-	Confirm string `json:"confirm,omitempty"` // nonce from a previous confirm response
+	Line    string   `json:"line"`
+	Args    []string `json:"args,omitempty"`    // instead of Line (the CLI forwarding a command)
+	Confirm string   `json:"confirm,omitempty"` // nonce from a previous confirm response
 }
 
 type commandResponse struct {
@@ -270,10 +281,13 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	args, err := cli.Split(req.Line)
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
+	args := req.Args
+	if args == nil {
+		var err error
+		if args, err = cli.Split(req.Line); err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	if len(args) == 0 {
 		apiError(w, http.StatusBadRequest, errors.New("empty command"))

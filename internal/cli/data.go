@@ -6,9 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -18,7 +16,6 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 )
 
 func init() {
@@ -31,7 +28,8 @@ func init() {
 	})
 	register(&Command{
 		Name: "fetch", Summary: "fetch a day's story and input now (only once unlocked; cached forever)",
-		Usage: "[-year Y] DAY",
+		Daemon: true,
+		Usage:  "[-year Y] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			return func(args []string) error {
@@ -55,38 +53,6 @@ func init() {
 		},
 	})
 	register(&Command{
-		Name: "watch", Summary: "fetch each day's story and input automatically a few seconds after unlock",
-		Usage: "[-year Y]",
-		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-			return func(args []string) error {
-				year, err := c.Year()
-				if err != nil {
-					return err
-				}
-				a, _ := c.App()
-				w, err := a.Watcher(year)
-				if err != nil {
-					return err
-				}
-				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
-				defer stop()
-				gw, _ := a.Gateway()
-				mode := "live"
-				if gw.TestMode() {
-					mode = "test mode → " + gw.BaseURL()
-				}
-				c.Printf("watching %d (%s); Ctrl-C to stop\n", year, mode)
-				go AutoUpdate(ctx, c, a, gw.Busy, func(st update.State) {
-					c.Printf("installed aoc %s; restart `aoc watch` to use it\n", st.AppliedTo)
-				})
-				if err := w.Run(ctx); err != nil && ctx.Err() == nil {
-					return err
-				}
-				return nil
-			}
-		},
-	})
-	register(&Command{
 		Name: "story", Summary: "print a day's story (part 2 once unlocked) from the local cache",
 		Usage: "[-year Y] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
@@ -102,7 +68,7 @@ func init() {
 					return err
 				}
 				if !ok {
-					return fmt.Errorf("day %d not fetched yet (run `aoc fetch %d` or `aoc watch`)", d, d)
+					return fmt.Errorf("day %d not fetched yet (run `aoc fetch %d`, or keep the daemon running: aoc daemon start)", d, d)
 				}
 				c.Printf("%s", puzzle.Parse(page.BodyBytes).StoryText())
 				return nil
@@ -301,6 +267,7 @@ func init() {
 			},
 			{
 				Name: "check", Summary: "check the stored cookie with one request to adventofcode.com (your previous event's day 1 input)",
+				Daemon: true,
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					return func(args []string) error {
 						a, err := c.App()
@@ -455,6 +422,7 @@ func status(c *Ctx) error {
 	if n == 0 {
 		return fmt.Errorf("no puzzle days configured for %d", year)
 	}
+	printDaemonLine(c)
 	now := a.Clock.Now()
 	subs, issues, err := a.Submissions.Read(year)
 	if err != nil {

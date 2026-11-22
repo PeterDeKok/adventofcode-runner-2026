@@ -14,6 +14,7 @@ import (
 func init() {
 	register(&Command{
 		Name:    "leaderboard",
+		Daemon:  true,
 		Summary: "show a private leaderboard (fetched through the gateway at most every 15 minutes; the raw JSON is kept)",
 		Usage:   "[-year Y] [-id N] [-cached] [-all]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {

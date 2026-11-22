@@ -1,0 +1,266 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets/agenttest"
+)
+
+func testDaemonEnv(t *testing.T, extra map[string]string) map[string]string {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "cfg")
+	os.MkdirAll(cfg, 0o700)
+	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n[gateway]\nmin_interval = \"0s\"\n"), 0o600)
+	env := map[string]string{
+		"AOC_DATA_DIR": filepath.Join(dir, "data"), "AOC_CONFIG_DIR": cfg, "HOME": dir,
+		"XDG_RUNTIME_DIR": t.TempDir(),
+	}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return env
+}
+
+func runCLI(env map[string]string, args ...string) (string, string, int) {
+	var out, errb bytes.Buffer
+	code := cli.Run(context.Background(), cli.Env{Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return env[k] }}, args)
+	return out.String(), errb.String(), code
+}
+
+// The daemon holds the gateway: CLI commands that need it run inside the
+// daemon (here proven by the CLI's own view pointing at a dead server), the
+// daemon reports its state, and stops on request.
+func TestDaemonRunsCLICommands(t *testing.T) {
+	start := calendar.Unlock(2026, 2).Add(time.Minute)
+	off, anchored, _ := clock.ParseFakeNow(start.Format(time.RFC3339))
+	fake := fakeaoc.New(2026, 12, off)
+	ts := httptest.NewServer(fake)
+	t.Cleanup(ts.Close)
+	env := testDaemonEnv(t, map[string]string{"AOC_BASE_URL": ts.URL, "AOC_FAKE_NOW": anchored})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	var dout, derr bytes.Buffer
+	go func() {
+		done <- cli.Run(ctx, cli.Env{Stdout: &dout, Stderr: &derr, Getenv: func(k string) string { return env[k] }},
+			[]string{"daemon", "run", "-addr", "127.0.0.1:0", "-no-fetch"})
+	}()
+	var st DaemonStatus
+	for i := 0; ; i++ {
+		if ok, err := cli.DaemonCall(func(k string) string { return env[k] }, "GET", "/api/daemon", nil, &st, time.Second); ok && err == nil {
+			break
+		}
+		if i > 100 {
+			t.Fatalf("daemon did not start: %s %s", dout.String(), derr.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st.Cookie != CookieUnlocked || st.PID != os.Getpid() || !strings.HasPrefix(st.Dashboard, "http://127.0.0.1:") {
+		t.Fatalf("status: %+v", st)
+	}
+
+	// The CLI's own view cannot reach AoC; the daemon can.
+	cliEnv := map[string]string{}
+	for k, v := range env {
+		cliEnv[k] = v
+	}
+	cliEnv["AOC_BASE_URL"] = "http://127.0.0.1:1"
+	if out, e, code := runCLI(cliEnv, "fetch", "2"); code != 0 || !strings.Contains(out, "story fetched") {
+		t.Fatalf("forwarded fetch: %d %s %s", code, out, e)
+	}
+	if len(fake.Requests()) == 0 {
+		t.Fatal("the daemon did not fetch")
+	}
+	cliEnv["AOC_NO_DAEMON"] = "1"
+	if _, _, code := runCLI(cliEnv, "fetch", "3"); code == 0 {
+		t.Fatal("a local fetch against a dead server succeeded: the forwarding proves nothing")
+	}
+	if out, _, _ := runCLI(env, "daemon", "status"); !strings.Contains(out, "cookie:    unlocked") {
+		t.Fatalf("status: %s", out)
+	}
+	// A second daemon for the same data dir refuses to start.
+	if _, e, code := runCLI(env, "daemon", "run", "-addr", "127.0.0.1:0"); code == 0 || !strings.Contains(e, "already running") {
+		t.Fatalf("second daemon: %d %s", code, e)
+	}
+	if _, _, code := runCLI(env, "daemon", "stop"); code != 0 {
+		t.Fatal("stop")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the daemon did not stop")
+	}
+	if out, _, _ := runCLI(env, "daemon", "status"); !strings.Contains(out, "not running") {
+		t.Fatalf("after stop: %s", out)
+	}
+}
+
+// With the agent store, a refused approval leaves the daemon running but
+// locked (requests are refused with the reason); unlock retries.
+func TestDaemonLockedThenUnlocked(t *testing.T) {
+	ag := agenttest.New(t)
+	fp := secrets.Fingerprint(ag.Blob())
+	env := testDaemonEnv(t, map[string]string{"SSH_AUTH_SOCK": ag.Sock})
+	prof := filepath.Join(env["AOC_CONFIG_DIR"], "profile.toml")
+	b, _ := os.ReadFile(prof)
+	os.WriteFile(prof, append(b, []byte("[secrets]\nstore = \"agent\"\nagent_key = \""+fp+"\"\n")...), 0o600)
+	vault := &secrets.AgentStore{Dir: filepath.Join(env["AOC_CONFIG_DIR"], "secrets"), KeyID: fp, Socket: ag.Sock}
+	if err := vault.Set(secrets.SessionCookie, "53616c7465645f5f"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(a, 2026, static)
+	ag.Refuse.Store(true)
+	if st := s.Unlock(); st != CookieLocked {
+		t.Fatalf("refused approval: %s", st)
+	}
+	if _, err := s.keeper.Get(secrets.SessionCookie); err != ErrLocked {
+		t.Fatalf("locked get: %v", err)
+	}
+	if has, _ := s.keeper.Has(secrets.SessionCookie); !has {
+		t.Fatal("a locked cookie is still a stored cookie")
+	}
+	st := s.daemonStatus()
+	if st.Cookie != CookieLocked || !strings.Contains(st.CookieWhy, "refused") || st.Store != "agent" {
+		t.Fatalf("status: %+v", st)
+	}
+	ag.Refuse.Store(false)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/daemon/unlock", nil)
+	req.Host = "127.0.0.1:8026"
+	req.Header.Set("X-AOC-Token", s.Token)
+	s.Handler().ServeHTTP(w, req)
+	if v, err := s.keeper.Get(secrets.SessionCookie); err != nil || v != "53616c7465645f5f" || !strings.Contains(w.Body.String(), `"cookie":"unlocked"`) {
+		t.Fatalf("after unlock: %q %v %s", v, err, w.Body.String())
+	}
+}
+
+// A restart hands the cookie over through an inherited descriptor; nothing
+// else carries it.
+func TestHandOver(t *testing.T) {
+	env := testDaemonEnv(t, nil)
+	a, _ := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
+	s := New(a, 2026, static)
+	s.keeper.set(CookieUnlocked, "53616c7465645f5f", "")
+	extra, err := s.handOver()
+	if err != nil || len(extra) != 1 || !strings.HasPrefix(extra[0], HandOverEnv+"=") {
+		t.Fatalf("%q %v", extra, err)
+	}
+	if strings.Contains(extra[0], "5361") {
+		t.Fatal("the cookie is in the environment")
+	}
+	t.Setenv(HandOverEnv, strings.TrimPrefix(extra[0], HandOverEnv+"="))
+	if v, ok := takeHandOver(); !ok || v != "53616c7465645f5f" {
+		t.Fatalf("taken: %q %v", v, ok)
+	}
+	if os.Getenv(HandOverEnv) != "" {
+		t.Fatal("the variable stays set")
+	}
+	// Nothing to hand over while locked.
+	s.keeper.set(CookieLocked, "", "refused")
+	if extra, _ := s.handOver(); extra != nil {
+		t.Fatalf("handed over a locked cookie: %q", extra)
+	}
+}
+
+// Jobs run when due, survive a restart (the last run is kept), and catch
+// up on what was missed.
+func TestSchedulerCatchesUp(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC))
+	var runs atomic.Int32
+	job := Job{Name: "j", Every: func(time.Time) time.Duration { return time.Hour }, Run: func(context.Context) error { runs.Add(1); return nil }}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := newScheduler(dir, clk)
+	s.add(job)
+	go s.loop(ctx, time.Minute)
+	waitFor(t, func() bool { return runs.Load() == 1 && !s.states()[0].Running })
+	clk.Advance(30 * time.Minute)
+	s.Now()
+	time.Sleep(50 * time.Millisecond)
+	if runs.Load() != 1 {
+		t.Fatal("ran before it was due")
+	}
+	cancel()
+	// "Restart" two hours later: it is overdue and runs once.
+	clk.Advance(2 * time.Hour)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	s2 := newScheduler(dir, clk)
+	if s2.last["j"].IsZero() {
+		t.Fatal("last run not kept")
+	}
+	s2.add(job)
+	go s2.loop(ctx2, time.Minute)
+	waitFor(t, func() bool { return runs.Load() == 2 })
+	if st := s2.states()[0]; st.Every != "1h0m0s" || st.LastRun.IsZero() {
+		t.Fatalf("state: %+v", st)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out")
+}
+
+func TestControlSocketIsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "daemon.sock")
+	ln, err := ListenControl(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if st, _ := os.Stat(filepath.Dir(path)); st.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", st.Mode().Perm())
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("socket mode %v", st.Mode().Perm())
+	}
+	got := make(chan bool, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			got <- peerIsUs(c)
+			c.Close()
+		}
+	}()
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if !<-got {
+		t.Fatal("our own process was not recognised")
+	}
+	if _, err := ListenControl(path); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("second listener: %v", err)
+	}
+	_ = strconv.Itoa
+}

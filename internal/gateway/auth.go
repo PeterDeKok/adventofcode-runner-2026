@@ -41,7 +41,7 @@ func init() {
 		Encoding: "JSON",
 		Schema:   AuthSchema,
 		Doc: `Present while adventofcode.com rejects the stored session cookie. Automatic fetching
-(aoc watch, aoc serve) pauses while it matches the current cookie; aoc cookie set or any
+(the daemon) pauses while it matches the current cookie; aoc cookie set or any
 successful authenticated request removes it.`,
 		Example: AuthState{},
 	})

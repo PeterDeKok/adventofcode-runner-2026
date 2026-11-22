@@ -102,9 +102,9 @@ func TestTeamViewWithAndWithoutRepoAccess(t *testing.T) {
 		t.Fatalf("Mine view affected: %+v", st)
 	}
 
-	// The command bar cannot install systemd units.
-	if w := r.do("POST", "/api/command", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]string{"line": "team timer"}); w.Code != 400 || !strings.Contains(w.Body.String(), "team timer") {
-		t.Fatalf("team timer from the dashboard: %d %s", w.Code, w.Body.String())
+	// The command bar cannot manage the daemon (or install its service).
+	if w := r.do("POST", "/api/command", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]string{"line": "daemon enable"}); w.Code != 400 || !strings.Contains(w.Body.String(), "daemon") {
+		t.Fatalf("daemon enable from the dashboard: %d %s", w.Code, w.Body.String())
 	}
 }
 

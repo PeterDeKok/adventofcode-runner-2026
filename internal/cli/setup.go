@@ -46,6 +46,7 @@ func init() {
 			fs.BoolVar(&o.git, "git", true, "git init a new repo")
 			fs.BoolVar(&o.yes, "yes", false, "do not ask; use flags, the current profile and defaults")
 			fs.BoolVar(&o.force, "force", false, "use -repo even if it has files but no aoc.toml or Makefile")
+			fs.BoolVar(&o.autostart, "autostart", false, "start the aoc daemon when you log in (systemd user service)")
 			return func(args []string) error {
 				if len(args) > 0 {
 					return usageErr("unexpected arguments %q", args)
@@ -118,7 +119,7 @@ type setupOpts struct {
 	executor, build, run, test         string
 	cookieFile                         string
 	store, agentKey                    string
-	force                              bool
+	force, autostart                   bool
 	day                                int
 	git, yes                           bool
 }
@@ -329,6 +330,26 @@ func setup(c *Ctx, o setupOpts) error {
 		}
 	}
 
+	// The daemon at login (it holds the cookie and fetches at unlock).
+	autostart := o.autostart
+	if !q.off && c.Ask != nil {
+		ans, err := c.Ask("Start the aoc daemon when you log in? It holds the cookie, fetches at unlock and serves the dashboard (systemd user service) [y/N]: ", false)
+		if err != nil {
+			return err
+		}
+		a := strings.ToLower(strings.TrimSpace(ans))
+		autostart = a == "y" || a == "yes"
+		if autostart {
+			c.Printf("  -> enabled at the end of setup and started now")
+			if p.Secret.Store == secrets.KindAgent {
+				c.Printf(" (your SSH agent asks to approve; at login it asks again)")
+			}
+			c.Printf("\n")
+		} else {
+			c.Printf("  -> start it yourself: aoc daemon start (or aoc serve)\n")
+		}
+	}
+
 	// Everything is answered: now write.
 	var created []string
 	switch p.Level {
@@ -458,6 +479,20 @@ func setup(c *Ctx, o setupOpts) error {
 			c.Printf("fetched: day %d story and input (%d sample suggestion(s))\n", day, res.Samples)
 		}
 	}
+	if autostart {
+		unit, err := DaemonServiceUnit(c)
+		if err == nil {
+			err = InstallUserService(c, DaemonService, unit, false, false)
+		}
+		if err == nil {
+			err = runSystemctl(c, "start", DaemonService+".service")
+		}
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "warning: the daemon service: %v (aoc daemon enable / aoc daemon start)\n", err)
+		} else {
+			c.Printf("daemon:  started; aoc daemon status shows whether it holds the cookie\n")
+		}
+	}
 	lang := p.Lang
 	if p.Level == config.LevelAssisted {
 		lang = p.Solution.Executor
@@ -514,7 +549,7 @@ const agentHelp = `
   Use a dedicated ssh-ed25519 key with a running agent (SSH_AUTH_SOCK), e.g. a
   new "SSH key" item (type Ed25519) in Bitwarden's SSH agent, or
     ssh-keygen -t ed25519 -f ~/.ssh/aoc-secrets && ssh-add ~/.ssh/aoc-secrets
-  Unattended jobs (timers) can only read it while the agent can approve.
+  The daemon asks the agent once when it starts and keeps the cookie in memory.
 `
 
 // askSecretStore asks where the cookie is kept and, for the agent store,

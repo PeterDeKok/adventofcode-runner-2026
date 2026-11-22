@@ -275,17 +275,3 @@ func TestTeamFileValidation(t *testing.T) {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
-
-func TestTimerUnits(t *testing.T) {
-	svc, tmr := team.Units("/opt/my tools/aoc", map[string]string{"AOC_DATA_DIR": "/data/100%"})
-	for _, want := range []string{`ExecStart="/opt/my tools/aoc" team poll`, `Environment=AOC_DATA_DIR="/data/100%%"`, "Type=oneshot"} {
-		if !strings.Contains(svc, want) {
-			t.Errorf("service lacks %q:\n%s", want, svc)
-		}
-	}
-	for _, want := range []string{"OnCalendar=*-12-* *:07/15:00", "OnCalendar=*-01..11-* 06:07:00", "Persistent=true"} {
-		if !strings.Contains(tmr, want) {
-			t.Errorf("timer lacks %q:\n%s", want, tmr)
-		}
-	}
-}

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
@@ -61,17 +60,5 @@ func (s *Server) SyncTeam(ctx context.Context) {
 	s.events.publish(`{"kind":"team","day":0}`)
 	if v := cli.TeamView(s.App, s.Year); v.NeedUpdate != "" && s.team.checked.CompareAndSwap(false, true) && s.OnTeamNeedsUpdate != nil {
 		s.OnTeamNeedsUpdate()
-	}
-}
-
-// RunTeamSync syncs at start and then every interval until ctx ends.
-func (s *Server) RunTeamSync(ctx context.Context, every time.Duration) {
-	for {
-		s.SyncTeam(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.App.Clock.After(every):
-		}
 	}
 }

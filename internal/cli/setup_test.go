@@ -138,7 +138,7 @@ func TestSetupInteractive(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, e)
 	}
-	if len(prompts) != 7 || !strings.HasPrefix(prompts[4], "Keep the session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
+	if len(prompts) != 8 || !strings.HasPrefix(prompts[7], "Start the aoc daemon") || !strings.HasPrefix(prompts[4], "Keep the session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
 		t.Fatalf("prompts: %q", prompts)
 	}
 	if strings.Contains(out+e, testCookie[:16]) || strings.Contains(out+e, "s3cr3t") {
@@ -351,7 +351,7 @@ func TestSetupSecretStores(t *testing.T) {
 
 	// none: the cookie is removed, and nothing asks for one.
 	out, e, prompts, code = h.runAsk([]string{"", "", "", "", "none"}, "setup")
-	if code != 0 || len(prompts) != 5 {
+	if code != 0 || len(prompts) != 6 {
 		t.Fatalf("%d %q %s %s", code, prompts, out, e)
 	}
 	if _, err := os.Stat(plain); !os.IsNotExist(err) {

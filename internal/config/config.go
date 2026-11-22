@@ -63,14 +63,16 @@ func (c Config) SecretStore() string {
 
 // BenchConfig is the [bench] section.
 type BenchConfig struct {
-	Machine string `toml:"machine,omitempty" doc:"name of this benchmark machine in the stats repo (default \"bench\"); a hardware hash is appended"`
+	Machine  string `toml:"machine,omitempty" doc:"name of this benchmark machine in the stats repo (default \"bench\"); a hardware hash is appended"`
+	Schedule bool   `toml:"schedule,omitempty" doc:"the daemon benchmarks on its own: members' new commits (polled every 30 minutes) and a full job daily"`
 }
 
 // TeamConfig is the [team] section.
 type TeamConfig struct {
 	Repo   string `toml:"repo,omitempty" doc:"stats repo, as git understands it (URL or path); read with your own git credentials"`
 	Branch string `toml:"branch,omitempty" doc:"branch to follow (default: the remote's default branch)"`
-	Sync   string `toml:"sync,omitempty" doc:"how often aoc serve syncs the stats repo, Go duration (default 10m; \"off\" for only on demand)"`
+	Sync   string `toml:"sync,omitempty" doc:"how often the daemon syncs the stats repo, Go duration (default 10m; \"off\" for only on demand)"`
+	Poll   bool   `toml:"poll,omitempty" doc:"maintainers: the daemon snapshots the private leaderboard into the stats repo (every 15 minutes in December, daily otherwise)"`
 }
 
 // DefaultTeamSync is how often aoc serve syncs the stats repo.

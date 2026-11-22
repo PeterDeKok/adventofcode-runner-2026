@@ -38,7 +38,7 @@ func init() {
 					if _, err := u.Rollback(); err != nil {
 						return err
 					}
-					c.Printf("rolled back to the previous binary; restart a running `aoc serve` or `aoc watch`\n")
+					c.Printf("rolled back to the previous binary; restart a running daemon (aoc daemon restart)\n")
 					return nil
 				}
 				st, err := u.Check(c, true)
@@ -75,7 +75,7 @@ func init() {
 				if _, err := u.Apply(c, st.Latest); err != nil {
 					return err
 				}
-				c.Printf("installed %s (previous binary kept for `aoc update -rollback`); restart a running `aoc serve` or `aoc watch`\n", st.Latest)
+				c.Printf("installed %s (previous binary kept for `aoc update -rollback`); restart a running daemon (aoc daemon restart)\n", st.Latest)
 				return nil
 			}
 		},

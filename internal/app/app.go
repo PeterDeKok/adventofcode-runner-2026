@@ -45,6 +45,9 @@ type App struct {
 	Runs        runs.Log
 	Log         *slog.Logger
 
+	// Getenv is how this app reads its environment (tests replace it).
+	Getenv func(string) string
+
 	// BaseURL, when set (AOC_BASE_URL), points the gateway at a fake server
 	// and puts it in test mode.
 	BaseURL string
@@ -113,6 +116,7 @@ func Open(o Options) (*App, error) {
 		BaseURL:     o.Getenv("AOC_BASE_URL"),
 		UpdateURL:   o.Getenv("AOC_UPDATE_URL"),
 		home:        o.Getenv("HOME"),
+		Getenv:      o.Getenv,
 	}
 	a.BenchModePath = bench.DefaultModePath
 	if p := o.Getenv("AOC_BENCH_MODE"); p != "" {

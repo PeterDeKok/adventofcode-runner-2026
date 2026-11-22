@@ -23,7 +23,7 @@ var Systemctl = "systemctl"
 func init() {
 	register(&Command{
 		Name: "team", Summary: "the team's stats repo: sync, status, leaderboard poller",
-		Usage: "status|sync|poll|timer",
+		Usage: "status|sync|poll",
 		Sub: []*Command{
 			{
 				Name: "status", Summary: "show the team data held locally (no network)",
@@ -60,7 +60,8 @@ func init() {
 			},
 			{
 				Name: "poll", Summary: "maintainers: snapshot the private leaderboard into the stats repo and push it",
-				Usage: "[-year Y] [-no-push]",
+				Daemon: true,
+				Usage:  "[-year Y] [-no-push]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					noPush := fs.Bool("no-push", false, "commit locally only")
 					return func(args []string) error {
@@ -69,17 +70,6 @@ func init() {
 							return err
 						}
 						return pollTeam(c, a, year, !*noPush)
-					}
-				},
-			},
-			{
-				Name: "timer", Summary: "maintainers: install the poller as a systemd user timer",
-				Usage: "[-remove] [-print]",
-				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					remove := fs.Bool("remove", false, "disable and remove the timer")
-					show := fs.Bool("print", false, "print the units instead of installing them")
-					return func(args []string) error {
-						return teamTimer(c, *remove, *show)
 					}
 				},
 			},
@@ -189,19 +179,9 @@ func pollTeam(c *Ctx, a *app.App, year int, push bool) error {
 	return nil
 }
 
-func teamTimer(c *Ctx, remove, show bool) error {
-	return installTimer(c, remove, show, "every 15 minutes in December, daily otherwise", func(exe string, env map[string]string) team.Unit {
-		svc := team.Unit{Name: team.TimerName}
-		svc.Description, svc.TimerDescription = "aoc: snapshot the team's private leaderboard into the stats repo",
-			"aoc: poll the team leaderboard (every 15 minutes in December, daily otherwise)"
-		svc.Exe, svc.Args, svc.Env = exe, "team poll", env
-		svc.Calendars = []string{"*-12-* *:07/15:00", "*-01..11-* 06:07:00"}
-		return svc
-	})
-}
-
-// installTimer writes, enables, prints or removes a systemd user timer.
-func installTimer(c *Ctx, remove, show bool, schedule string, unit func(exe string, env map[string]string) team.Unit) error {
+// InstallUserService writes and enables (or removes) a systemd user
+// service, e.g. the daemon at login. show prints the unit instead.
+func InstallUserService(c *Ctx, name, unit string, remove, show bool) error {
 	cfgHome := c.Getenv("XDG_CONFIG_HOME")
 	if cfgHome == "" || !filepath.IsAbs(cfgHome) {
 		home := c.Getenv("HOME")
@@ -210,59 +190,33 @@ func installTimer(c *Ctx, remove, show bool, schedule string, unit func(exe stri
 		}
 		cfgHome = filepath.Join(home, ".config")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return err
-	}
-	env := map[string]string{}
-	for _, k := range []string{"AOC_CONFIG_DIR", "AOC_DATA_DIR", "AOC_CACHE_DIR"} {
-		env[k] = c.Getenv(k)
-	}
-	u := unit(exe, env)
-	dir := team.UnitDir(cfgHome)
-	svcPath := filepath.Join(dir, u.Name+".service")
-	tmrPath := filepath.Join(dir, u.Name+".timer")
-	if remove {
-		if !show {
-			runSystemctl(c, "disable", "--now", u.Name+".timer")
-		}
-		for _, p := range []string{tmrPath, svcPath} {
-			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-		}
-		runSystemctl(c, "daemon-reload")
-		c.Printf("removed %s\n", u.Name+".timer")
-		return nil
-	}
-	svc, tmr := team.UnitsFor(u)
+	path := filepath.Join(cfgHome, "systemd", "user", name+".service")
 	if show {
-		c.Printf("# %s\n%s\n# %s\n%s", svcPath, svc, tmrPath, tmr)
+		c.Printf("# %s\n%s", path, unit)
 		return nil
 	}
-	if a, _, err := teamApp(c); err != nil {
-		return err
-	} else if a.BaseURL != "" {
-		return errors.New("refusing to install a timer against a fake server (AOC_BASE_URL is set)")
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for p, body := range map[string]string{svcPath: svc, tmrPath: tmr} {
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+	if remove {
+		runSystemctl(c, "disable", name+".service")
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		runSystemctl(c, "daemon-reload")
+		c.Printf("removed %s\n", name+".service")
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil {
+		return err
 	}
 	if err := runSystemctl(c, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := runSystemctl(c, "enable", "--now", u.Name+".timer"); err != nil {
+	if err := runSystemctl(c, "enable", name+".service"); err != nil {
 		return err
 	}
-	c.Printf("installed %s (%s); logs: journalctl --user -u %s\n", u.Name+".timer", schedule, u.Name)
+	c.Printf("enabled %s: it starts when you log in\n", name+".service")
 	return nil
 }
 

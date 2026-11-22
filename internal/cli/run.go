@@ -137,6 +137,7 @@ func init() {
 	})
 	register(&Command{
 		Name:    "submit",
+		Daemon:  true,
 		Summary: "submit an answer (default: your latest run's) after showing cooldown and known-wrong answers",
 		Usage:   "[-year Y] [-part P] DAY [ANSWER]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
