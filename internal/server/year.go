@@ -1,0 +1,138 @@
+package server
+
+import (
+	"net/http"
+	"sort"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
+)
+
+// The year overview: stars and how fast the year's solutions are. A part's
+// time is your benchmark median (main solution, your input, correct) where
+// there is one, else the fastest correct run; each says which it is.
+
+type partTime struct {
+	Day       int    `json:"day"`
+	Part      int    `json:"part"`
+	NS        int64  `json:"ns"`
+	Source    string `json:"source"`              // bench | run
+	Canonical bool   `json:"canonical,omitempty"` // a benchmark that passed the gate
+}
+
+// boxStats summarise a set of times (nanoseconds); quartiles interpolate.
+type boxStats struct {
+	N      int   `json:"n"`
+	Min    int64 `json:"min"`
+	Q1     int64 `json:"q1"`
+	Median int64 `json:"median"`
+	Q3     int64 `json:"q3"`
+	Max    int64 `json:"max"`
+	Total  int64 `json:"total"`
+}
+
+type yearOverview struct {
+	Year        int        `json:"year"`
+	Days        int        `json:"days"`
+	Stars       int        `json:"stars"`
+	StarsMax    int        `json:"stars_max"`
+	Times       []partTime `json:"times"`   // every solved part with a time, by day and part
+	Untimed     []partTime `json:"untimed"` // solved parts without a correct run or benchmark (ns 0)
+	Benchmarked int        `json:"benchmarked"`
+	Part1       *boxStats  `json:"part1"`
+	Part2       *boxStats  `json:"part2"`
+	All         *boxStats  `json:"all"`
+	Slowest     *partTime  `json:"slowest"`
+}
+
+func box(ns []int64) *boxStats {
+	if len(ns) == 0 {
+		return nil
+	}
+	s := append([]int64(nil), ns...)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	q := func(p float64) int64 {
+		x := p * float64(len(s)-1)
+		i := int(x)
+		if i+1 >= len(s) {
+			return s[len(s)-1]
+		}
+		return s[i] + int64((x-float64(i))*float64(s[i+1]-s[i]))
+	}
+	b := &boxStats{N: len(s), Min: s[0], Q1: q(0.25), Median: q(0.5), Q3: q(0.75), Max: s[len(s)-1]}
+	for _, v := range s {
+		b.Total += v
+	}
+	return b
+}
+
+func (s *Server) handleYear(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.yearOverview(s.year(r)))
+}
+
+func (s *Server) yearOverview(year int) yearOverview {
+	a := s.App
+	v := yearOverview{Year: year, Days: a.Calendar.DaysIn(year), Times: []partTime{}, Untimed: []partTime{}}
+	v.StarsMax = 2 * v.Days
+	subs, _, _ := a.Submissions.Read(year)
+	var p1, p2, all []int64
+	for d := 1; d <= v.Days; d++ {
+		var local []bench.Version
+		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
+			local = bench.History(rs, 50)
+		}
+		recs, _, _ := a.Runs.Read(year, d)
+		for p := 1; p <= 2; p++ {
+			_, solved := a.Inputs.Solved(year, d, p)
+			if _, ok := submissions.AcceptedAt(subs, d, p); !ok && !solved {
+				continue
+			}
+			v.Stars++
+			t := partTime{Day: d, Part: p}
+			for _, b := range local { // newest version first
+				if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
+					t.NS, t.Source, t.Canonical = b.MedianNS, "bench", b.Canonical
+					break
+				}
+			}
+			if t.NS == 0 {
+				if best := bestWall(mainOnly(recs), a.Inputs, year, d, p); best != nil {
+					t.NS, t.Source = *best, "run"
+				}
+			}
+			if t.NS == 0 {
+				v.Untimed = append(v.Untimed, t)
+				continue
+			}
+			if t.Source == "bench" {
+				v.Benchmarked++
+			}
+			v.Times = append(v.Times, t)
+			all = append(all, t.NS)
+			if p == 1 {
+				p1 = append(p1, t.NS)
+			} else {
+				p2 = append(p2, t.NS)
+			}
+			if v.Slowest == nil || t.NS > v.Slowest.NS {
+				c := t
+				v.Slowest = &c
+			}
+		}
+	}
+	v.Part1, v.Part2, v.All = box(p1), box(p2), box(all)
+	return v
+}
+
+// mainOnly keeps the main solution's runs.
+func mainOnly(recs []runs.Record) []runs.Record {
+	var out []runs.Record
+	for _, r := range recs {
+		if r.Solution == "" || r.Solution == contract.Main {
+			out = append(out, r)
+		}
+	}
+	return out
+}

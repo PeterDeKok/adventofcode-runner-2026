@@ -159,6 +159,13 @@ aoc run -year 2015 1
 In the dashboard, `[` / `]` change the year; a day without code shows
 `[start]` (or `n`), which does the same as `aoc new`.
 
+Above the calendar, a line sums the year up: stars, total and median
+runtime, the slowest part, how many parts are benchmarked. `o` opens the
+overview: box plots of the runtimes per part (log scale; every part a dot,
+click to open its day) and a table per day. A part's runtime is your
+benchmark median where there is one (marked b), else its fastest correct run
+(r); main solution, your input.
+
 ### Several solutions per day
 
 A day always has the solution `main`, in the day directory (`d03/main.go`). Add

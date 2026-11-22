@@ -92,3 +92,39 @@ run = "mkdir -p $AOC_OUT/viz && printf '<script>fetch(\"x\")</script>' > $AOC_OU
 		t.Errorf("POST: %d", resp.StatusCode)
 	}
 }
+
+func TestBoxStats(t *testing.T) {
+	b := box([]int64{40, 10, 30, 20, 50})
+	if b.N != 5 || b.Min != 10 || b.Q1 != 20 || b.Median != 30 || b.Q3 != 40 || b.Max != 50 || b.Total != 150 {
+		t.Fatalf("%+v", b)
+	}
+	if b := box([]int64{10, 20}); b.Median != 15 || b.Q1 != 12 || b.Q3 != 17 {
+		t.Fatalf("even: %+v", b)
+	}
+	if box(nil) != nil {
+		t.Fatal("empty")
+	}
+}
+
+// The year overview counts stars and takes each solved part's time from
+// the fastest correct run when there is no benchmark.
+func TestYearOverview(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 2).Add(time.Minute))
+	var res commandResponse
+	r.api("POST", "/api/command", map[string]string{"line": "fetch 1"}, &res)
+	r.api("POST", "/api/command", map[string]string{"line": "fetch 2"}, &res)
+	a := r.s.App
+	e, _, _ := a.Inputs.Personal(2026, 1)
+	a.Inputs.Accept(e, 1, "41", "test", time.Now())
+	e2, _, _ := a.Inputs.Personal(2026, 2)
+	a.Inputs.Accept(e2, 1, "7", "test", time.Now()) // solved, never run here
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 41\"\n"), 0o644)
+	r.api("POST", "/api/command", map[string]string{"line": "run 1 -p 1 -repo " + repo}, &res)
+	var v yearOverview
+	r.api("GET", "/api/year", nil, &v)
+	if v.Stars != 2 || v.StarsMax != 2*v.Days || len(v.Times) != 1 || v.Times[0].Source != "run" || v.Times[0].Day != 1 ||
+		len(v.Untimed) != 1 || v.Untimed[0].Day != 2 || v.Part1 == nil || v.Part1.N != 1 || v.Part2 != nil || v.Slowest == nil {
+		t.Fatalf("overview: %+v", v)
+	}
+}

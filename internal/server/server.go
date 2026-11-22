@@ -82,6 +82,7 @@ func (s *Server) Notify(day int) { s.events.publish(fmt.Sprintf(`{"kind":"change
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.handleState)
+	api.HandleFunc("GET /api/year", s.handleYear)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/output", s.handleRunOutput)
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/files", s.handleRunFiles)

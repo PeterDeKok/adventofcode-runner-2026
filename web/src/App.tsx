@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Api, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
+import { YearOverviewPanel, YearStrip } from "./overview";
+import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
@@ -99,11 +100,18 @@ export function App(props: { token: string }) {
   const keyState = useRef<KeyState>({ pending: null });
   const keyTimer = useRef<number | undefined>(undefined);
   const [jump, setJump] = useState<string | null>(null); // a g jump waiting for digits (shown in the footer)
+  const [overview, setOverview] = useState<YearOverview | null>(null);
+  const [ovOpen, setOvOpen] = useState(() => { try { return localStorage.getItem("aoc.overview") === "1"; } catch { return false; } });
+  const toggleOverview = useCallback(() => setOvOpen((o) => {
+    try { localStorage.setItem("aoc.overview", o ? "0" : "1"); } catch { /* per-viewer convenience */ }
+    return !o;
+  }), []);
   const seenStory = useRef<Map<number, number>>(new Map());
 
   const now = tick + skew;
 
   const loadState = useCallback(async () => {
+    api.yearOverview().then(setOverview, () => { /* not essential */ });
     try {
       const st = await api.state();
       setSkew(Date.parse(st.now) - Date.now());
@@ -404,6 +412,7 @@ export function App(props: { token: string }) {
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
         case "bench": if (!locked) void benchMine(d, curPart); break;
         case "new": if (!locked && view && !view.code) void runCommand(`new ${d}`); break;
+        case "overview": toggleOverview(); break;
         case "year": {
           // [ older, ] newer; the list is oldest first, as on screen.
           const ys = state?.years.map((y) => y.year) ?? [];
@@ -437,7 +446,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
+  }, [benchMine, toggleOverview, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -464,6 +473,8 @@ export function App(props: { token: string }) {
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
         {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
+        {tab === "mine" && overview && overview.year === state.year && <YearStrip v={overview} open={ovOpen} onToggle={toggleOverview} />}
+        {tab === "mine" && ovOpen && overview && overview.year === state.year && <YearOverviewPanel v={overview} onPick={pickDay} />}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={pickDay} auto={autoHere} />}
         {tab === "mine" && view && view.day === day && (
           <div className="columns">

@@ -66,6 +66,15 @@ export interface DayView {
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
   repo: string; code: boolean; // the year's solutions repo; the day has code there
 }
+/** A solved part's time: benchmark median, else the fastest correct run. */
+export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }
+export interface BoxStats { n: number; min: number; q1: number; median: number; q3: number; max: number; total: number }
+/** GET /api/year: stars and runtime statistics for a year. */
+export interface YearOverview {
+  year: number; days: number; stars: number; stars_max: number;
+  times: PartTime[]; untimed: PartTime[]; benchmarked: number;
+  part1: BoxStats | null; part2: BoxStats | null; all: BoxStats | null; slowest: PartTime | null;
+}
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {
   solution: string; part: number; code: string; commit?: string; dirty?: boolean;
@@ -191,6 +200,7 @@ export class Api {
   private q(): string { return this.year ? `?year=${this.year}` : ""; }
 
   state(): Promise<State> { return this.call(`/api/state${this.q()}`); }
+  yearOverview(): Promise<YearOverview> { return this.call(`/api/year${this.q()}`); }
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
   runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
