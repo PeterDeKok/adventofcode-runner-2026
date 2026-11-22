@@ -359,6 +359,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	s.addJobs(ctx, year)
 	cli.DaemonKick = func(job string) { s.sched.RunNow(ctx, job) }
 	go s.sched.loop(ctx, 30*time.Second)
+	go s.prewarm(ctx, year)
 	go cli.AutoUpdate(ctx, c, a, func() bool {
 		gw, err := a.Gateway()
 		return s.Running() != nil || (err == nil && gw.Busy())

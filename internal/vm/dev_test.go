@@ -1,0 +1,81 @@
+package vm
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+)
+
+// The dev VM: booted once, reused; each build sees the repo as it is now
+// (edits and deletions), runs see no network, and a dead VM is replaced.
+func TestDevVM(t *testing.T) {
+	dir := assetsDir(t)
+	repo := t.TempDir()
+	write := func(name, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755)
+		os.WriteFile(filepath.Join(repo, name), []byte(s), 0o644)
+	}
+	write("go.mod", "module dev\n\ngo 1.21\n")
+	write("d01/main.go", "package main\n\nimport (\"fmt\"; \"os\")\n\nfunc main() { b, _ := os.ReadFile(os.Args[2]); fmt.Println(\"v1\", len(b)) }\n")
+	write("stale.txt", "old")
+	in := filepath.Join(t.TempDir(), "input.txt")
+	os.WriteFile(in, []byte("12345\n"), 0o644)
+
+	d := &Dev{Assets: dir, CPUs: 2, MemoryMB: 2048}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	phase := func(p, cmd string, input string) executor.Result {
+		t.Helper()
+		r := d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: cmd, Phase: p, BuildKey: "go build", Input: input, Timeout: time.Minute})
+		if r.Err != nil && !strings.Contains(cmd, "ls stale") {
+			t.Fatalf("%s %q: %v\n%s", p, cmd, r.Err, r.Stderr)
+		}
+		return r
+	}
+	phase("build", "go build -o bin/d01 ./d01", "")
+	r := phase("run", "bin/d01 1 "+GuestInput, in)
+	if strings.TrimSpace(string(r.Stdout)) != "v1 6" || r.Bench != DevBench {
+		t.Fatalf("run: %q %q", r.Stdout, r.Bench)
+	}
+	if got := d.Running(); len(got) != 1 {
+		t.Fatalf("running: %v", got)
+	}
+	// Edit and delete: the next build sees both.
+	write("d01/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"v2\") }\n")
+	os.Remove(filepath.Join(repo, "stale.txt"))
+	start := time.Now()
+	phase("build", "go build -o bin/d01 ./d01", "")
+	if r := phase("run", "bin/d01 1 x", in); strings.TrimSpace(string(r.Stdout)) != "v2" {
+		t.Fatalf("after the edit: %q", r.Stdout)
+	}
+	t.Logf("warm rebuild + run: %s", time.Since(start))
+	if r := phase("run", "ls stale.txt", ""); r.ExitCode == 0 {
+		t.Fatal("a deleted file is still in /work")
+	}
+	// No network while code runs: the proxy refuses.
+	r = phase("run", "wget -q -T 5 -O- https://proxy.golang.org/ 2>&1 || curl -s -m 5 https://proxy.golang.org/ 2>&1 || echo nonet", "")
+	if strings.Contains(string(r.Stdout), "<html") {
+		t.Fatalf("network during a run: %s", r.Stdout)
+	}
+	// aoc test: the samples file and the inputs it names are copied in (the
+	// root filesystem is read-only) and the variable points at the copy.
+	sample := filepath.Join(t.TempDir(), "s1.txt")
+	os.WriteFile(sample, []byte("sample-input\n"), 0o644)
+	list := filepath.Join(t.TempDir(), "samples.json")
+	os.WriteFile(list, []byte(`[{"part":1,"input":"`+sample+`","answer":"7"}]`), 0o644)
+	r = d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Phase: "test", Timeout: time.Minute,
+		Env:     []string{"PUZZLE_SAMPLES=" + list},
+		Command: `cat "$PUZZLE_SAMPLES"; echo; cat /input/samples/0.txt`})
+	if r.Err != nil || !strings.Contains(string(r.Stdout), `"input":"/input/samples/0.txt"`) || !strings.Contains(string(r.Stdout), "sample-input") {
+		t.Fatalf("test phase: %v\n%s\n%s", r.Err, r.Stdout, r.Stderr)
+	}
+	if len(d.Running()) != 1 {
+		t.Fatal("a second VM was booted")
+	}
+}

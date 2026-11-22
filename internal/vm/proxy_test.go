@@ -89,3 +89,51 @@ type bufConn struct {
 }
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+// A dev VM's run phase: the closed proxy refuses new connections and cuts
+// tunnels opened while it was open.
+func TestProxyClosedForRuns(t *testing.T) {
+	echo := echoServer(t)
+	p, err := StartProxy(t.TempDir(), []string{"proxy.golang.org:443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	p.Dial = func(network, addr string) (net.Conn, error) { return net.Dial(network, echo) }
+	open := func() (string, *bufio.Reader, net.Conn) {
+		c, err := net.Dial("unix", p.Sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, "CONNECT proxy.golang.org:443 HTTP/1.1\r\nHost: proxy.golang.org:443\r\n\r\n")
+		br := bufio.NewReader(c)
+		status, _ := br.ReadString('\n')
+		for {
+			if l, err := br.ReadString('\n'); err != nil || l == "\r\n" {
+				break
+			}
+		}
+		return status, br, c
+	}
+	status, br, tunnel := open()
+	if !strings.Contains(status, "200") {
+		t.Fatalf("open proxy: %q", status)
+	}
+	defer tunnel.Close()
+	p.SetOpen(false)
+	io.WriteString(tunnel, "still there?\n")
+	if l, err := br.ReadString('\n'); err == nil {
+		t.Fatalf("the tunnel survived closing: %q", l)
+	}
+	if status, _, c := open(); !strings.Contains(status, "403") {
+		t.Fatalf("closed proxy: %q", status)
+	} else {
+		c.Close()
+	}
+	p.SetOpen(true)
+	if status, _, c := open(); !strings.Contains(status, "200") {
+		t.Fatalf("reopened: %q", status)
+	} else {
+		c.Close()
+	}
+}

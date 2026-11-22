@@ -166,10 +166,33 @@ dashboard, `S` picks the solution that `r` and `t` run. The team board
 benchmarks `main` unless the day file says `bench = "fast"`. Submitting warns
 when your solutions disagree on an answer.
 
+## Where runs happen
+
+`aoc run` and `aoc test` (and `r`/`t` on the dashboard) run in the **dev VM**:
+one warm QEMU/KVM VM per solution repo and executor, kept by the daemon (or,
+without one, booted for the command and shut down after it). It has the
+image's toolchain, the team board's CPU and memory limits, no access to your
+home directory, and no network while your code runs (builds reach the package
+registry through a proxy that the host closes for runs). Each build gets the
+repo as it is now; the toolchain's cache persists, so once warm a day's
+edit, build and run takes about 0.1 s (day 1 measured: incremental build
+76–122 ms, run 1–2 ms; booting the VM 0.9 s). The daemon boots it two minutes
+before each unlock and shuts it down after 30 minutes unused. Dev runs are
+recorded as `vm-dev` and never count as benchmarks.
+
+- `-native` runs one command on this machine's toolchain instead;
+  `run_mode = "native"` in the profile (`aoc setup`) makes that the default.
+  The dev VM needs Linux on x86-64; elsewhere (macOS) runs need that explicit
+  opt-in, and native is not well tested there.
+- `-vm` runs isolated, as benchmarks do (below).
+
+How you build, test and debug in your own repo is up to you; aoc only needs
+the contract's commands.
+
 ## Benchmark-grade runs in VMs
 
-`aoc run 3 -vm` runs the same contract in QEMU/KVM virtual machines instead
-of natively:
+`aoc run 3 -vm` runs the same contract the way team benchmarks do: a fresh
+VM per input instead of the warm dev VM:
 
 - **Build:** the build happens in a build VM. Its only route out is a host
   proxy that allows HTTPS to the executor's package registries
@@ -193,7 +216,7 @@ make test-vm             # the VM tests against those assets
 ```
 
 Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
-binaries fetch the assets on the first `-vm` run. A source build makes them
+binaries fetch the assets on the first VM run. A source build makes them
 with Docker, which is needed only on the machine that builds them. The guest
 kernel (pinned Linux LTS, everything built in) and the executor images (plain
 pinned Dockerfiles in `internal/vm/files/`, plus the injected agent) are

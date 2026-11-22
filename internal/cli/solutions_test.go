@@ -113,3 +113,23 @@ func TestDaemonServiceUnitKeepsPath(t *testing.T) {
 		t.Fatalf("unit:\n%s", unit)
 	}
 }
+
+// run and test go to the daemon with the repo resolved by the CLI, unless
+// -native asks for this machine.
+func TestRunForwardingArgs(t *testing.T) {
+	if !hasFlag([]string{"3", "-native"}, "native") || !hasFlag([]string{"--native=true"}, "native") || hasFlag([]string{"3", "-n", "native"}, "native") {
+		t.Fatal("hasFlag")
+	}
+	if hasFlag([]string{"--", "-native"}, "native") {
+		t.Fatal("after --")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 1))
+	c := &Ctx{Env: Env{Getenv: func(k string) string { return h.env[k] }, Stderr: os.Stderr}}
+	got := withRepo(c, []string{"run", "3"}, []string{"3"})
+	if len(got) != 4 || got[2] != "-repo" || !filepath.IsAbs(got[3]) {
+		t.Fatalf("withRepo: %q", got)
+	}
+	if got := withRepo(c, []string{"run", "3", "-repo", "/x"}, []string{"3", "-repo", "/x"}); len(got) != 4 {
+		t.Fatalf("explicit repo kept: %q", got)
+	}
+}

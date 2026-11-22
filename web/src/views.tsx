@@ -89,7 +89,9 @@ export function Header(props: { state: State; tab: Tab; onTab: (t: Tab) => void;
       </nav>
       <div className="header-right">
         <span className="stars" aria-label={`${state.stars} stars`}>{state.stars}*</span>
-        <span className="muted">native · {execs.join(" · ") || "no executor"}</span>
+        <span className="muted" title={state.ready.runs}>{state.ready.runs === "native"
+          ? `native · ${execs.join(" · ") || "no executor"}`
+          : state.ready.runs.startsWith("dev VM unavailable") ? "dev VM unavailable" : state.ready.runs.startsWith("dev VM: warm") ? "dev VM · warm" : "dev VM"}</span>
         <button className="ghost-btn" onClick={props.onCommand}>command <kbd>:</kbd></button>
       </div>
     </header>
@@ -426,7 +428,8 @@ export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: No
           : ok(r.cookie === "stored", r.store === "agent" ? "stored (encrypted, SSH agent)" : "stored (file)", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
         <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
         <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>
-        {Object.entries(r.executors).map(([n, has]) => (
+        <div><span>runs</span>{ok(!r.runs.includes("unavailable"), r.runs.replace("dev VM unavailable: ", "unavailable: "), r.runs.replace("dev VM unavailable: ", "unavailable: "))}</div>
+        {r.runs === "native" && Object.entries(r.executors).map(([n, has]) => (
           <div key={n}><span>executor {n}</span>{ok(has, "ready", "not installed")}</div>
         ))}
         <div><span>auto-fetch</span>{r.cookie === "rejected" ? <span className="bad">paused</span> : ok(props.autoFetch, "on", "off")}</div>

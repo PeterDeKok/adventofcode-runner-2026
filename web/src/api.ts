@@ -10,7 +10,7 @@ export interface DayTile {
 export interface Ready {
   cookie: "stored" | "rejected" | "missing" | "off" | "locked" | "test" | "error"; store: "agent" | "file" | "none";
   cookie_why?: string; contact: boolean;
-  contract: string; repo: string; executors: Record<string, boolean>;
+  contract: string; repo: string; executors: Record<string, boolean>; runs: string;
 }
 export interface State {
   year: number; now: string; mode: "live" | "test"; auto_fetch: boolean; gateway: string;

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -25,8 +27,9 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 func init() {
 	register(&Command{
 		Name:    "run",
-		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input",
-		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-repo DIR] [-timeout D] DAY",
+		Runs:    true,
+		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input (in the dev VM; -native: this machine)",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-repo DIR] [-timeout D] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -34,7 +37,8 @@ func init() {
 			samplesOnly := fs.Bool("samples", false, "run the samples only")
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit per phase")
-			inVM := fs.Bool("vm", false, "run in VMs (benchmark grade: no network, instruction counts) instead of natively")
+			inVM := fs.Bool("vm", false, "isolated VMs as the benchmarks use them: a fresh VM per input (slower)")
+			native := fs.Bool("native", false, "this machine's toolchain instead of the dev VM")
 			var ids multiFlag
 			fs.Var(&ids, "input", "run against this stored input (ID prefix) instead of your own; repeatable")
 			sol := solutionFlag(fs)
@@ -57,7 +61,7 @@ func init() {
 					if len(sols) > 1 {
 						c.Printf("== solution %s\n", s)
 					}
-					if err := runOne(c, a, year, d, p, s, *repo, *timeout, *samplesOnly, *inVM, ids); err != nil {
+					if err := runOne(c, a, year, d, p, s, *repo, *timeout, *samplesOnly, *native, *inVM, ids); err != nil {
 						if len(sols) == 1 {
 							return err
 						}
@@ -358,14 +362,13 @@ func printWarnings(c *Ctx, ws []string) {
 }
 
 // runOne runs one solution of a day.
-func runOne(c *Ctx, a *app.App, year, d, p int, sol, repo string, timeout time.Duration, samplesOnly, inVM bool, ids []string) error {
+func runOne(c *Ctx, a *app.App, year, d, p int, sol, repo string, timeout time.Duration, samplesOnly, native, inVM bool, ids []string) error {
 	r := a.Runner(timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
-	if inVM {
-		if err := ensureVM(c, a); err != nil {
-			return err
-		}
-		r.Exec = a.VMExecutor(c.Stderr)
+	ex, err := runExecutor(c, a, native, inVM)
+	if err != nil {
+		return err
 	}
+	r.Exec = ex
 	out, err := r.Run(c, runner.Request{
 		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(repo, c.Getenv("HOME")),
 		SamplesOnly: samplesOnly, Inputs: ids, Solution: sol,
@@ -408,4 +411,24 @@ func solTag(s string) string {
 		return ""
 	}
 	return " [" + s + "]"
+}
+
+// runExecutor picks where aoc run and aoc test execute: -native or
+// run_mode = "native" on this machine; -vm in isolated VMs (fresh per
+// input, as benchmarks); otherwise in the warm dev VM, which needs Linux on
+// x86-64 (elsewhere native has to be chosen explicitly).
+func runExecutor(c *Ctx, a *app.App, native, isolated bool) (executor.Executor, error) {
+	if native || (!isolated && a.RunMode() == app.RunNative) {
+		return executor.Native{}, nil
+	}
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		return nil, fmt.Errorf("runs go through a VM, which needs Linux on x86-64 (this is %s/%s); to use this machine's toolchain instead, set run_mode = \"native\" in the profile (aoc setup) or pass -native (not well tested here)", runtime.GOOS, runtime.GOARCH)
+	}
+	if err := ensureVM(c, a); err != nil {
+		return nil, fmt.Errorf("%w (or pass -native for this machine's toolchain)", err)
+	}
+	if isolated {
+		return a.VMExecutor(c.Stderr), nil
+	}
+	return a.Dev(), nil
 }

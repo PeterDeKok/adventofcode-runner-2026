@@ -444,6 +444,39 @@ func Fields() []Field {
 			Set:     func(d *Draft, v string) error { d.P.Bench.Schedule = v == "yes"; return nil },
 		},
 		{
+			Key: "run_mode", CLIOnly: true, Section: "Runs", Title: "Run solutions in",
+			Help: "Where aoc run and aoc test execute your code. The dev VM (Linux x86-64): a warm VM per repo with the image's toolchain, the board's CPU and memory limits and no network while your code runs; about as fast as native once warm. Native: this machine's toolchain (the opt-in on macOS; not well tested there). -native on a command overrides it once.",
+			Options: func(*Draft) []tui.Option {
+				return []tui.Option{
+					{Value: "vm", Label: "dev VM", Help: "a warm VM per repo; consistent with the team board"},
+					{Value: "native", Label: "native", Help: "this machine's toolchain"},
+				}
+			},
+			Get: func(d *Draft) string {
+				if d.P.RunMode == "native" {
+					return "native"
+				}
+				return "vm"
+			},
+			Display: func(d *Draft) string {
+				if d.P.RunMode == "native" {
+					return "native"
+				}
+				return "dev VM"
+			},
+			Set: func(d *Draft, v string) error {
+				switch v {
+				case "vm":
+					d.P.RunMode = ""
+				case "native":
+					d.P.RunMode = "native"
+				default:
+					return fmt.Errorf("choose vm or native")
+				}
+				return nil
+			},
+		},
+		{
 			Key: "update", Section: "Updates", Title: "Self-update", Kind: KindChoice,
 			Help: "Release binaries: check GitHub daily and install signed releases outside quiet windows (quiet windows: edit [update.quiet] in the profile).",
 			Options: func(*Draft) []tui.Option {

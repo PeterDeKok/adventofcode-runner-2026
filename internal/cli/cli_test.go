@@ -39,6 +39,7 @@ func newHarness(t *testing.T, fakeNow time.Time) *harness {
 	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n[gateway]\nmin_interval = \"10ms\"\n"), 0o600)
 	return &harness{t: t, srv: srv, env: map[string]string{
 		"AOC_BASE_URL":   fake.URL,
+		"AOC_RUN_MODE":   "native", // VM runs have their own tests (internal/vm)
 		"AOC_FAKE_NOW":   anchored,
 		"AOC_DATA_DIR":   filepath.Join(dir, "data"),
 		"AOC_CONFIG_DIR": cfg,

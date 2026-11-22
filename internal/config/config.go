@@ -44,6 +44,9 @@ type Profile struct {
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`
 	Bench  BenchConfig  `toml:"bench,omitempty" doc:"benchmark machine settings (maintainers)"`
 	Secret SecretConfig `toml:"secrets,omitempty" doc:"where the session cookie is kept"`
+	// RunMode picks the executor for aoc run and aoc test: "" (the dev VM,
+	// Linux x86-64) or "native" (the host's toolchain; the opt-in on macOS).
+	RunMode string `toml:"run_mode,omitempty" doc:"executor for aoc run/test: empty for the dev VM (Linux x86-64), native for the host toolchain (explicit opt-in, e.g. macOS)"`
 }
 
 // SecretConfig is the [secrets] section.

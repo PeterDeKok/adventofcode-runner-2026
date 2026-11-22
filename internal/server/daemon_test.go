@@ -31,7 +31,7 @@ func testDaemonEnv(t *testing.T, extra map[string]string) map[string]string {
 	os.WriteFile(filepath.Join(cfg, "profile.toml"), []byte("schema = 1\nyear = 2026\n[gateway]\nmin_interval = \"0s\"\n"), 0o600)
 	env := map[string]string{
 		"AOC_DATA_DIR": filepath.Join(dir, "data"), "AOC_CONFIG_DIR": cfg, "HOME": dir,
-		"XDG_RUNTIME_DIR": t.TempDir(),
+		"XDG_RUNTIME_DIR": t.TempDir(), "AOC_RUN_MODE": "native",
 	}
 	for k, v := range extra {
 		env[k] = v

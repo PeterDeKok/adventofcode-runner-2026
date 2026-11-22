@@ -85,10 +85,10 @@ type forwardResponse struct {
 
 // forward runs a command inside the daemon (if one runs for this data dir)
 // and relays its output; confirmations are asked here.
-func forward(ctx context.Context, env Env, args []string) (int, bool) {
+func forward(ctx context.Context, env Env, args []string, timeout time.Duration) (int, bool) {
 	req := map[string]any{"args": args}
 	var resp forwardResponse
-	ok, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, 10*time.Minute)
+	ok, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, timeout)
 	if !ok {
 		return 0, false
 	}
@@ -111,7 +111,7 @@ func forward(ctx context.Context, env Env, args []string) (int, bool) {
 		}
 		req["confirm"] = resp.Confirm.Nonce
 		resp = forwardResponse{}
-		if _, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, 10*time.Minute); err != nil {
+		if _, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, timeout); err != nil {
 			fmt.Fprintf(env.Stderr, "aoc: %v\n", err)
 			return 1, true
 		}

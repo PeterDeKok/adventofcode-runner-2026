@@ -1,6 +1,8 @@
 package server
 
 import (
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 	"io"
 	"net/http"
 	"os"
@@ -72,7 +74,8 @@ type readyView struct {
 	Contact   bool            `json:"contact"`
 	Contract  string          `json:"contract"` // aoc.toml | Makefile | missing
 	Repo      string          `json:"repo"`
-	Executors map[string]bool `json:"executors"`
+	Executors map[string]bool `json:"executors"` // host toolchains (native runs)
+	Runs      string          `json:"runs"`      // native | dev VM: warm | dev VM: boots on first run | dev VM unavailable: why
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +155,20 @@ func (s *Server) ready() readyView {
 	for _, e := range executor.Known {
 		_, err := exec.LookPath(e)
 		rv.Executors[e] = err == nil
+	}
+	switch {
+	case a.RunMode() == app.RunNative:
+		rv.Runs = "native"
+	case vm.Platform() != nil:
+		rv.Runs = "dev VM unavailable: needs Linux x86-64 (set run_mode = native)"
+	case len(a.Dev().Running()) > 0:
+		rv.Runs = "dev VM: warm"
+	default:
+		if _, err := vm.LoadAssets(a.VMAssets()); err != nil {
+			rv.Runs = "dev VM unavailable: no VM assets (aoc vm build)"
+		} else {
+			rv.Runs = "dev VM: boots on first run"
+		}
 	}
 	return rv
 }

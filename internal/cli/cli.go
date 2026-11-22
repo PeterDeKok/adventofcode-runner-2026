@@ -11,9 +11,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
@@ -53,6 +55,10 @@ type Command struct {
 	// state (fetch, submit, ...): while a daemon runs for this data dir,
 	// they run inside it (no agent prompt per command); else locally.
 	Daemon bool
+	// Runs marks run and test: they go to the daemon too (its warm dev VM),
+	// with the repo resolved here (the daemon does not know this directory),
+	// unless -native asks for this machine's toolchain.
+	Runs bool
 	// Flags declares the command's flags on fs and returns the runner.
 	Flags func(fs *flag.FlagSet, c *Ctx) func(args []string) error
 }
@@ -156,8 +162,12 @@ func Run(ctx context.Context, env Env, args []string) int {
 		printCommandHelp(env.Stderr, cmd, path)
 		return 2
 	}
-	if cmd.Daemon && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" {
-		if code, ok := forward(ctx, env, args); ok {
+	if (cmd.Daemon || cmd.Runs) && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" && !(cmd.Runs && hasFlag(rest, "native")) {
+		fargs, timeout := args, 10*time.Minute
+		if cmd.Runs {
+			fargs, timeout = withRepo(c, args, rest), 40*time.Minute
+		}
+		if code, ok := forward(ctx, env, fargs, timeout); ok {
 			return code
 		}
 	}
@@ -176,6 +186,9 @@ func Run(ctx context.Context, env Env, args []string) int {
 		return 2
 	}
 	err := run(fs.Args())
+	if c.app != nil && env.App == nil {
+		c.app.Close() // this process's dev VMs
+	}
 	afterCommand(c, cmd.Name)
 	if err != nil {
 		if errors.Is(err, ErrUsage) {
@@ -299,4 +312,41 @@ func (c *Ctx) dayArg(flagDay int, args []string) (year, day int, rest []string, 
 		return
 	}
 	return year, day, rest, nil
+}
+
+// hasFlag reports whether args set the boolean flag name (-name, --name,
+// -name=true).
+func hasFlag(args []string, name string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		a = strings.TrimLeft(a, "-")
+		if a == name || a == name+"=true" {
+			return true
+		}
+	}
+	return false
+}
+
+// withRepo adds -repo with the repo resolved here (profile repo, else the
+// current directory), unless the arguments name one.
+func withRepo(c *Ctx, args, rest []string) []string {
+	for _, a := range rest {
+		if t := strings.TrimLeft(a, "-"); t == "repo" || strings.HasPrefix(t, "repo=") {
+			return args
+		}
+	}
+	a, err := c.App()
+	if err != nil {
+		return args
+	}
+	dir, err := filepath.Abs(a.Config.RepoDir("", c.home()))
+	if err != nil {
+		return args
+	}
+	return append(append([]string{}, args...), "-repo", dir)
 }

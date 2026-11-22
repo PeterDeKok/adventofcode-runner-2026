@@ -101,11 +101,12 @@ func init() {
 		},
 	})
 	register(&Command{
-		Name: "test", Summary: "run the day's tests (the contract's test command) with its confirmed samples in $PUZZLE_SAMPLES",
-		Usage: "[-year Y] [-repo DIR] [-s NAME|all] DAY",
+		Name: "test", Runs: true, Summary: "run the day's tests (the contract's test command) with its confirmed samples in $PUZZLE_SAMPLES (in the dev VM; -native: this machine)",
+		Usage: "[-year Y] [-repo DIR] [-s NAME|all] [-native] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit")
+			native := fs.Bool("native", false, "this machine's toolchain instead of the dev VM")
 			sol := solutionFlag(fs)
 			return func(args []string) error {
 				year, day, _, err := c.dayArg(0, args)
@@ -121,7 +122,7 @@ func init() {
 					if len(sols) > 1 {
 						c.Printf("== solution %s\n", s)
 					}
-					if err := runTests(c, year, day, s, *repo, *timeout); err != nil {
+					if err := runTests(c, year, day, s, *repo, *timeout, *native); err != nil {
 						if len(sols) == 1 {
 							return err
 						}
@@ -483,7 +484,7 @@ type testSample struct {
 	Answer string `json:"answer"`
 }
 
-func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time.Duration) error {
+func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time.Duration, native bool) error {
 	a, _ := c.App()
 	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
 	if err != nil {
@@ -521,7 +522,11 @@ func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time
 	if unconfirmed > 0 {
 		c.Printf("note: %d suggested sample answer(s) not confirmed yet: aoc samples %d\n", unconfirmed, day)
 	}
-	res := executor.Native{}.Run(c, executor.Spec{
+	ex, err := runExecutor(c, a, native, false)
+	if err != nil {
+		return err
+	}
+	res := ex.Run(c, executor.Spec{Phase: "test",
 		Executor: plan.Executor, Dir: ct.Dir, Command: plan.Run, Timeout: timeout,
 		Env: []string{"PUZZLE_SAMPLES=" + tmp},
 	})

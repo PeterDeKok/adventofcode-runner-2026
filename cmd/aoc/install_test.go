@@ -114,7 +114,7 @@ func TestFreshMachineToRunnableDayWithOneCommand(t *testing.T) {
 	env := freshEnv(t, home,
 		"AOC_INSTALL_URL="+url,
 		"AOC_SETUP_ARGS=-yes -contact me@example.invalid -lang go",
-		"AOC_BASE_URL="+fake.URL, "AOC_FAKE_NOW="+anchored,
+		"AOC_BASE_URL="+fake.URL, "AOC_FAKE_NOW="+anchored, "AOC_RUN_MODE=native",
 	)
 
 	// The one command.

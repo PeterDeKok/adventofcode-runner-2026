@@ -66,6 +66,9 @@ type App struct {
 	gwOnce sync.Once
 	gw     *gateway.Gateway
 	gwErr  error
+
+	devOnce sync.Once
+	dev     *vm.Dev
 }
 
 // Options for Open.
@@ -186,7 +189,43 @@ func (a *App) Gateway() (*gateway.Gateway, error) {
 	return a.gw, a.gwErr
 }
 
-// Runner builds the runner (native executor until VM executors exist).
+// Run modes (profile run_mode, or AOC_RUN_MODE for tests).
+const (
+	RunDev    = "vm-dev" // the default: a warm VM per repo
+	RunNative = "native" // the host's toolchain (opt-in)
+)
+
+// RunMode is the executor aoc run and aoc test use by default.
+func (a *App) RunMode() string {
+	m := a.Getenv("AOC_RUN_MODE")
+	if m == "" {
+		m = a.Config.Profile.RunMode
+	}
+	if m == RunNative {
+		return RunNative
+	}
+	return RunDev
+}
+
+// DevIdle is how long a dev VM stays up unused.
+const DevIdle = 30 * time.Minute
+
+// Dev is this process's dev VM executor (warm VMs live as long as the
+// process, or DevIdle unused; Close shuts them down).
+func (a *App) Dev() *vm.Dev {
+	a.devOnce.Do(func() { a.dev = &vm.Dev{Assets: a.VMAssets(), Idle: DevIdle} })
+	return a.dev
+}
+
+// Close shuts down what this app started (dev VMs).
+func (a *App) Close() {
+	if a.dev != nil {
+		a.dev.Close()
+	}
+}
+
+// Runner builds the runner with the native executor; callers pick another
+// (RunExecutor in the CLI).
 func (a *App) Runner(timeout time.Duration, progress func(string, ...any)) *runner.Runner {
 	return &runner.Runner{
 		Inputs: a.Inputs, Runs: a.Runs, Exec: executor.Native{}, Clock: a.Clock,

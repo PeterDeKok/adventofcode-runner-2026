@@ -52,7 +52,7 @@ repo = "`+repo+`"
 min_interval = "0s"
 fetch_delay = "5s"
 `), 0o600)
-	env := map[string]string{"AOC_BASE_URL": ts.URL, "AOC_DATA_DIR": filepath.Join(dir, "data"), "AOC_CONFIG_DIR": cfg, "HOME": dir}
+	env := map[string]string{"AOC_RUN_MODE": "native", "AOC_BASE_URL": ts.URL, "AOC_DATA_DIR": filepath.Join(dir, "data"), "AOC_CONFIG_DIR": cfg, "HOME": dir}
 	a, err := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
 	if err != nil {
 		t.Fatal(err)

@@ -25,6 +25,43 @@ type Proxy struct {
 	log   []string // "allowed host:port" / "refused host:port"
 	// Dial connects to an allowed target (tests point it at local servers).
 	Dial func(network, addr string) (net.Conn, error)
+
+	closed bool                  // SetOpen(false): refuse everything (a dev VM's run phase)
+	live   map[net.Conn]struct{} // open tunnels, cut when the proxy closes
+}
+
+// SetOpen opens or closes the proxy. Closing refuses new connections and
+// cuts the open ones, so code running in the VM has no way out.
+func (p *Proxy) SetOpen(open bool) {
+	p.mu.Lock()
+	p.closed = !open
+	var cut []net.Conn
+	if !open {
+		for c := range p.live {
+			cut = append(cut, c)
+		}
+	}
+	p.mu.Unlock()
+	for _, c := range cut {
+		c.Close()
+	}
+}
+
+func (p *Proxy) track(c net.Conn, on bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if on {
+		if p.closed {
+			return false
+		}
+		if p.live == nil {
+			p.live = map[net.Conn]struct{}{}
+		}
+		p.live[c] = struct{}{}
+		return true
+	}
+	delete(p.live, c)
+	return true
 }
 
 // StartProxy listens on dir/proxy.sock.
@@ -77,6 +114,12 @@ func (p *Proxy) handle(c net.Conn) {
 		return
 	}
 	target := strings.ToLower(req.Host)
+	if !p.track(c, true) {
+		p.note("refused (closed) " + target)
+		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\naoc dev VM: no network while your code runs\n")
+		return
+	}
+	defer p.track(c, false)
 	if req.Method != http.MethodConnect || !p.allow[target] {
 		p.note("refused " + req.Method + " " + target)
 		fmt.Fprintf(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\naoc build VM: only HTTPS to %s\n", strings.Join(p.allowed(), ", "))
