@@ -27,22 +27,25 @@ func solve(part int, input string) string {
 
 func main() {
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: {{.LayoutBin}} PART INPUT")
+		_, _ = fmt.Fprintln(os.Stderr, "usage: {{.LayoutBin}} PART INPUT")
 		os.Exit(2)
 	}
 	part, err := strconv.Atoi(os.Args[1])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "part:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "part:", err)
 		os.Exit(2)
 	}
 	input, err := os.ReadFile(os.Args[2])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	start := time.Now()
 	answer := solve(part, string(input))
 	// Optional: lets the runner separate algorithm time from process startup.
-	fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
-	fmt.Println(answer)
+	_, _ = fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
+	// The answer is the one write that matters: if it fails, say so by exit status.
+	if _, err := fmt.Println(answer); err != nil {
+		os.Exit(1)
+	}
 }
