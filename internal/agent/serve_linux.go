@@ -214,6 +214,11 @@ func run(o Options, x *Exec) Result {
 	}
 
 	r.Stdout, r.Stderr = stdout.Bytes(), stderr.Bytes()
+	// The result is one frame (maxFrame): carry stdout's tail only. The
+	// answer is its last line; the full output streamed already when asked.
+	if len(r.Stdout) > ResultStdoutMax {
+		r.Stdout = r.Stdout[len(r.Stdout)-ResultStdoutMax:]
+	}
 	r.OutputCut = cut.Load()
 	if st := cmd.ProcessState; st != nil {
 		r.ExitCode = st.ExitCode()

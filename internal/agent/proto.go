@@ -44,6 +44,10 @@ const (
 // rest is only counted (Result.OutputCut).
 const StreamMax = 16 << 20
 
+// ResultStdoutMax is how much of stdout's end a Result carries: the result
+// must fit one frame (base64 in JSON), and only the last line matters.
+const ResultStdoutMax = 1 << 20
+
 const (
 	maxFrame = 4 << 20
 	// MaxTree bounds a tar stream (a repo, an input, a build workspace).
@@ -96,7 +100,7 @@ type Result struct {
 	Err            string `json:"err,omitempty"` // the phase did not run or did not exit 0
 	TimedOut       bool   `json:"timed_out,omitempty"`
 	StdoutOverflow bool   `json:"stdout_overflow,omitempty"`
-	Stdout         []byte `json:"stdout"`
+	Stdout         []byte `json:"stdout"`            // the last ResultStdoutMax bytes
 	Stderr         []byte `json:"stderr"`            // tail
 	WallNS         *int64 `json:"wall_ns,omitempty"` // the process, start to exit, measured in the guest
 	UserNS         *int64 `json:"user_ns,omitempty"`

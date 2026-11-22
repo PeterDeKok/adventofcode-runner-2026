@@ -242,3 +242,16 @@ func TestOutDir(t *testing.T) {
 		t.Fatalf("after an empty get: %+v", r)
 	}
 }
+
+// A run that prints more than a frame holds on stdout still gets its result
+// back (stdout's tail), and the connection stays usable.
+func TestLargeStdoutFitsTheResult(t *testing.T) {
+	c, _ := serveRig(t)
+	r := execute(t, c, Exec{Command: `head -c 6000000 /dev/zero | tr '\0' 'x'; echo; echo 42`, Dir: t.TempDir()})
+	if r.ExitCode != 0 || len(r.Stdout) > ResultStdoutMax || !strings.HasSuffix(string(r.Stdout), "\n42\n") {
+		t.Fatalf("exit %d, %d bytes, ends %q", r.ExitCode, len(r.Stdout), r.Stdout[max(0, len(r.Stdout)-10):])
+	}
+	if r := execute(t, c, Exec{Command: "echo ok", Dir: t.TempDir()}); string(r.Stdout) != "ok\n" {
+		t.Fatalf("after: %+v", r)
+	}
+}
