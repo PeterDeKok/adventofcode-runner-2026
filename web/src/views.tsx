@@ -523,7 +523,8 @@ function benchMarks(v: BenchVersion): string {
 /** Your own benchmarks for the day: newest code version first, per solution and part. */
 export function Benchmarks(props: { view: DayView; part: number; solution: string; onBench: () => void }) {
   const { view } = props;
-  const many = new Set(view.benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
+  const benchmarks = view.benchmarks ?? []; // a daemon from before benchmarks sends none
+  const many = new Set(benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
   const job = view.bench_job;
   return (
     <section>
@@ -534,7 +535,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
             : <button className="link-btn" onClick={props.onBench}>[bench part {props.part}{props.solution !== "main" ? ` · ${props.solution}` : ""}]</button>} <kbd>b</kbd>
         </span>
       </div>
-      {view.benchmarks.length === 0 ? (
+      {benchmarks.length === 0 ? (
         <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (a fresh VM per run, 2 warmups, 10 measured runs)</div>
       ) : (
         <div className="table-wrap">
@@ -543,7 +544,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
               <tr>{many && <th>solution</th>}<th>part</th><th>code</th><th className="num">median</th><th className="num">range</th><th>verdict</th><th>when</th></tr>
             </thead>
             <tbody>
-              {view.benchmarks.map((b, i) => (
+              {benchmarks.map((b, i) => (
                 <tr key={i} title={b.reason ?? ""}>
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>

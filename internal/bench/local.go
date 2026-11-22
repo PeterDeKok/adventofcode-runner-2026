@@ -149,7 +149,7 @@ func History(rs []LocalResult, n int) []Version {
 		}
 		return groups[i].part < groups[j].part
 	})
-	var out []Version
+	out := []Version{} // never null in JSON: the dashboard maps over it
 	for _, g := range groups {
 		for _, a := range byGroup[g] {
 			r, v := a.best, a.v

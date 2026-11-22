@@ -208,6 +208,18 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 	if dv.Locked || len(dv.Articles) != 1 || !dv.Input || len(dv.Samples) != 1 || dv.Samples[0].Provenance != "suggested" {
 		t.Fatalf("unlocked day: %+v", dv)
 	}
+	// Lists the dashboard maps over are never null (a day without benchmarks
+	// once rendered a blank page).
+	{
+		w := r.do("GET", "/api/day/2", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, nil)
+		var raw map[string]any
+		json.Unmarshal(w.Body.Bytes(), &raw)
+		for k, v := range raw {
+			if v == nil {
+				t.Errorf("day view field %q is null", k)
+			}
+		}
+	}
 
 	cmd := func(line string) commandResponse {
 		var resp commandResponse
