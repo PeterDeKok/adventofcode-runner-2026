@@ -39,6 +39,11 @@ func testDaemonEnv(t *testing.T, extra map[string]string) map[string]string {
 	return env
 }
 
+// chanWriter sends each write to a channel, to see when output arrives.
+type chanWriter chan string
+
+func (c chanWriter) Write(p []byte) (int, error) { c <- string(p); return len(p), nil }
+
 func runCLI(env map[string]string, args ...string) (string, string, int) {
 	var out, errb bytes.Buffer
 	code := cli.Run(context.Background(), cli.Env{Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return env[k] }}, args)
@@ -96,6 +101,47 @@ func TestDaemonRunsCLICommands(t *testing.T) {
 	}
 	if out, _, _ := runCLI(env, "daemon", "status"); !strings.Contains(out, "cookie:    unlocked") {
 		t.Fatalf("status: %s", out)
+	}
+
+	// Forwarded output arrives live: the sample's line is printed while the
+	// input run still waits.
+	repo, gate := gatedRepo(t)
+	lines := make(chan string, 64)
+	runDone := make(chan int, 1)
+	go func() {
+		runDone <- cli.Run(context.Background(), cli.Env{Stdout: chanWriter(lines), Stderr: chanWriter(lines),
+			Getenv: func(k string) string { return cliEnv[k] }}, []string{"run", "2", "-p", "1", "-repo", repo})
+	}()
+	for seen := ""; !strings.Contains(seen, "sample"); {
+		select {
+		case l := <-lines:
+			if strings.Contains(l, "day 2 part 1") {
+				t.Fatalf("input result before its gate opened: %q", l)
+			}
+			seen += l
+		case code := <-runDone:
+			t.Fatalf("forwarded run ended before its gate opened: %d %q", code, seen)
+		case <-time.After(20 * time.Second):
+			t.Fatalf("no live output; so far %q", seen)
+		}
+	}
+	os.WriteFile(gate, nil, 0o644)
+	if code := <-runDone; code != 0 {
+		t.Fatalf("forwarded run: %d", code)
+	}
+
+	// A forwarded submit asks here while the daemon waits; no submits nothing.
+	var out bytes.Buffer
+	asked := ""
+	code := cli.Run(context.Background(), cli.Env{Stdout: &out, Stderr: &out, Getenv: func(k string) string { return cliEnv[k] },
+		Confirm: func(p string) (bool, error) { asked = p; return false, nil }}, []string{"submit", "2", "-p", "1", "777"})
+	if code != 0 || !strings.Contains(asked, `Submit "777"`) || !strings.Contains(out.String(), "not submitted") {
+		t.Fatalf("forwarded submit: %d asked %q: %s", code, asked, out.String())
+	}
+	for _, q := range fake.Requests() {
+		if q.Method == "POST" {
+			t.Fatal("a declined submit reached the server")
+		}
 	}
 	// A second daemon for the same data dir refuses to start.
 	if _, e, code := runCLI(env, "daemon", "run", "-addr", "127.0.0.1:0"); code == 0 || !strings.Contains(e, "already running") {

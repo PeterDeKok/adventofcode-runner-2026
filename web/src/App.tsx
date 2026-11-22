@@ -85,7 +85,8 @@ export function App(props: { token: string }) {
   const [cmd, setCmd] = useState<string | null>(null);
   const [last, setLast] = useState<CommandResult | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [confirm, setConfirm] = useState<{ line: string; prompt: string; nonce: string } | null>(null);
+  // A confirmation the running command waits on; answer resolves it.
+  const [confirm, setConfirm] = useState<{ prompt: string; answer: (yes: boolean) => void } | null>(null);
   const [help, setHelp] = useState(false);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -292,20 +293,22 @@ export function App(props: { token: string }) {
     void loadState();
   }, [api, loadState]);
 
-  const runCommand = useCallback(async (input: string, nonce?: string): Promise<CommandResult | null> => {
+  const runCommand = useCallback(async (input: string): Promise<CommandResult | null> => {
     setBusy(true);
     const line = withYear(input, year, state?.default_year);
+    setLast(null);
     try {
-      const res = await api.command(line, nonce);
-      if (res.confirm) {
-        setConfirm({ line, prompt: res.confirm.prompt, nonce: res.confirm.nonce });
-      } else {
-        setLast(res);
-        // Keys and buttons never open the command panel (it takes the focus,
-        // so the next hotkeys would be typed into it): a toast says how it
-        // went, and : shows the full output.
-        if (cmd === null) setToast(toastFor(res));
-      }
+      const res = await api.command(line, {
+        onOutput: (stdout, stderr) => setLast({ code: 0, stdout, stderr, args: [line], took_ns: 0, changed: false }),
+        onConfirm: (prompt) => new Promise<boolean>((resolve) => {
+          setConfirm({ prompt, answer: (yes) => { setConfirm(null); resolve(yes); } });
+        }),
+      });
+      setLast(res);
+      // Keys and buttons never open the command panel (it takes the focus,
+      // so the next hotkeys would be typed into it): a toast says how it
+      // went, and : shows the full output.
+      if (cmd === null) setToast(toastFor(res));
       await loadState();
       if (day !== null) await loadDay(day);
       setSel(0);
@@ -343,8 +346,8 @@ export function App(props: { token: string }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (confirm) {
-        if (e.key === "y" || e.key === "Enter") { e.preventDefault(); const c = confirm; setConfirm(null); void runCommand(c.line, c.nonce); }
-        if (e.key === "n" || e.key === "Escape") { e.preventDefault(); setConfirm(null); }
+        if (e.key === "y" || e.key === "Enter") { e.preventDefault(); confirm.answer(true); }
+        if (e.key === "n" || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
         return;
       }
       if (typing) {
@@ -514,8 +517,8 @@ export function App(props: { token: string }) {
             <p style={{ color: "var(--bright)" }}>{confirm.prompt}</p>
             <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>
             <div className="actions">
-              <button className="ghost-btn" onClick={() => setConfirm(null)}>[n] cancel</button>
-              <button className="primary" autoFocus onClick={() => { const c = confirm; setConfirm(null); void runCommand(c.line, c.nonce); }}>[y] submit</button>
+              <button className="ghost-btn" onClick={() => confirm.answer(false)}>[n] cancel</button>
+              <button className="primary" autoFocus onClick={() => confirm.answer(true)}>[y] submit</button>
             </div>
           </div>
         </div>

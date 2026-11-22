@@ -209,17 +209,17 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		t.Fatalf("unlocked day: %+v", dv)
 	}
 
-	cmd := func(line, nonce string) commandResponse {
+	cmd := func(line string) commandResponse {
 		var resp commandResponse
-		r.api("POST", "/api/command", map[string]string{"line": line, "confirm": nonce}, &resp)
+		r.api("POST", "/api/command", map[string]string{"line": line}, &resp)
 		return resp
 	}
-	if resp := cmd("samples confirm -day 2 "+dv.Samples[0].Short, ""); resp.Code != 0 {
+	if resp := cmd("samples confirm -day 2 " + dv.Samples[0].Short); resp.Code != 0 {
 		t.Fatalf("confirm: %+v", resp)
 	}
 	for part := 1; part <= 2; part++ {
 		p := map[int]string{1: "1", 2: "2"}[part]
-		if resp := cmd("run 2 -p "+p, ""); resp.Code != 0 || !strings.Contains(resp.Stdout, "[unverified]") {
+		if resp := cmd("run 2 -p " + p); resp.Code != 0 || !strings.Contains(resp.Stdout, "[unverified]") {
 			t.Fatalf("run part %d: %+v", part, resp)
 		}
 		r.api("GET", "/api/day/2", nil, &dv)
@@ -227,18 +227,19 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		if pv.DefaultAnswer == "" || pv.Preview == nil || pv.Preview.Refusal != "" {
 			t.Fatalf("submit card part %d: %+v %+v", part, pv, pv.Preview)
 		}
-		// Submitting asks for confirmation first; nothing is sent until then.
+		// Submitting needs a confirmation, which only a streamed command can
+		// ask; nothing is sent until it is given.
 		before := len(r.fake.Requests())
-		resp := cmd("submit 2 -p "+p, "")
-		if resp.Confirm == nil || !strings.Contains(resp.Confirm.Prompt, pv.DefaultAnswer) || len(r.fake.Requests()) != before {
-			t.Fatalf("submit without confirmation: %+v", resp)
+		if resp := cmd("submit 2 -p " + p); resp.Code == 0 || len(r.fake.Requests()) != before {
+			t.Fatalf("submit without a way to confirm: %+v", resp)
 		}
-		if bad := cmd("submit 2 -p "+p, "forged"); bad.Confirm == nil {
-			t.Fatal("forged nonce accepted")
+		if w := r.do("POST", "/api/command/answer", "127.0.0.1:8026", "", r.s.Token, map[string]any{"nonce": "forged", "yes": true}); w.Code != http.StatusNotFound {
+			t.Fatalf("forged answer: %d", w.Code)
 		}
-		resp = cmd("submit 2 -p "+p, cmd("submit 2 -p "+p, "").Confirm.Nonce)
-		if resp.Code != 0 || !strings.Contains(resp.Stdout, "accepted") {
-			t.Fatalf("submit part %d: %+v", part, resp)
+		prompt := ""
+		out, resp := r.streamed("submit 2 -p "+p, func(q string) bool { prompt = q; return true })
+		if resp.Code != 0 || !strings.Contains(prompt, pv.DefaultAnswer) || !strings.Contains(out, "accepted") {
+			t.Fatalf("submit part %d: asked %q: %q %+v", part, prompt, out, resp)
 		}
 		r.api("GET", "/api/day/2", nil, &dv)
 		if dv.Parts[part-1].Accepted == "" || len(dv.Articles) != 2 {
@@ -271,7 +272,7 @@ func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 	start := time.Now()
 	slowDone := make(chan commandResponse, 1)
 	go func() {
-		slowDone <- r.s.RunCommand(context.Background(), []string{"run", "1", "-p", "1", "-repo", slow}, "")
+		slowDone <- r.s.RunCommand(context.Background(), []string{"run", "1", "-p", "1", "-repo", slow})
 	}()
 	var st stateView
 	for deadline := time.Now().Add(10 * time.Second); ; {

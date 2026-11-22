@@ -62,8 +62,26 @@ export interface DayView {
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;
-  changed: boolean; confirm?: { prompt: string; nonce: string };
-  busy?: boolean; cancelled?: boolean;
+  changed: boolean; busy?: boolean; cancelled?: boolean;
+}
+/** One line of a streamed command (POST /api/command with stream: true). */
+export interface StreamEvent {
+  stdout?: string; stderr?: string;
+  confirm?: { prompt: string; nonce: string };
+  done?: CommandResult; // its stdout/stderr: only what was not streamed
+}
+/** How a running command reaches the page: output as it is written, and
+ * confirmations it waits on (answered false when there is no onConfirm). */
+export interface CommandHandlers {
+  onOutput?: (stdout: string, stderr: string) => void;
+  onConfirm?: (prompt: string) => Promise<boolean>;
+}
+
+/** Splits buffered NDJSON into complete events and the unfinished rest. */
+export function splitEvents(buf: string): [StreamEvent[], string] {
+  const lines = buf.split("\n");
+  const rest = lines.pop() ?? "";
+  return [lines.filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as StreamEvent), rest];
 }
 export interface Completion { text: string; help: string }
 /** Self-update state (GET /api/update). */
@@ -162,8 +180,39 @@ export class Api {
 
   state(): Promise<State> { return this.call(`/api/state${this.q()}`); }
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
-  command(line: string, confirm?: string): Promise<CommandResult> {
-    return this.call("/api/command", { method: "POST", body: JSON.stringify({ line, confirm }) });
+  /** Runs a command line, streaming its output to h as it is written. */
+  async command(line: string, h: CommandHandlers = {}): Promise<CommandResult> {
+    const res = await fetch("/api/command", {
+      method: "POST",
+      headers: { "X-AOC-Token": this.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ line, stream: true }),
+    });
+    if (!res.ok || !res.body) {
+      const body = await res.json().catch(() => ({ error: res.statusText }));
+      throw new ApiError((body as { error?: string }).error ?? res.statusText);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", out = "", err = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new ApiError("the command's output ended early; it may still be running");
+      let events: StreamEvent[];
+      [events, buf] = splitEvents(buf + dec.decode(value, { stream: true }));
+      for (const ev of events) {
+        if (ev.stdout || ev.stderr) {
+          out += ev.stdout ?? "";
+          err += ev.stderr ?? "";
+          h.onOutput?.(out, err);
+        }
+        if (ev.confirm) {
+          const yes = h.onConfirm ? await h.onConfirm(ev.confirm.prompt) : false;
+          // A late answer (timed out, cancelled) shows in the command's output.
+          await this.call("/api/command/answer", { method: "POST", body: JSON.stringify({ nonce: ev.confirm.nonce, yes }) }).catch(() => undefined);
+        }
+        if (ev.done) return { ...ev.done, stdout: out + ev.done.stdout, stderr: err + ev.done.stderr };
+      }
+    }
   }
   addSample(day: number, part: number, input: string, answer: string): Promise<{ id: string; short: string }> {
     return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer }) });

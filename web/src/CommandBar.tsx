@@ -49,7 +49,7 @@ export function CommandBar(props: {
     setBusy(true);
     try {
       const res = await props.onRun(l);
-      if (res && res.code === 0 && !res.confirm) setLine("");
+      if (res && res.code === 0) setLine("");
     } finally {
       setBusy(false);
       input.current?.focus();
@@ -98,12 +98,12 @@ export function CommandBar(props: {
           ))}
         </div>
       )}
-      {busy && <pre className="output muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</pre>}
-      {!busy && last && (last.stdout || last.stderr) && (
+      {(busy || (last && (last.stdout || last.stderr))) && (
         <pre className="output">
-          <span className="muted">:{last.args.join(" ")}{"\n"}</span>
-          {last.stdout}
-          {last.stderr && <span className="err">{last.stderr}</span>}
+          {last && <span className="muted">:{last.args.join(" ")}{"\n"}</span>}
+          {last?.stdout}
+          {last?.stderr && <span className="err">{last.stderr}</span>}
+          {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</span>}
         </pre>
       )}
       <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>

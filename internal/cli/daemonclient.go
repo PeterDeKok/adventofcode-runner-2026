@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -72,53 +73,89 @@ func DaemonCall(getenv func(string) string, method, path string, body, out any, 
 	return true, nil
 }
 
+// forwardResponse is the end of a streamed command.
 type forwardResponse struct {
-	Code    int    `json:"code"`
-	Busy    bool   `json:"busy"`
+	Code   int    `json:"code"`
+	Stdout string `json:"stdout"` // only what was not streamed
+	Stderr string `json:"stderr"`
+}
+
+// forwardEvent is one line of a streamed command (see server/stream.go).
+type forwardEvent struct {
 	Stdout  string `json:"stdout"`
 	Stderr  string `json:"stderr"`
 	Confirm *struct {
 		Prompt string `json:"prompt"`
 		Nonce  string `json:"nonce"`
 	} `json:"confirm"`
+	Done *forwardResponse `json:"done"`
 }
 
 // forward runs a command inside the daemon (if one runs for this data dir)
-// and relays its output; confirmations are asked here.
-func forward(ctx context.Context, env Env, args []string, timeout time.Duration) (int, bool) {
-	req := map[string]any{"args": args}
-	var resp forwardResponse
-	ok, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, timeout)
-	if !ok {
+// and relays its output as it is written; a confirmation is asked here while
+// the command waits. ok is false when no daemon answers.
+func forward(ctx context.Context, env Env, args []string, timeout time.Duration) (code int, ok bool) {
+	sock, err := DaemonSocketFor(env.Getenv)
+	if err != nil {
 		return 0, false
 	}
+	client := DaemonClient(sock, timeout)
+	b, _ := json.Marshal(map[string]any{"args": args, "stream": true})
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://aoc/api/command", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
 	if err != nil {
+		return 0, false // no daemon
+	}
+	defer resp.Body.Close()
+	fail := func(err error) (int, bool) {
 		fmt.Fprintf(env.Stderr, "aoc: %v\n", err)
 		return 1, true
 	}
-	if resp.Confirm != nil {
-		yes := false
-		if env.Confirm != nil {
-			yes, err = env.Confirm(resp.Confirm.Prompt)
-			if err != nil {
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e)
+		if e.Error == "" {
+			e.Error = resp.Status
+		}
+		return fail(fmt.Errorf("daemon: %s", e.Error))
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
+		return fail(errors.New("the daemon runs an older aoc than this one; `aoc daemon restart` updates it"))
+	}
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev forwardEvent
+		if err := dec.Decode(&ev); err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
+			return fail(fmt.Errorf("daemon: the command's output ended early (%v); `aoc daemon status` shows whether it still runs", err))
+		}
+		io.WriteString(env.Stdout, ev.Stdout)
+		io.WriteString(env.Stderr, ev.Stderr)
+		if c := ev.Confirm; c != nil {
+			yes := false
+			if env.Confirm != nil {
+				if yes, err = env.Confirm(c.Prompt); err != nil {
+					yes = false
+				}
+			}
+			// The command reports "not confirmed" itself; an answer that no
+			// longer reaches it (timed out) shows in its output too.
+			if _, err := DaemonCall(env.Getenv, "POST", "/api/command/answer",
+				map[string]any{"nonce": c.Nonce, "yes": yes}, nil, 10*time.Second); err != nil {
 				fmt.Fprintf(env.Stderr, "aoc: %v\n", err)
-				return 1, true
 			}
 		}
-		if !yes {
-			fmt.Fprintln(env.Stderr, "not confirmed; nothing sent")
-			return 1, true
-		}
-		req["confirm"] = resp.Confirm.Nonce
-		resp = forwardResponse{}
-		if _, err := DaemonCall(env.Getenv, "POST", "/api/command", req, &resp, timeout); err != nil {
-			fmt.Fprintf(env.Stderr, "aoc: %v\n", err)
-			return 1, true
+		if d := ev.Done; d != nil {
+			io.WriteString(env.Stdout, d.Stdout)
+			io.WriteString(env.Stderr, d.Stderr)
+			return d.Code, true
 		}
 	}
-	io.WriteString(env.Stdout, resp.Stdout)
-	io.WriteString(env.Stderr, resp.Stderr)
-	return resp.Code, true
 }
 
 // printDaemonLine says whether a daemon runs and holds the cookie, with a

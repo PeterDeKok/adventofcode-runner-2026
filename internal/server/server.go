@@ -48,13 +48,13 @@ type Server struct {
 
 	started time.Time
 
-	cmdMu    sync.Mutex  // guards running
-	running  *runningCmd // the command in progress; commands run one at a time
-	confirms confirmStore
-	events   broker
-	team     teamSyncer
-	bench    benchRunner
-	ctx      context.Context // the serve context (nil in tests)
+	cmdMu   sync.Mutex  // guards running
+	running *runningCmd // the command in progress; commands run one at a time
+	answers answerStore // confirmations streamed commands wait on
+	events  broker
+	team    teamSyncer
+	bench   benchRunner
+	ctx     context.Context // the serve context (nil in tests)
 
 	fetches fetchQueue // on-demand fetches of days not stored yet
 	keeper  keeper     // the session cookie (daemon)
@@ -71,7 +71,7 @@ func New(a *app.App, year int, static fs.FS) *Server {
 		panic(err)
 	}
 	return &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
-		confirms: confirmStore{m: map[string]pending{}}, started: time.Now()}
+		started: time.Now()}
 }
 
 // Notify tells connected dashboards that data for a day changed (0: all).
@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
 	api.HandleFunc("GET /api/gateway", s.handleGateway)
 	api.HandleFunc("POST /api/command", s.handleCommand)
+	api.HandleFunc("POST /api/command/answer", s.handleAnswer)
 	api.HandleFunc("POST /api/cancel", s.handleCancel)
 	api.HandleFunc("GET /api/complete", s.handleComplete)
 	api.HandleFunc("GET /api/events", s.handleEvents)
@@ -255,30 +256,29 @@ func refused(args []string) (string, string, bool) {
 }
 
 type commandRequest struct {
-	Line    string   `json:"line"`
-	Args    []string `json:"args,omitempty"`    // instead of Line (the CLI forwarding a command)
-	Confirm string   `json:"confirm,omitempty"` // nonce from a previous confirm response
+	Line string   `json:"line"`
+	Args []string `json:"args,omitempty"` // instead of Line (the CLI forwarding a command)
+	// Stream answers with NDJSON events as the command writes (stream.go).
+	// Only a streamed command can ask a confirmation; without a stream, a
+	// command that needs one fails.
+	Stream bool `json:"stream,omitempty"`
 }
 
 type commandResponse struct {
-	Code    int         `json:"code"`
-	Busy    bool        `json:"busy,omitempty"`      // refused: another command is running
-	Cancel  bool        `json:"cancelled,omitempty"` // stopped by /api/cancel
-	Stdout  string      `json:"stdout"`
-	Stderr  string      `json:"stderr"`
-	Confirm *confirmAsk `json:"confirm,omitempty"`
-	Args    []string    `json:"args"`
-	Took    int64       `json:"took_ns"`
-	Changed bool        `json:"changed"`
+	Code    int      `json:"code"`
+	Busy    bool     `json:"busy,omitempty"`      // refused: another command is running
+	Cancel  bool     `json:"cancelled,omitempty"` // stopped by /api/cancel
+	Stdout  string   `json:"stdout"`
+	Stderr  string   `json:"stderr"`
+	Args    []string `json:"args"`
+	Took    int64    `json:"took_ns"`
+	Changed bool     `json:"changed"`
 }
 
 type confirmAsk struct {
 	Prompt string `json:"prompt"`
 	Nonce  string `json:"nonce"`
 }
-
-// errNeedsConfirm stops a command at its confirmation prompt.
-var errNeedsConfirm = errors.New("needs confirmation")
 
 func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	var req commandRequest
@@ -302,7 +302,11 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, fmt.Errorf("`%s` is not available here: %s", name, why))
 		return
 	}
-	resp := s.RunCommand(r.Context(), args, req.Confirm)
+	if req.Stream {
+		s.streamCommand(w, r, args)
+		return
+	}
+	resp := s.RunCommand(r.Context(), args)
 	writeJSON(w, resp)
 }
 
@@ -343,12 +347,23 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"cancelled": ok, "args": args})
 }
 
-// RunCommand runs one command line through the CLI with the shared app. A
-// confirmation prompt is answered "yes" only when nonce was issued for exactly
-// that prompt; otherwise the command stops and a new nonce is returned.
-// Commands run one at a time: while one runs, another is refused at once
-// (Busy) instead of queueing behind it.
-func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) commandResponse {
+// RunCommand runs one command line through the CLI with the shared app,
+// without a way to ask for confirmation (streamCommand has one). Commands run
+// one at a time: while one runs, another is refused at once (Busy) instead of
+// queueing behind it.
+func (s *Server) RunCommand(ctx context.Context, args []string) commandResponse {
+	return s.runCommand(ctx, args, cmdIO{})
+}
+
+// cmdIO is how a running command talks back besides its final response.
+type cmdIO struct {
+	stdout, stderr io.Writer // live copies of the output (streaming); nil: none
+	// ask asks a confirmation while the command waits (streaming); nil: the
+	// command cannot ask, and one that needs to fails.
+	ask func(ctx context.Context, prompt string) (bool, error)
+}
+
+func (s *Server) runCommand(ctx context.Context, args []string, cio cmdIO) commandResponse {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.cmdMu.Lock()
@@ -361,7 +376,7 @@ func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) co
 	cur := &runningCmd{Args: args, Started: time.Now(), cancel: cancel}
 	s.running = cur
 	s.cmdMu.Unlock()
-	return s.runClaimed(ctx, cur, args, nonce)
+	return s.runClaimed(ctx, cur, args, cio)
 }
 
 // claim takes the command slot for something that is not a command (a
@@ -382,9 +397,9 @@ func (s *Server) release() {
 	s.cmdMu.Unlock()
 }
 
-func (s *Server) runClaimed(ctx context.Context, cur *runningCmd, args []string, nonce string) commandResponse {
+func (s *Server) runClaimed(ctx context.Context, cur *runningCmd, args []string, cio cmdIO) commandResponse {
 	s.events.publish(`{"kind":"running","day":0}`)
-	resp := s.runLocked(ctx, cur, args, nonce)
+	resp := s.runLocked(ctx, cur, args, cio)
 	s.cmdMu.Lock()
 	s.running = nil
 	s.cmdMu.Unlock()
@@ -392,26 +407,29 @@ func (s *Server) runClaimed(ctx context.Context, cur *runningCmd, args []string,
 	return resp
 }
 
-func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, nonce string) (resp commandResponse) {
+func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, cio cmdIO) (resp commandResponse) {
 	defer func() {
 		if p := recover(); p != nil {
 			resp = commandResponse{Code: 1, Args: args, Stderr: fmt.Sprintf("internal error: %v\n", p)}
 		}
 	}()
 	var out, errb bytes.Buffer
-	var ask *confirmAsk
-	start := time.Now()
-	code := cli.Run(ctx, cli.Env{
-		Stdout: &out, Stderr: &errb, Getenv: func(string) string { return "" },
+	stdout, stderr := io.Writer(&out), io.Writer(&errb)
+	if cio.stdout != nil {
+		stdout = io.MultiWriter(&out, cio.stdout)
+	}
+	if cio.stderr != nil {
+		stderr = io.MultiWriter(&errb, cio.stderr)
+	}
+	env := cli.Env{
+		Stdout: stdout, Stderr: stderr, Getenv: func(string) string { return "" },
 		Clock: s.App.Clock, App: s.App,
-		Confirm: func(prompt string) (bool, error) {
-			if nonce != "" && s.confirms.take(nonce, prompt) {
-				return true, nil
-			}
-			ask = &confirmAsk{Prompt: prompt, Nonce: s.confirms.issue(prompt)}
-			return false, errNeedsConfirm
-		},
-	}, args)
+	}
+	if cio.ask != nil {
+		env.Confirm = func(prompt string) (bool, error) { return cio.ask(ctx, prompt) }
+	}
+	start := time.Now()
+	code := cli.Run(ctx, env, args)
 	resp = commandResponse{Code: code, Stdout: out.String(), Stderr: errb.String(), Args: args, Took: int64(time.Since(start))}
 	s.cmdMu.Lock()
 	stopped := cur.stopped
@@ -422,47 +440,8 @@ func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, 
 			resp.Stderr += "cancelled\n"
 		}
 	}
-	if ask != nil && !stopped {
-		resp.Confirm, resp.Code, resp.Stderr = ask, 0, ""
-		return resp
-	}
 	resp.Changed = true
 	return resp
-}
-
-type pending struct {
-	prompt  string
-	expires time.Time
-}
-
-type confirmStore struct {
-	mu sync.Mutex
-	m  map[string]pending
-}
-
-func (c *confirmStore) issue(prompt string) string {
-	var b [16]byte
-	rand.Read(b[:])
-	n := hex.EncodeToString(b[:])
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	for k, p := range c.m {
-		if now.After(p.expires) {
-			delete(c.m, k)
-		}
-	}
-	c.m[n] = pending{prompt: prompt, expires: now.Add(2 * time.Minute)}
-	return n
-}
-
-// take consumes a nonce if it was issued for prompt and has not expired.
-func (c *confirmStore) take(nonce, prompt string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	p, ok := c.m[nonce]
-	delete(c.m, nonce)
-	return ok && p.prompt == prompt && time.Now().Before(p.expires)
 }
 
 func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
