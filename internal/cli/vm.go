@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -287,6 +288,9 @@ func printBenchMode(c *Ctx, path string) {
 		c.Printf("aoc-bench-mode: %s, %s\n", path, problem)
 	default:
 		c.Printf("aoc-bench-mode: %s, ready (benchmark mode is %s)\n", path, state)
+		if src := scriptSource("aoc-bench-mode"); !sameFile(src, path) {
+			c.Printf("note: the installed script differs from %s (this aoc's version): reinstall it with the first command below\n", src)
+		}
 	}
 	g := vm.CheckGate(bench.Profile.CPUs)
 	if g.OK() {
@@ -305,11 +309,15 @@ previous settings afterwards. It is a small root-owned script with fixed
 paths that reads no environment; one sudoers rule (NOSETENV) lets %[3]s run
 it with on, off or status and nothing else.
 
-To install it (from a release archive, or this repo's scripts/):
+To install it (from a release archive, or this repo's scripts/); the
+sudoers rule is checked before it is installed:
 
   sudo install -D -o root -g root -m 0755 %[1]s %[2]s
-  echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' | sudo tee /etc/sudoers.d/aoc-bench-mode
-  sudo chmod 0440 /etc/sudoers.d/aoc-bench-mode && sudo visudo -c
+  rule=$(mktemp) && echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' > "$rule" \\
+    && visudo -cf "$rule" && sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/aoc-bench-mode; rm -f "$rule"
+
+The installed copy is what runs as root: after aoc ships a new version of
+the script, run the first command again (aoc vm bench-mode says when).
 
 To remove it: sudo rm %[2]s /etc/sudoers.d/aoc-bench-mode
 `, scriptSource("aoc-bench-mode"), path, who)
@@ -327,4 +335,11 @@ func scriptSource(name string) string {
 		}
 	}
 	return "./" + name
+}
+
+// sameFile reports whether two files have the same content.
+func sameFile(a, b string) bool {
+	x, err1 := os.ReadFile(a)
+	y, err2 := os.ReadFile(b)
+	return err1 == nil && err2 == nil && bytes.Equal(x, y)
 }

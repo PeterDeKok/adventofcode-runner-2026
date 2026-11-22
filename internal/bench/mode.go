@@ -42,6 +42,9 @@ func (m SudoMode) Off(ctx context.Context) error { _, err := m.run(ctx, "off"); 
 // ModeStatus describes the bench-mode helper: "" when usable (installed
 // root-owned, not writable by others, and the sudo rule works).
 func ModeStatus(ctx context.Context, path string) (state, problem string) {
+	if !filepath.IsAbs(path) {
+		return "", "the path must be absolute (sudo rules match the full path)"
+	}
 	if _, err := os.Stat(path); err != nil {
 		return "", "not installed"
 	}
@@ -65,6 +68,9 @@ func ModeStatus(ctx context.Context, path string) (state, problem string) {
 
 // WithMode returns the helper as a Mode when it is installed, else nil.
 func WithMode(path string) Mode {
+	if !filepath.IsAbs(path) {
+		return nil
+	}
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
