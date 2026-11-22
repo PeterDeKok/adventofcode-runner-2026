@@ -12,6 +12,16 @@ import { Settings } from "./settings";
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
 
+interface Toast { ok: boolean; text: string; more: boolean }
+
+/** A one-line summary of a command's result: its last output line. */
+export function toastFor(res: CommandResult): Toast {
+  const ok = res.code === 0;
+  const lines = (ok ? res.stdout : res.stderr || res.stdout).split("\n").map((l) => l.trim()).filter(Boolean);
+  const text = lines.length ? lines[lines.length - 1].replace(/^aoc [a-z ]+: /, "") : ok ? `${res.args.join(" ")}: done` : `${res.args.join(" ")} failed`;
+  return { ok, text, more: lines.length > 1 || (!ok && !!res.stdout) };
+}
+
 // Paths: /, /day/N, /team, /settings, each optionally under /YYYY (another
 // year than the default one).
 function splitPath(): { year: number | null; rest: string } {
@@ -62,6 +72,7 @@ export function App(props: { token: string }) {
   const [details, setDetails] = useState(false);
   const [cmd, setCmd] = useState<string | null>(null);
   const [last, setLast] = useState<CommandResult | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
   const [confirm, setConfirm] = useState<{ line: string; prompt: string; nonce: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [answer, setAnswer] = useState("");
@@ -214,6 +225,13 @@ export function App(props: { token: string }) {
     }
   }, [unlockedNow, day, loadDay, loadState]);
 
+  // Successes fade after a few seconds; errors stay until esc or the next action.
+  useEffect(() => {
+    if (!toast?.ok) return;
+    const t = setTimeout(() => setToast((cur) => (cur === toast ? null : cur)), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   // Default part: the first unsolved one.
   const curPart = part ?? (view?.parts[0]?.accepted ? 2 : 1);
   // The selected solution, if the day still has it (days differ).
@@ -257,7 +275,10 @@ export function App(props: { token: string }) {
         setConfirm({ line, prompt: res.confirm.prompt, nonce: res.confirm.nonce });
       } else {
         setLast(res);
-        if (cmd === null && (res.code !== 0 || res.stdout)) setCmd(""); // show the output
+        // Keys and buttons never open the command panel (it takes the focus,
+        // so the next hotkeys would be typed into it): a toast says how it
+        // went, and : shows the full output.
+        if (cmd === null) setToast(toastFor(res));
       }
       await loadState();
       if (day !== null) await loadDay(day);
@@ -346,14 +367,19 @@ export function App(props: { token: string }) {
         case "submit": if (!locked) submit(); break;
         case "confirm": {
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
-          if (s) void runCommand(`samples confirm -day ${d} -part ${s.part} ${s.short}`);
+          if (s) {
+            void runCommand(`samples confirm -day ${d} -part ${s.part} ${s.short}`);
+          } else {
+            const other = view?.samples.some((x) => x.part !== curPart && x.provenance === "suggested");
+            setToast({ ok: false, more: false, text: `no suggested sample left for part ${curPart}${other ? ` (part ${curPart === 1 ? 2 : 1} has one: p switches part)` : ""}` });
+          }
           break;
         }
         case "select": setSel((i) => Math.max(0, Math.min((view?.runs.length ?? 1) - 1, i + action.delta))); break;
         case "details": setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
-        case "escape": setHelp(false); setDetails(false); break;
+        case "escape": setHelp(false); setDetails(false); setToast(null); break;
         case "view": setTab((t) => tabs[(tabs.indexOf(t) + 1) % tabs.length]); break;
       }
     }
@@ -424,6 +450,13 @@ export function App(props: { token: string }) {
           <CommandBar api={api} initial={cmd} last={last} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
         )}
       </div>
+      {toast && (
+        <div className={`toast ${toast.ok ? "ok" : "bad"}`} role="status" aria-live="polite">
+          <span>{toast.ok ? "✓" : "✗"} {toast.text}</span>
+          {toast.more && <span className="muted"> · <kbd>:</kbd> full output</span>}
+          <button className="link-btn" aria-label="dismiss" onClick={() => setToast(null)}>[x]</button>
+        </div>
+      )}
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
         {state.year !== state.default_year && <span className="warn">{state.year}</span>}
