@@ -189,6 +189,23 @@ recorded as `vm-dev` and never count as benchmarks.
 How you build, test and debug in your own repo is up to you; aoc only needs
 the contract's commands.
 
+### What runs print
+
+Stdout is the answer (its last line). Everything else a solution prints is
+yours, and aoc keeps it:
+
+- **Live:** `aoc run` shows the solution's stderr as it is written, raw, so
+  colours and redrawn screens work, under a header per run; the build's
+  output too, so compile errors show at once. `-o` adds stdout, `-q` shows
+  nothing. `aoc test` streams the test output in full.
+- **Recorded:** each run's stdout, stderr and build output, with the time of
+  every write, go to `runs/<year>/dDD/<run id>.out.jsonl` (up to 4 MiB per
+  run). In the dashboard, a run's details show it with colours rendered, per
+  stream, and JSON lines on stderr (e.g. Go's `slog` JSON handler) as a log
+  table with level filters.
+- **Never for benchmarks:** benchmark runs are neither streamed nor
+  recorded.
+
 ## Benchmark-grade runs in VMs
 
 `aoc run 3 -vm` runs the same contract the way team benchmarks do: a fresh

@@ -35,7 +35,10 @@ export interface Run {
   executor?: string; mode: string; repo?: string; form?: string; commit?: string; dirty?: boolean;
   metrics: Metrics; measurement_version: number;
   seq: number; label: string;
+  output?: boolean; // what it printed is recorded (GET .../runs/{id}/output)
 }
+/** One piece of a run's recorded output, as it was printed. */
+export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut"; data: string }
 export interface Sample {
   id: string; short: string; index: number; part: number; expected: string;
   provenance: "suggested" | "confirmed"; input: string; last?: Run;
@@ -187,6 +190,10 @@ export class Api {
 
   state(): Promise<State> { return this.call(`/api/state${this.q()}`); }
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
+  async runOutput(day: number, id: string): Promise<Chunk[]> {
+    const r = await this.call<{ chunks: Chunk[] }>(`/api/day/${day}/runs/${encodeURIComponent(id)}/output${this.q()}`);
+    return r.chunks;
+  }
   /** Runs a command line, streaming its output to h as it is written. */
   async command(line: string, h: CommandHandlers = {}): Promise<CommandResult> {
     const res = await fetch("/api/command", {

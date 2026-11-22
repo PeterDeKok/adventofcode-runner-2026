@@ -5,14 +5,18 @@ import (
 	"flag"
 	"fmt"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"io"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runner"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
@@ -29,7 +33,7 @@ func init() {
 		Name:    "run",
 		Runs:    true,
 		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input (in the dev VM; -native: this machine)",
-		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-repo DIR] [-timeout D] DAY",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-repo DIR] [-timeout D] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -42,6 +46,8 @@ func init() {
 			var ids multiFlag
 			fs.Var(&ids, "input", "run against this stored input (ID prefix) instead of your own; repeatable")
 			sol := solutionFlag(fs)
+			stdout := fs.Bool("o", false, "also show what the solution prints on stdout, as it prints it")
+			quiet := fs.Bool("q", false, "don't show what the solution prints (it is still recorded)")
 			return func(args []string) error {
 				year, d, _, err := c.dayArg(*day, args)
 				if err != nil {
@@ -61,7 +67,9 @@ func init() {
 					if len(sols) > 1 {
 						c.Printf("== solution %s\n", s)
 					}
-					if err := runOne(c, a, year, d, p, s, *repo, *timeout, *samplesOnly, *native, *inVM, ids); err != nil {
+					o := runOpts{year: year, day: d, part: p, sol: s, repo: *repo, timeout: *timeout, samplesOnly: *samplesOnly,
+						native: *native, inVM: *inVM, ids: ids, stdout: *stdout, quiet: *quiet}
+					if err := runOne(c, a, o); err != nil {
 						if len(sols) == 1 {
 							return err
 						}
@@ -362,17 +370,34 @@ func printWarnings(c *Ctx, ws []string) {
 }
 
 // runOne runs one solution of a day.
-func runOne(c *Ctx, a *app.App, year, d, p int, sol, repo string, timeout time.Duration, samplesOnly, native, inVM bool, ids []string) error {
-	r := a.Runner(timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
-	ex, err := runExecutor(c, a, native, inVM)
+// runOpts is one `aoc run` of one solution.
+type runOpts struct {
+	year, day, part int
+	sol, repo       string
+	timeout         time.Duration
+	samplesOnly     bool
+	native, inVM    bool
+	ids             []string
+	stdout, quiet   bool // show the solution's stdout too; show nothing it prints
+}
+
+func runOne(c *Ctx, a *app.App, o runOpts) error {
+	year, d, p, sol := o.year, o.day, o.part, o.sol
+	pt := &passthrough{w: c.Stderr, stdout: o.stdout}
+	r := a.Runner(o.timeout, func(f string, args ...any) { pt.finish(); fmt.Fprintf(c.Stderr, f, args...) })
+	ex, err := runExecutor(c, a, o.native, o.inVM)
 	if err != nil {
 		return err
 	}
 	r.Exec = ex
+	if !o.quiet {
+		r.Live = pt.run
+	}
 	out, err := r.Run(c, runner.Request{
-		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(repo, c.Getenv("HOME")),
-		SamplesOnly: samplesOnly, Inputs: ids, Solution: sol,
+		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(o.repo, c.Getenv("HOME")),
+		SamplesOnly: o.samplesOnly, Inputs: o.ids, Solution: sol,
 	})
+	pt.finish()
 	printWarnings(c, out.Warnings)
 	if err != nil {
 		return err
@@ -431,4 +456,63 @@ func runExecutor(c *Ctx, a *app.App, native, isolated bool) (executor.Executor, 
 		return a.VMExecutor(c.Stderr), nil
 	}
 	return a.Dev(), nil
+}
+
+// passthrough shows what runs print, as they print it, under a header per
+// run: stderr (and the build's output) always, stdout with -o. Bytes go
+// through unchanged, so colours and cursor moves work; after each run the
+// terminal's colours are reset and the line ended.
+type passthrough struct {
+	w      io.Writer
+	stdout bool
+	mu     sync.Mutex
+	open   bool // something was printed since the last finish
+	nl     bool // the last byte printed was a newline
+	header string
+	shown  bool // this run's header is printed
+}
+
+func (p *passthrough) run(rec runs.Record) executor.OutputFunc {
+	p.finish()
+	p.mu.Lock()
+	what := "your input"
+	switch {
+	case rec.InputKind == inputs.KindSample:
+		what = "sample " + rec.Input[:min(10, len(rec.Input))]
+	case !rec.Personal:
+		what = "input " + rec.Input[:min(10, len(rec.Input))]
+	}
+	p.header, p.shown = fmt.Sprintf("── %s · part %d ", what, rec.Part), false
+	p.mu.Unlock()
+	return func(s executor.Stream, _ time.Duration, b []byte) {
+		if s == executor.Stdout && !p.stdout {
+			return
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !p.shown {
+			label := p.header
+			if s == 0 {
+				label = "── build "
+			}
+			fmt.Fprintf(p.w, "\x1b[2m%s%s\x1b[0m\n", label, strings.Repeat("─", max(4, 44-utf8.RuneCountInString(label))))
+			p.shown = s != 0 // the run's own header still follows the build's
+		}
+		p.w.Write(b)
+		p.open, p.nl = true, b[len(b)-1] == '\n'
+	}
+}
+
+// finish ends a run's output: colours reset, the line ended.
+func (p *passthrough) finish() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.open {
+		return
+	}
+	io.WriteString(p.w, "\x1b[0m")
+	if !p.nl {
+		io.WriteString(p.w, "\n")
+	}
+	p.open = false
 }

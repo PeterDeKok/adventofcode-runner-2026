@@ -17,6 +17,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 )
 
 // Guest network addresses of QEMU's user-mode network. The build VM's only
@@ -206,7 +207,7 @@ func (s *Session) countFromHost(ctx context.Context) error {
 		return err
 	}
 	g.start()
-	_, _, err = s.Exec(ctx, agent.Exec{Command: "true", Dir: "/"})
+	_, _, err = s.Exec(ctx, agent.Exec{Command: "true", Dir: "/"}, nil)
 	n, serr := g.stop()
 	switch {
 	case err != nil:
@@ -290,7 +291,14 @@ func (s *Session) Get(ctx context.Context, dir string, w io.Writer) error {
 
 // Exec runs one phase and returns its result and the host-measured wall time
 // of the phase (request sent to result received).
-func (s *Session) Exec(ctx context.Context, x agent.Exec) (agent.Result, time.Duration, error) {
+// Exec runs one phase. With out set, the phase streams its output there as
+// it is written.
+func (s *Session) Exec(ctx context.Context, x agent.Exec, out executor.OutputFunc) (agent.Result, time.Duration, error) {
+	x.Stream = out != nil
+	var onOut func(byte, time.Duration, []byte)
+	if out != nil {
+		onOut = func(st byte, at time.Duration, p []byte) { out(executor.Stream(st), at, p) }
+	}
 	var r agent.Result
 	var start time.Time
 	err := s.call(ctx, func() error {
@@ -300,7 +308,7 @@ func (s *Session) Exec(ctx context.Context, x agent.Exec) (agent.Result, time.Du
 		start = time.Now()
 		return s.conn.Send(agent.Msg{Kind: "exec", Exec: &x})
 	}, func() error {
-		m, err := s.conn.Recv()
+		m, err := s.conn.RecvResult(onOut)
 		if s.host != nil {
 			n, cerr := s.host.stop()
 			if err == nil && cerr == nil && m.Result != nil && m.Result.Instructions == nil {

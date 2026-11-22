@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
+import { AnsiText } from "./output";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -101,8 +102,8 @@ export function CommandBar(props: {
       {(busy || (last && (last.stdout || last.stderr))) && (
         <pre className="output">
           {last && <span className="muted">:{last.args.join(" ")}{"\n"}</span>}
-          {last?.stdout}
-          {last?.stderr && <span className="err">{last.stderr}</span>}
+          {last?.stdout && <AnsiText text={last.stdout} />}
+          {last?.stderr && <AnsiText text={last.stderr} className="err" />}
           {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</span>}
         </pre>
       )}

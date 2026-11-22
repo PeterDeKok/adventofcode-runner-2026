@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.handleState)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
+	api.HandleFunc("GET /api/day/{day}/runs/{id}/output", s.handleRunOutput)
 	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
 	api.HandleFunc("GET /api/gateway", s.handleGateway)

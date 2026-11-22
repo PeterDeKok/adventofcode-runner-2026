@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -33,6 +35,38 @@ type Spec struct {
 	// Input is the host path of the input file a run reads. Native runs use
 	// it in place; a VM gets a copy at its GuestInput path.
 	Input string
+	// Output, when set, receives the phase's stdout and stderr as they are
+	// written, with the time since the phase started (logs, redrawn
+	// screens). Benchmarks never set it.
+	Output OutputFunc
+}
+
+// Stream names an output stream.
+type Stream byte
+
+const (
+	Stdout Stream = 1
+	Stderr Stream = 2
+)
+
+// OutputFunc receives output as it is written. Calls for one phase never
+// overlap.
+type OutputFunc func(s Stream, at time.Duration, p []byte)
+
+// liveWriter passes writes to an OutputFunc, stamped with the time since
+// start, one call at a time.
+type liveWriter struct {
+	mu    *sync.Mutex
+	fn    OutputFunc
+	s     Stream
+	start *time.Time
+}
+
+func (w liveWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fn(w.s, time.Since(*w.start), append([]byte(nil), p...))
+	return len(p), nil
 }
 
 // GuestPaths is implemented by executors that run code elsewhere (VMs): the
@@ -163,6 +197,12 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	stdout := &tailBuffer{max: maxOut, onOverflow: func() { stop(ErrStdoutLimit) }}
 	stderr := &tailBuffer{max: stderrTail}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	start := time.Now()
+	if s.Output != nil {
+		var mu sync.Mutex
+		cmd.Stdout = io.MultiWriter(stdout, liveWriter{&mu, s.Output, Stdout, &start})
+		cmd.Stderr = io.MultiWriter(stderr, liveWriter{&mu, s.Output, Stderr, &start})
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// Kill the whole process group: builds and `make` spawn children.
@@ -170,7 +210,7 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	}
 	cmd.WaitDelay = 2 * time.Second
 
-	start := time.Now()
+	start = time.Now()
 	err := cmd.Run()
 	r := Result{Wall: time.Since(start), Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 	if st := cmd.ProcessState; st != nil {

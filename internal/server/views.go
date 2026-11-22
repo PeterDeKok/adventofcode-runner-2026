@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 	"io"
@@ -460,4 +461,38 @@ func (s *Server) years(shown, shownStars int) []yearRef {
 		out = append(out, r)
 	}
 	return out
+}
+
+// handleRunOutput serves what a run printed (runs.ReadOutput). The id must
+// be one of the day's runs, so nothing from the request reaches a path.
+func (s *Server) handleRunOutput(w http.ResponseWriter, r *http.Request) {
+	a := s.App
+	year := s.year(r)
+	day, err := strconv.Atoi(r.PathValue("day"))
+	if err != nil || a.Calendar.Check(year, day) != nil {
+		apiError(w, http.StatusBadRequest, errors.New("bad day"))
+		return
+	}
+	recs, _, err := a.Runs.Read(year, day)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	id := r.PathValue("id")
+	for _, rec := range recs {
+		if rec.ID != id {
+			continue
+		}
+		cs, err := runs.ReadOutput(a.Runs.Root, year, day, rec.ID)
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if cs == nil {
+			cs = []runs.Chunk{}
+		}
+		writeJSON(w, map[string]any{"run": rec.ID, "chunks": cs})
+		return
+	}
+	apiError(w, http.StatusNotFound, errors.New("no such run"))
 }

@@ -45,7 +45,7 @@ func TestBootAndExec(t *testing.T) {
 	if s.Hello.Kernel != pinnedKernel(t) || s.Hello.CPUs != 2 || (!s.Hello.Perf && s.Hello.PerfErr == "") {
 		t.Fatalf("hello: %+v", s.Hello)
 	}
-	r, _, err := s.Exec(ctx, agent.Exec{Command: "node --version; touch /usr/x 2>&1 || echo ro; echo ok > /work/w && cat /work/w", Dir: "/work"})
+	r, _, err := s.Exec(ctx, agent.Exec{Command: "node --version; touch /usr/x 2>&1 || echo ro; echo ok > /work/w && cat /work/w", Dir: "/work"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestNoPMUInVM(t *testing.T) {
 	if s.Hello.Perf || !strings.Contains(s.Hello.PerfErr, "no virtual PMU") {
 		t.Fatalf("hello: %+v", s.Hello)
 	}
-	r, _, err := s.Exec(ctx, agent.Exec{Command: "echo ok", Dir: "/work"})
+	r, _, err := s.Exec(ctx, agent.Exec{Command: "echo ok", Dir: "/work"}, nil)
 	if err != nil || r.ExitCode != 0 || string(r.Stdout) != "ok\n" {
 		t.Fatalf("exec: %+v %v", r, err)
 	}
@@ -121,7 +121,7 @@ func TestHostCountingInVMScalesWithWork(t *testing.T) {
 		t.Skipf("host-side counting unavailable: %s", s.CountNote)
 	}
 	count := func(n int) int64 {
-		r, _, err := s.Exec(ctx, agent.Exec{Command: fmt.Sprintf("node -e 'let x=0; for (let i=0;i<%d;i++) x+=i; console.log(x>0)'", n), Dir: "/work"})
+		r, _, err := s.Exec(ctx, agent.Exec{Command: fmt.Sprintf("node -e 'let x=0; for (let i=0;i<%d;i++) x+=i; console.log(x>0)'", n), Dir: "/work"}, nil)
 		if err != nil || r.ExitCode != 0 || r.Instructions == nil {
 			t.Fatalf("exec: %+v %v", r, err)
 		}

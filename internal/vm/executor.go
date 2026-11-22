@@ -162,7 +162,7 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 	env := envList(m.BuildEnv)
 	proxy := "http://" + ProxyAddr
 	env = append(env, "HTTPS_PROXY="+proxy, "https_proxy="+proxy, "HTTP_PROXY="+proxy, "http_proxy="+proxy, "NO_PROXY=localhost,127.0.0.1")
-	res, wall, err := sess.Exec(vmctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)})
+	res, wall, err := sess.Exec(vmctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}, s.Output)
 	if err != nil {
 		return r, err
 	}
@@ -194,7 +194,7 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 		return executor.Result{}, err
 	}
 	defer v.Close()
-	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout})
+	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output})
 }
 
 // RunVM is a run VM (no network device) holding one build's workspace, for
@@ -213,6 +213,8 @@ type RunOptions struct {
 	// Fresh runs in a fresh copy of the workspace with emptied scratch
 	// space, so nothing an earlier run wrote is visible (benchmarks).
 	Fresh bool
+	// Output receives the run's output as it is written (never benchmarks).
+	Output executor.OutputFunc
 }
 
 // StartRun boots a run VM with the workspace of s's build (s.Executor,
@@ -270,7 +272,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 			return r, err
 		}
 	}
-	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh})
+	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh}, o.Output)
 	if err != nil {
 		return r, err
 	}

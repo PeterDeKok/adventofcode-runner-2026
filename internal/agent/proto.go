@@ -6,6 +6,7 @@
 // are JSON; files travel as tar streams in data frames ended by an end frame.
 // The host speaks first only after the agent's hello; every request gets
 // exactly one reply (put: ok; get: a tar stream; exec: result; shutdown: ok).
+// An exec with Stream set also sends output frames before its result.
 package agent
 
 import (
@@ -22,17 +23,26 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Version identifies the protocol; host and agent must agree.
-const Version = 2
+const Version = 3
 
 // Frame types.
 const (
 	FrameJSON byte = 1
 	FrameData byte = 2
 	FrameEnd  byte = 3
+	// FrameOutput carries output of a streaming exec: one byte for the
+	// stream (1 stdout, 2 stderr), the time since the process started as a
+	// big-endian uint64 of nanoseconds, then the bytes.
+	FrameOutput byte = 4
 )
+
+// StreamMax bounds how much of each stream a streaming exec sends; the
+// rest is only counted (Result.OutputCut).
+const StreamMax = 16 << 20
 
 const (
 	maxFrame = 4 << 20
@@ -71,6 +81,9 @@ type Exec struct {
 	// directories (/tmp, /dev/shm) and every file in the input directory but
 	// input.txt: nothing an earlier run wrote is visible (benchmarks).
 	Fresh bool `json:"fresh,omitempty"`
+	// Stream sends stdout and stderr as output frames while the command
+	// runs (never for benchmarks).
+	Stream bool `json:"stream,omitempty"`
 }
 
 // Result of an Exec. Metrics are nil when unavailable.
@@ -87,6 +100,7 @@ type Result struct {
 	PeakMemory     *int64 `json:"peak_memory,omitempty"` // bytes, cgroup memory.peak
 	Instructions   *int64 `json:"instructions,omitempty"`
 	MetricsErr     string `json:"metrics_err,omitempty"`
+	OutputCut      bool   `json:"output_cut,omitempty"` // a stream went past StreamMax; the rest was not sent
 }
 
 // Conn is one end of the stream.
@@ -152,6 +166,40 @@ func (c *Conn) Recv() (Msg, error) {
 		return m, fmt.Errorf("protocol: want a message, got frame type %d", t)
 	}
 	return m, json.Unmarshal(p, &m)
+}
+
+// SendOutput sends one output frame.
+func (c *Conn) SendOutput(stream byte, at time.Duration, p []byte) error {
+	b := make([]byte, 9+len(p))
+	b[0] = stream
+	binary.BigEndian.PutUint64(b[1:9], uint64(at))
+	copy(b[9:], p)
+	return c.frame(FrameOutput, b)
+}
+
+// RecvResult reads the reply to an exec, passing output frames that come
+// before it to fn (which may be nil).
+func (c *Conn) RecvResult(fn func(stream byte, at time.Duration, p []byte)) (Msg, error) {
+	for {
+		t, p, err := c.next()
+		if err != nil {
+			return Msg{}, err
+		}
+		switch t {
+		case FrameOutput:
+			if len(p) < 9 {
+				return Msg{}, errors.New("protocol: short output frame")
+			}
+			if fn != nil {
+				fn(p[0], time.Duration(binary.BigEndian.Uint64(p[1:9])), p[9:])
+			}
+		case FrameJSON:
+			var m Msg
+			return m, json.Unmarshal(p, &m)
+		default:
+			return Msg{}, fmt.Errorf("protocol: want a result, got frame type %d", t)
+		}
+	}
 }
 
 // dataWriter turns writes into data frames.

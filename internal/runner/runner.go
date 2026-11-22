@@ -30,6 +30,11 @@ type Runner struct {
 	DataDir  string
 	Timeout  time.Duration // per phase; default 10 minutes
 	Progress func(format string, args ...any)
+	// Live, when set, gets each run's output as it is written (the CLI
+	// passes it through); nil for none. The record says which run it is.
+	Live func(rec runs.Record) executor.OutputFunc
+	// NoRecord turns off recording what runs print (tests of other things).
+	NoRecord bool
 }
 
 // Request is one `aoc run`.
@@ -192,8 +197,10 @@ func (b *batch) run(ctx context.Context, e inputs.Entry) runs.Record {
 	return rec
 }
 
-func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
-	rec := runs.Record{
+// execute runs one input. The result is named: the deferred close of the
+// output recording marks it.
+func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
+	rec = runs.Record{
 		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part, Solution: solutionField(b.req.Solution),
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
@@ -213,12 +220,18 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 		rec.Verdict, rec.Reason = runs.Failed, fmt.Sprintf("no executor for %q", plan.Executor)
 		return rec
 	}
+	out, done := b.output(&rec)
+	defer done()
 	if plan.Build != "" {
 		res, ok := b.built[plan.BuildKey]
 		if !ok {
 			b.r.progress("build: %s\n", plan.Build)
+			var buildOut executor.OutputFunc
+			if out != nil {
+				buildOut = func(_ executor.Stream, at time.Duration, p []byte) { out(0, at, p) }
+			}
 			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout(),
-				Phase: "build", BuildKey: plan.BuildKey})
+				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut})
 			res = &r
 			b.built[plan.BuildKey] = res
 		}
@@ -229,7 +242,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 		}
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath()})
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out})
 	m := &rec.Metrics
 	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(res.Wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
 	if res.PeakRSS > 0 {
@@ -257,6 +270,45 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 	}
 	rec.Verdict, rec.Expected, rec.ExpectedProvenance = runs.Judge(rec.Answer, e.Answers, b.req.Part)
 	return rec
+}
+
+// output is the sink for a run's output (build output arrives as stream
+// 0): recorded next to the runs log and passed to Live. done closes the
+// recording and marks the record when there is one.
+func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func()) {
+	var live executor.OutputFunc
+	if b.r.Live != nil {
+		live = b.r.Live(*rec)
+	}
+	var recd *runs.Recorder
+	if !b.r.NoRecord && b.r.DataDir != "" {
+		recd = runs.NewRecorder(b.r.DataDir, rec.Year, rec.Day, rec.ID)
+	}
+	if live == nil && recd == nil {
+		return nil, func() {}
+	}
+	out := func(s executor.Stream, at time.Duration, p []byte) {
+		if recd != nil {
+			stream := runs.StreamBuild
+			switch s {
+			case executor.Stdout:
+				stream = runs.StreamOut
+			case executor.Stderr:
+				stream = runs.StreamErr
+			}
+			recd.Write(stream, at, p)
+		}
+		if live != nil {
+			live(s, at, p)
+		}
+	}
+	return out, func() {
+		if recd != nil {
+			if ok, _ := recd.Close(); ok {
+				rec.Output = true
+			}
+		}
+	}
 }
 
 func errText(r executor.Result) string {

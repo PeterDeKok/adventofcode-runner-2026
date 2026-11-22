@@ -526,12 +526,18 @@ func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time
 	if err != nil {
 		return err
 	}
+	// The test output as it is written, in full (the result keeps only tails).
 	res := ex.Run(c, executor.Spec{Phase: "test",
 		Executor: plan.Executor, Dir: ct.Dir, Command: plan.Run, Timeout: timeout,
 		Env: []string{"PUZZLE_SAMPLES=" + tmp},
+		Output: func(s executor.Stream, _ time.Duration, p []byte) {
+			if s == executor.Stdout {
+				c.Stdout.Write(p)
+			} else {
+				c.Stderr.Write(p)
+			}
+		},
 	})
-	c.Stdout.Write(res.Stdout)
-	c.Stderr.Write(res.Stderr)
 	if res.Err != nil {
 		return fmt.Errorf("tests failed: %v", res.Err)
 	}

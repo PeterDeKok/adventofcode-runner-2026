@@ -326,6 +326,8 @@ export function App(props: { token: string }) {
     }
   }, [api, cmd, day, loadDay, loadState, state?.default_year, year]);
 
+  const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
+
   // b: benchmark your own code for this day and part (the benchmark worker
   // runs it; the day view follows it through bench events).
   const benchMine = useCallback(async (d: number, p: number) => {
@@ -473,7 +475,8 @@ export function App(props: { token: string }) {
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
-                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
+                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }}
+                    loadOutput={loadOutput} />
                   <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
                 </>
               )}

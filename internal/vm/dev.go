@@ -312,7 +312,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 			return r, err
 		}
 	}
-	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)})
+	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}, s.Output)
 	if err != nil {
 		return r, err
 	}
@@ -338,7 +338,7 @@ func (v *devVM) sync(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	res, _, err := v.sess.Exec(ctx, agent.Exec{Command: "mkdir -p /work && find /work -mindepth 1 -delete", Dir: "/", TimeoutNS: int64(30 * time.Second)})
+	res, _, err := v.sess.Exec(ctx, agent.Exec{Command: "mkdir -p /work && find /work -mindepth 1 -delete", Dir: "/", TimeoutNS: int64(30 * time.Second)}, nil)
 	if err != nil {
 		return err
 	}

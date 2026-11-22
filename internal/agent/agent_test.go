@@ -177,3 +177,40 @@ func TestFreshRunsStartClean(t *testing.T) {
 		t.Fatal("the input was removed")
 	}
 }
+
+// A streaming exec sends its output as it is written, before the result,
+// with timestamps; a plain exec sends none.
+func TestStreamingExec(t *testing.T) {
+	c, _ := serveRig(t)
+	if err := c.Send(Msg{Kind: "exec", Exec: &Exec{Command: "echo one >&2; sleep 0.2; printf 'two'; echo three >&2", Dir: t.TempDir(), Stream: true}}); err != nil {
+		t.Fatal(err)
+	}
+	type chunk struct {
+		s  byte
+		at time.Duration
+		p  string
+	}
+	var got []chunk
+	m, err := c.RecvResult(func(s byte, at time.Duration, p []byte) { got = append(got, chunk{s, at, string(p)}) })
+	if err != nil || m.Kind != "result" || m.Result.ExitCode != 0 {
+		t.Fatalf("exec: %+v %v", m, err)
+	}
+	var errs, outs string
+	for _, g := range got {
+		if g.s == 2 {
+			errs += g.p
+		} else {
+			outs += g.p
+		}
+	}
+	if errs != "one\nthree\n" || outs != "two" || got[0].p != "one\n" || got[len(got)-1].at < 200*time.Millisecond {
+		t.Fatalf("chunks: %+v", got)
+	}
+	if string(m.Result.Stdout) != "two" || string(m.Result.Stderr) != "one\nthree\n" {
+		t.Fatalf("result keeps the output too: %+v", m.Result)
+	}
+	// Without Stream: no output frames (Recv would fail on one).
+	if r := execute(t, c, Exec{Command: "echo quiet >&2", Dir: t.TempDir()}); string(r.Stderr) != "quiet\n" {
+		t.Fatalf("plain: %+v", r)
+	}
+}

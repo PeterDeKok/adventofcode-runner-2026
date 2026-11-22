@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -208,5 +210,54 @@ func TestLintFindsCommittedInputs(t *testing.T) {
 	w := LintRepo(repo, f.r.DataDir)
 	if len(w) != 2 || !strings.Contains(strings.Join(w, "\n"), "data.txt: identical to a stored puzzle input") {
 		t.Fatalf("%q", w)
+	}
+}
+
+// What a run prints is recorded next to the runs log, per stream in order,
+// with the build's output in the run that built (here the sample, which
+// runs first), and passed live; the record says it is there.
+func TestRunOutputIsRecordedAndLive(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte(`schema = 1
+executor = "go"
+build = "echo compiling"
+run = "printf 'step 1\n' >&2; printf 'frame\n'; printf '{\"level\":\"info\",\"msg\":\"done\"}\n' >&2; echo 42"
+`), 0o644)
+	var live []string
+	f.r.Live = func(rec runs.Record) executor.OutputFunc {
+		return func(s executor.Stream, _ time.Duration, p []byte) { live = append(live, fmt.Sprintf("%d:%s", s, p)) }
+	}
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if err != nil || len(out.Samples) != 1 || len(out.Main) != 1 || !out.Main[0].Output || !out.Samples[0].Output {
+		t.Fatalf("%+v %+v %v", out.Samples, out.Main, err)
+	}
+	streams := func(id string) map[string]string {
+		cs, err := runs.ReadOutput(f.r.DataDir, year, day, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, c := range cs {
+			m[c.Stream] += c.Data
+		}
+		return m
+	}
+	want := map[string]string{"err": "step 1\n{\"level\":\"info\",\"msg\":\"done\"}\n", "out": "frame\n42\n"}
+	if got := streams(out.Main[0].ID); !reflect.DeepEqual(got, want) {
+		t.Fatalf("main recorded %q, want %q", got, want)
+	}
+	want["build"] = "compiling\n"
+	if got := streams(out.Samples[0].ID); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sample recorded %q, want %q", got, want)
+	}
+	if len(live) < 3 || live[0] != "0:compiling\n" {
+		t.Fatalf("live %q", live)
+	}
+	// A run that prints nothing leaves no recording.
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"true\"\n"), 0o644)
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if out.Main[0].Output {
+		t.Fatalf("silent run marked: %+v", out.Main[0])
 	}
 }

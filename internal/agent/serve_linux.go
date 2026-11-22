@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,7 @@ type Options struct {
 	Seal string
 
 	sealed *bool
+	conn   *Conn // for output frames of streaming execs
 
 	perf    bool // instruction counting works (probed at start)
 	perfErr string
@@ -57,6 +59,7 @@ func Serve(c *Conn, o Options) error {
 	}
 	o.perf, o.perfErr = h.Perf, h.PerfErr
 	o.sealed = new(bool)
+	o.conn = c
 	if err := c.Send(Msg{Kind: "hello", Hello: &h}); err != nil {
 		return err
 	}
@@ -132,6 +135,12 @@ func run(o Options, x *Exec) Result {
 	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, o.BaseEnv...), x.Env...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	var outStart time.Time
+	var cut atomic.Bool
+	if x.Stream && o.conn != nil {
+		cmd.Stdout = io.MultiWriter(stdout, &streamWriter{c: o.conn, stream: 1, start: &outStart, cut: &cut})
+		cmd.Stderr = io.MultiWriter(stderr, &streamWriter{c: o.conn, stream: 2, start: &outStart, cut: &cut})
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	var cg string
@@ -166,6 +175,7 @@ func run(o Options, x *Exec) Result {
 	}
 
 	start := time.Now()
+	outStart = start
 	if err := cmd.Start(); err != nil {
 		r.Err, r.ExitCode = err.Error(), -1
 		return r
@@ -187,6 +197,7 @@ func run(o Options, x *Exec) Result {
 	}
 
 	r.Stdout, r.Stderr = stdout.Bytes(), stderr.Bytes()
+	r.OutputCut = cut.Load()
 	if st := cmd.ProcessState; st != nil {
 		r.ExitCode = st.ExitCode()
 		u, s := int64(st.UserTime()), int64(st.SystemTime())
@@ -511,4 +522,31 @@ func (t *tailBuffer) Bytes() []byte {
 		return t.buf[len(t.buf)-t.max:]
 	}
 	return t.buf
+}
+
+// streamWriter sends a streaming exec's output to the host as it is
+// written, up to StreamMax per stream.
+type streamWriter struct {
+	c      *Conn
+	stream byte
+	start  *time.Time
+	sent   int
+	cut    *atomic.Bool
+}
+
+func (w *streamWriter) Write(p []byte) (int, error) {
+	q := p
+	if room := StreamMax - w.sent; len(q) > room {
+		q = q[:max(room, 0)]
+		w.cut.Store(true)
+	}
+	for len(q) > 0 {
+		n := min(len(q), maxFrame-9)
+		if err := w.c.SendOutput(w.stream, time.Since(*w.start), q[:n]); err != nil {
+			return len(p), nil // the host went away; the phase still finishes
+		}
+		w.sent += n
+		q = q[n:]
+	}
+	return len(p), nil
 }

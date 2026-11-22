@@ -58,6 +58,22 @@ func TestDevVM(t *testing.T) {
 	if r := phase("run", "ls stale.txt", ""); r.ExitCode == 0 {
 		t.Fatal("a deleted file is still in /work")
 	}
+	// Output streams from the guest as it is written, with the time since
+	// the start (order is kept within a stream; stdout and stderr are
+	// separate pipes).
+	streams := map[executor.Stream]string{}
+	var first, last time.Duration
+	r = d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: "echo a >&2; sleep 0.3; echo b; echo c >&2", Phase: "run", BuildKey: "go build", Timeout: time.Minute,
+		Output: func(s executor.Stream, at time.Duration, p []byte) {
+			if streams[executor.Stderr]+streams[executor.Stdout] == "" {
+				first = at
+			}
+			streams[s] += string(p)
+			last = max(last, at)
+		}})
+	if r.Err != nil || streams[executor.Stderr] != "a\nc\n" || streams[executor.Stdout] != "b\n" || first > 100*time.Millisecond || last < 300*time.Millisecond {
+		t.Fatalf("streamed %q, first %v, last %v (%v)", streams, first, last, r.Err)
+	}
 	// No network while code runs: the proxy refuses.
 	r = phase("run", "wget -q -T 5 -O- https://proxy.golang.org/ 2>&1 || curl -s -m 5 https://proxy.golang.org/ 2>&1 || echo nonet", "")
 	if strings.Contains(string(r.Stdout), "<html") {

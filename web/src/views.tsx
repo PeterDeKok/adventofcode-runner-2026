@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { BenchVersion, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
+import type { BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
+import { RunOutput } from "./output";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 type Tab = "mine" | "team" | "settings";
@@ -292,7 +293,10 @@ export function Samples(props: {
   );
 }
 
-export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean }) {
+export function Runs(props: {
+  runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean;
+  loadOutput?: (id: string) => Promise<Chunk[]>;
+}) {
   const cols = props.solutions ? 11 : 10;
   return (
     <section>
@@ -334,6 +338,7 @@ export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSe
                           `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
                           `input: ${r.input.slice(0, 16)}…`,
                         ].filter(Boolean).join("\n")}
+                        {r.output && props.loadOutput && <RunOutput id={r.id} load={props.loadOutput} />}
                       </td>
                     </tr>
                   ),
