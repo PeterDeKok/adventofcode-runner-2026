@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
 )
 
@@ -341,6 +343,31 @@ func TestSetupSecretStores(t *testing.T) {
 	}
 	if o, _, _ := h.run("cookie", "status"); !strings.Contains(o, "store: agent") {
 		t.Fatalf("status: %s", o)
+	}
+
+	// Another agent key, keeping the cookie (Enter): re-encrypted for it.
+	key2 := filepath.Join(dir, "k2")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "aoc secrets test 2", "-f", key2).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	add2 := exec.Command("ssh-add", "-q", key2)
+	add2.Env = append(os.Environ(), "SSH_AUTH_SOCK="+sock)
+	if out, err := add2.CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v %s", err, out)
+	}
+	first := h.profile().Secret.AgentKey
+	if out, e, _, code := h.runAsk([]string{"", "", "", "", "", "2", ""}, "setup"); code != 0 || !strings.Contains(out, "re-encrypted for the new agent key") {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if h.profile().Secret.AgentKey == first {
+		t.Fatal("key not changed")
+	}
+	a, err := app.Open(app.Options{Getenv: func(k string) string { return h.env[k] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := a.Secrets.Get(secrets.SessionCookie); err != nil || v != testCookie {
+		t.Fatalf("cookie under the new key: %v", err)
 	}
 
 	// Switch to file, keeping the cookie (Enter): moved, vault emptied.

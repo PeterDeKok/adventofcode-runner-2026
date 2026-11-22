@@ -263,7 +263,8 @@ func settingsList(c *Ctx, d *Draft, t tui.Terminal, st tui.Style) error {
 func applyScreen(c *Ctx, d *Draft, t tui.Terminal, st tui.Style) error {
 	page := tui.Page{Title: title(d), Right: "writing"}
 	waiting := []string{"   Writing your settings..."}
-	if d.Cookie != "" && storeOf(d) == secrets.KindAgent {
+	keyChanged := d.orig.Secret.AgentKey != "" && d.orig.Secret.AgentKey != d.P.Secret.AgentKey
+	if (d.Cookie != "" || keyChanged) && storeOf(d) == secrets.KindAgent {
 		waiting = append(waiting, "", "   "+st.Yellow("Approve the signature request in your SSH agent."))
 	}
 	t.Draw(strings.Join(append([]string{" " + st.Bold(page.Title), ""}, waiting...), "\n"), -1, 0)

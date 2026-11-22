@@ -631,6 +631,17 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 			return out, err
 		}
 		ok("cookie moved from the %s store to the %s store", d.oldStore, newStore)
+	case d.cookieStored && newStore == secrets.KindAgent && d.orig.Secret.AgentKey != "" && d.orig.Secret.AgentKey != p.Secret.AgentKey:
+		// Another key, same vault file: read with the old key, write with
+		// the new one (the write replaces the vault, so nothing to delete).
+		v, err := d.oldSecrets.Get(secrets.SessionCookie)
+		if err != nil {
+			return out, fmt.Errorf("re-encrypting the cookie for the new key: reading it with the old key: %w (paste the cookie again instead)", err)
+		}
+		if err := newSecrets.Set(secrets.SessionCookie, v); err != nil {
+			return out, err
+		}
+		ok("cookie re-encrypted for the new agent key")
 	}
 
 	if d.c.YearFlag() != 0 {
