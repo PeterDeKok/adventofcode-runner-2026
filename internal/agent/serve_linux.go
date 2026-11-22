@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,7 +81,12 @@ func Serve(c *Conn, o Options) error {
 				return err
 			}
 		case "get":
-			if err := c.SendTree(func(tw *tar.Writer) error { return AddTree(tw, m.Dir, nil) }); err != nil {
+			if err := c.SendTree(func(tw *tar.Writer) error {
+				if _, err := os.Lstat(m.Dir); errors.Is(err, fs.ErrNotExist) {
+					return nil // e.g. a run removed its AOC_OUT: an empty tree, not a broken connection
+				}
+				return AddTree(tw, m.Dir, nil)
+			}); err != nil {
 				return err
 			}
 		case "exec":
@@ -134,6 +140,17 @@ func run(o Options, x *Exec) Result {
 	cmd := exec.Command("/bin/sh", "-c", x.Command)
 	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, o.BaseEnv...), x.Env...)
+	if x.OutDir != "" {
+		if err := os.RemoveAll(x.OutDir); err != nil {
+			r.Err, r.ExitCode = "AOC_OUT: "+err.Error(), -1
+			return r
+		}
+		if err := os.MkdirAll(x.OutDir, 0o777); err != nil {
+			r.Err, r.ExitCode = "AOC_OUT: "+err.Error(), -1
+			return r
+		}
+		cmd.Env = append(cmd.Env, "AOC_OUT="+x.OutDir)
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var outStart time.Time
 	var cut atomic.Bool

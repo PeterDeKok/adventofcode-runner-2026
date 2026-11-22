@@ -476,7 +476,7 @@ export function App(props: { token: string }) {
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }}
-                    loadOutput={loadOutput} />
+                    loadOutput={loadOutput} api={api} day={view.day} />
                   <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
                 </>
               )}

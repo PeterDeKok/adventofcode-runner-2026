@@ -211,8 +211,24 @@ yours, and aoc keeps it:
   (any height: unlike a terminal, the replay can move up into what scrolled
   away, so grids taller than your terminal replay whole); and printing
   frames of a fixed size one after another.
+- **Files:** each run gets an empty folder named in `$AOC_OUT`. What the run
+  writes there (images, GIFs, CSV, standalone HTML, data) is kept with the
+  run in `runs/<year>/dDD/<run id>.files/` (up to 1000 files and 64 MiB;
+  regular files only), and `aoc run` says where. A run's details in the
+  dashboard show images inline, HTML pages in a sandboxed frame or a new
+  tab, and JSON-lines data drawn:
+  - `{"x": 3, "y": 17, "series": "queue"}` per line: a line chart, one line
+    per series;
+  - `{"frame": ["#..", ".#."], "label": "step 3"}` per line: frames to play.
 - **Never for benchmarks:** benchmark runs are neither streamed nor
-  recorded.
+  recorded, and get no `$AOC_OUT`.
+
+Generated pages are served from a second local address, never the
+dashboard's: in a sandbox (no cookies, no storage, no access to the
+dashboard), with no network beyond the run's own folder, behind a random
+path only the dashboard learns. A page can load files it wrote next to
+itself, but nothing from the internet, and it cannot send anything
+anywhere.
 
 ## Benchmark-grade runs in VMs
 

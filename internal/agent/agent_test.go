@@ -214,3 +214,31 @@ func TestStreamingExec(t *testing.T) {
 		t.Fatalf("plain: %+v", r)
 	}
 }
+
+// AOC_OUT: an empty directory per exec, named in the environment; a get of
+// it after the run returns what the run wrote, and a get of a missing
+// directory is an empty tree (the connection stays usable).
+func TestOutDir(t *testing.T) {
+	c, _ := serveRig(t)
+	out := filepath.Join(t.TempDir(), "aoc-out")
+	os.MkdirAll(out, 0o755)
+	os.WriteFile(filepath.Join(out, "stale.txt"), []byte("old"), 0o644)
+	r := execute(t, c, Exec{Command: `test ! -e "$AOC_OUT/stale.txt" && mkdir "$AOC_OUT/sub" && echo png > "$AOC_OUT/sub/a.png" && echo "$AOC_OUT"`, Dir: t.TempDir(), OutDir: out})
+	if r.ExitCode != 0 || strings.TrimSpace(string(r.Stdout)) != out {
+		t.Fatalf("exec: %+v", r)
+	}
+	if b, err := os.ReadFile(filepath.Join(out, "sub", "a.png")); err != nil || string(b) != "png\n" {
+		t.Fatalf("file: %q %v", b, err)
+	}
+	execute(t, c, Exec{Command: `rm -rf "$AOC_OUT"`, Dir: t.TempDir(), OutDir: out})
+	if err := c.Send(Msg{Kind: "get", Dir: out}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := c.RecvTreeRaw(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if r := execute(t, c, Exec{Command: "echo still here", Dir: t.TempDir()}); string(r.Stdout) != "still here\n" {
+		t.Fatalf("after an empty get: %+v", r)
+	}
+}

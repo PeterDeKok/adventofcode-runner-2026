@@ -398,6 +398,9 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 		return err
 	}
 	s.DashboardURL = "http://" + ln.Addr().String() + "/"
+	if err := s.StartFiles(ctx); err != nil {
+		a.Log.Error("files origin", "err", err) // run files cannot be shown; everything else works
+	}
 	hs := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	cs := s.controlServer()
 	go cs.Serve(cln)

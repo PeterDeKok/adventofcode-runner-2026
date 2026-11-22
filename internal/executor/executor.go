@@ -39,6 +39,10 @@ type Spec struct {
 	// written, with the time since the phase started (logs, redrawn
 	// screens). Benchmarks never set it.
 	Output OutputFunc
+	// Files, when set, is a host directory for what the run writes to
+	// AOC_OUT (images, pages, data), within MaxFiles and MaxFilesBytes.
+	// Benchmarks never set it.
+	Files string
 }
 
 // Stream names an output stream.
@@ -77,8 +81,12 @@ type GuestPaths interface {
 
 // Result of one phase. Metrics that are unavailable are zero and flagged.
 type Result struct {
-	Stdout   []byte
-	Stderr   []byte // tail only
+	Stdout []byte
+	Stderr []byte // tail only
+	// Files counts what the run left in AOC_OUT (Spec.Files); FilesCut says
+	// some was dropped (limits, links).
+	Files    int
+	FilesCut bool
 	ExitCode int
 	TimedOut bool
 	Err      error // the phase could not run or did not exit cleanly
@@ -191,6 +199,12 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		}
 		cmd.Env = append(cmd.Env, kv)
 	}
+	if s.Files != "" {
+		if err := os.MkdirAll(s.Files, 0o700); err != nil {
+			return Result{Err: fmt.Errorf("AOC_OUT: %w", err), ExitCode: -1}
+		}
+		cmd.Env = append(cmd.Env, "AOC_OUT="+s.Files) // chosen by the tool, not the contract
+	}
 	cmd.Stdin = nil
 	// stdout keeps its tail (the answer is the last line); going over the cap
 	// stops the phase instead of growing memory until the time limit.
@@ -231,6 +245,9 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		r.Err = err
 	}
 	r.Self, r.HasSelf = SelfTiming(r.Stderr)
+	if s.Files != "" {
+		r.Files, r.FilesCut = TrimFiles(s.Files)
+	}
 	return r
 }
 

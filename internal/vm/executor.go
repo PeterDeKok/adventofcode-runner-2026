@@ -194,7 +194,7 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 		return executor.Result{}, err
 	}
 	defer v.Close()
-	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output})
+	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output, Files: s.Files})
 }
 
 // RunVM is a run VM (no network device) holding one build's workspace, for
@@ -215,6 +215,32 @@ type RunOptions struct {
 	Fresh bool
 	// Output receives the run's output as it is written (never benchmarks).
 	Output executor.OutputFunc
+	// Files is the host directory for the run's AOC_OUT (never benchmarks).
+	Files string
+}
+
+// collectFiles copies a run's AOC_OUT out of the VM into dir, within the
+// executor's limits.
+func collectFiles(ctx context.Context, sess *Session, dir string) (int, bool, error) {
+	pr, pw := io.Pipe()
+	type res struct {
+		n   int
+		cut bool
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		n, cut, err := executor.CollectTar(pr, dir)
+		io.Copy(io.Discard, pr) // the rest past the limits
+		done <- res{n, cut, err}
+	}()
+	gerr := sess.Get(ctx, executor.GuestOut, pw)
+	pw.CloseWithError(gerr)
+	r := <-done
+	if gerr != nil {
+		return r.n, r.cut, fmt.Errorf("collecting AOC_OUT: %w", gerr)
+	}
+	return r.n, r.cut, r.err
 }
 
 // StartRun boots a run VM with the workspace of s's build (s.Executor,
@@ -272,11 +298,20 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 			return r, err
 		}
 	}
-	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh}, o.Output)
+	x := agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh}
+	if o.Files != "" {
+		x.OutDir = executor.GuestOut
+	}
+	res, wall, err := v.sess.Exec(ctx, x, o.Output)
 	if err != nil {
 		return r, err
 	}
 	r = toResult(res, wall)
+	if x.OutDir != "" {
+		if r.Files, r.FilesCut, err = collectFiles(ctx, v.sess, o.Files); err != nil {
+			return r, err
+		}
+	}
 	r.Bench = v.Bench()
 	if v.sess.Counting != "guest" && r.MetricsNote == "" {
 		r.MetricsNote = v.sess.CountNote

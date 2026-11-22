@@ -80,6 +80,8 @@ type Record struct {
 	Bench              string  `json:"bench,omitempty" doc:"VM runs: canonical (benchmark gate passed) or non-canonical: <failed checks>"`
 	ToolVersion        string  `json:"tool_version,omitempty" doc:"aoc version that made the run (release tag, or a git description for source builds)"`
 	Output             bool    `json:"output,omitempty" doc:"what the run printed is recorded (runs/<year>/d<DD>/<id>.out.jsonl)"`
+	Files              int     `json:"files,omitempty" doc:"files the run wrote to AOC_OUT, kept in runs/<year>/d<DD>/<id>.files/"`
+	FilesCut           bool    `json:"files_cut,omitempty" doc:"some AOC_OUT files were dropped (over 1000 files or 64 MiB, or links)"`
 }
 
 // Metrics are best effort: a nil field was not available.

@@ -84,6 +84,10 @@ type Exec struct {
 	// Stream sends stdout and stderr as output frames while the command
 	// runs (never for benchmarks).
 	Stream bool `json:"stream,omitempty"`
+	// OutDir is created empty before the command (after Fresh) and named in
+	// AOC_OUT: files the run makes for its author (images, pages, data);
+	// the host fetches it afterwards. Never for benchmarks.
+	OutDir string `json:"out_dir,omitempty"`
 }
 
 // Result of an Exec. Metrics are nil when unavailable.

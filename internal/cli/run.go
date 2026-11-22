@@ -409,6 +409,11 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 			break
 		}
 	}
+	for _, rec := range out.Samples {
+		if rec.Files > 0 {
+			fmt.Fprintf(c.Stderr, "  sample %s: %d file(s) from $AOC_OUT in %s\n", rec.Input[:min(10, len(rec.Input))], rec.Files, runs.FilesDir(a.DataDir(), year, d, rec.ID))
+		}
+	}
 	if len(out.Samples) == 0 {
 		fmt.Fprintf(c.Stderr, "no samples for part %d (see `aoc samples %d`)\n", p, d)
 	}
@@ -425,6 +430,13 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 		c.Printf("day %d part %d%s: %s  [%s]  %s\n", d, p, solTag(sol), orDash(rec.Answer), rec.Verdict, metricsLine(rec))
 		if rec.Reason != "" {
 			c.Printf("  %s\n", rec.Reason)
+		}
+		if rec.Files > 0 {
+			cut := ""
+			if rec.FilesCut {
+				cut = " (some dropped: over 1000 files or 64 MiB, or links)"
+			}
+			c.Printf("  files: %d from $AOC_OUT%s, in %s (dashboard: the run's details)\n", rec.Files, cut, runs.FilesDir(a.DataDir(), year, d, rec.ID))
 		}
 	}
 	return nil

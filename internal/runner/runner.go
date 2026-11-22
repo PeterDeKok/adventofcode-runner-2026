@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -241,8 +242,16 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 			return rec
 		}
 	}
+	files := ""
+	if !b.r.NoRecord && b.r.DataDir != "" {
+		files = runs.FilesDir(b.r.DataDir, rec.Year, rec.Day, rec.ID)
+	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out})
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files})
+	rec.Files, rec.FilesCut = res.Files, res.FilesCut
+	if files != "" && res.Files == 0 {
+		os.RemoveAll(files) // nothing written: no empty directory left behind
+	}
 	m := &rec.Metrics
 	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(res.Wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
 	if res.PeakRSS > 0 {

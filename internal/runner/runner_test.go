@@ -261,3 +261,34 @@ run = "printf 'step 1\n' >&2; printf 'frame\n'; printf '{\"level\":\"info\",\"ms
 		t.Fatalf("silent run marked: %+v", out.Main[0])
 	}
 }
+
+// AOC_OUT: a folder per run, kept next to the runs log; links are dropped
+// and flagged; a run that writes nothing leaves nothing.
+func TestRunFilesAreKept(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte(`schema = 1
+executor = "go"
+run = "mkdir -p $AOC_OUT/d && printf 'P' > $AOC_OUT/frame.png && printf '<p>hi</p>' > $AOC_OUT/d/page.html && ln -s /etc/passwd $AOC_OUT/link && echo 42"
+`), 0o644)
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if err != nil || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out.Main, err)
+	}
+	rec := out.Main[0]
+	if rec.Files != 2 || !rec.FilesCut {
+		t.Fatalf("record: files %d cut %v", rec.Files, rec.FilesCut)
+	}
+	fd := runs.FilesDir(f.r.DataDir, year, day, rec.ID)
+	if b, err := os.ReadFile(filepath.Join(fd, "d", "page.html")); err != nil || string(b) != "<p>hi</p>" {
+		t.Fatalf("page: %q %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(fd, "link")); err == nil {
+		t.Fatal("a link was kept")
+	}
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 42\"\n"), 0o644)
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if _, err := os.Stat(runs.FilesDir(f.r.DataDir, year, day, out.Main[0].ID)); err == nil || out.Main[0].Files != 0 {
+		t.Fatal("an empty AOC_OUT left a folder")
+	}
+}

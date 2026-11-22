@@ -36,6 +36,7 @@ export interface Run {
   metrics: Metrics; measurement_version: number;
   seq: number; label: string;
   output?: boolean; // what it printed is recorded (GET .../runs/{id}/output)
+  files?: number; files_cut?: boolean; // what it wrote to AOC_OUT (GET .../runs/{id}/files)
 }
 /** One piece of a run's recorded output, as it was printed. */
 export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut"; data: string }
@@ -190,6 +191,17 @@ export class Api {
 
   state(): Promise<State> { return this.call(`/api/state${this.q()}`); }
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
+  runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
+    return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
+  }
+  async runFile(day: number, id: string, name: string): Promise<string> {
+    const sep = this.year ? "&" : "?";
+    const res = await fetch(`/api/day/${day}/runs/${encodeURIComponent(id)}/file${this.q()}${sep}name=${encodeURIComponent(name)}`, {
+      headers: { "X-AOC-Token": this.token },
+    });
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({ error: res.statusText }))).error ?? res.statusText);
+    return res.text();
+  }
   async runOutput(day: number, id: string): Promise<Chunk[]> {
     const r = await this.call<{ chunks: Chunk[] }>(`/api/day/${day}/runs/${encodeURIComponent(id)}/output${this.q()}`);
     return r.chunks;

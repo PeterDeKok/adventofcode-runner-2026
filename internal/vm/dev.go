@@ -312,11 +312,20 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 			return r, err
 		}
 	}
-	res, wall, err := v.sess.Exec(ctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}, s.Output)
+	x := agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}
+	if s.Files != "" && s.Phase != "build" {
+		x.OutDir = executor.GuestOut
+	}
+	res, wall, err := v.sess.Exec(ctx, x, s.Output)
 	if err != nil {
 		return r, err
 	}
 	r = toResult(res, wall)
+	if x.OutDir != "" {
+		if r.Files, r.FilesCut, err = collectFiles(ctx, v.sess, s.Files); err != nil {
+			return r, err
+		}
+	}
 	if s.Phase == "build" && r.Err != nil {
 		if refused := refusals(v.px.Log()); refused != "" {
 			r.Stderr = append(r.Stderr, []byte("\naoc: the dev VM's proxy refused: "+refused)...)

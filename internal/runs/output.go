@@ -61,6 +61,11 @@ func OutputPath(root string, year, day int, id string) string {
 	return filepath.Join(root, "runs", fmt.Sprint(year), fmt.Sprintf("d%02d", day), id+".out.jsonl")
 }
 
+// FilesDir is where a run's AOC_OUT files are kept.
+func FilesDir(root string, year, day int, id string) string {
+	return filepath.Join(root, "runs", fmt.Sprint(year), fmt.Sprintf("d%02d", day), id+".files")
+}
+
 // Recorder writes one run's recording. The file is created on the first
 // output, so runs that print nothing leave nothing.
 type Recorder struct {

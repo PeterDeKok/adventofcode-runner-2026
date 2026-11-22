@@ -48,9 +48,10 @@ type Server struct {
 
 	started time.Time
 
-	cmdMu   sync.Mutex  // guards running
-	running *runningCmd // the command in progress; commands run one at a time
-	answers answerStore // confirmations streamed commands wait on
+	cmdMu   sync.Mutex   // guards running
+	running *runningCmd  // the command in progress; commands run one at a time
+	answers answerStore  // confirmations streamed commands wait on
+	files   *filesOrigin // where runs' AOC_OUT files are served (nil: not started)
 	events  broker
 	team    teamSyncer
 	bench   benchRunner
@@ -83,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/state", s.handleState)
 	api.HandleFunc("GET /api/day/{day}", s.handleDay)
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/output", s.handleRunOutput)
+	api.HandleFunc("GET /api/day/{day}/runs/{id}/files", s.handleRunFiles)
+	api.HandleFunc("GET /api/day/{day}/runs/{id}/file", s.handleRunFile)
 	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
 	api.HandleFunc("GET /api/gateway", s.handleGateway)
@@ -138,7 +141,13 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		// Run files (images, pages) come from the files origin only.
+		files, frames := "", " 'none'"
+		if s.files != nil {
+			files = fmt.Sprintf(" http://127.0.0.1:%d http://localhost:%d", s.files.port, s.files.port)
+			frames = files
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:"+files+"; frame-src"+frames+"; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		next.ServeHTTP(w, r)
 	})
 }

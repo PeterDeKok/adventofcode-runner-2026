@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
+import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
 import { RunOutput } from "./output";
+import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
 type Tab = "mine" | "team" | "settings";
@@ -296,6 +297,7 @@ export function Samples(props: {
 export function Runs(props: {
   runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean;
   loadOutput?: (id: string) => Promise<Chunk[]>;
+  api?: Api; day?: number;
 }) {
   const cols = props.solutions ? 11 : 10;
   return (
@@ -339,6 +341,7 @@ export function Runs(props: {
                           `input: ${r.input.slice(0, 16)}…`,
                         ].filter(Boolean).join("\n")}
                         {r.output && props.loadOutput && <RunOutput id={r.id} load={props.loadOutput} />}
+                        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} />}
                       </td>
                     </tr>
                   ),
