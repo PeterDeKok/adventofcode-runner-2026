@@ -42,6 +42,7 @@ func init() {
 			fs.IntVar(&o.day, "day", 0, "day to scaffold (default: the latest unlocked day, else day 1)")
 			fs.BoolVar(&o.git, "git", true, "git init a new repo")
 			fs.BoolVar(&o.yes, "yes", false, "do not ask; use flags, the current profile and defaults")
+			fs.BoolVar(&o.force, "force", false, "use -repo even if it has files but no aoc.toml or Makefile")
 			return func(args []string) error {
 				if len(args) > 0 {
 					return usageErr("unexpected arguments %q", args)
@@ -113,6 +114,7 @@ type setupOpts struct {
 	contact, repo, level, lang, layout string
 	executor, build, run, test         string
 	cookieFile                         string
+	force                              bool
 	day                                int
 	git, yes                           bool
 }
@@ -239,22 +241,44 @@ func setup(c *Ctx, o setupOpts) error {
 		return err
 	}
 	repoDef := first(o.repo, p.Repo, fmt.Sprintf("~/adventofcode-%d", year))
-	if p.Repo, err = q.askThen("Solution repo directory", repoDef, required("a directory"), func(v string) string {
-		abs, _ := filepath.Abs(a.Config.RepoDir(v, c.home()))
-		state := "will be created"
-		if st, err := os.Stat(abs); err == nil && st.IsDir() {
-			state = "exists"
+	var repo string
+	for {
+		if p.Repo, err = q.askThen("Solution repo directory", repoDef, required("a directory"), func(v string) string {
+			abs, _ := filepath.Abs(a.Config.RepoDir(v, c.home()))
+			state := "will be created"
+			if st, err := os.Stat(abs); err == nil && st.IsDir() {
+				state = "exists"
+			}
+			return abs + " (" + state + "); only code goes there: inputs and puzzle text stay in " + a.DataDir()
+		}); err != nil {
+			return err
 		}
-		return abs + " (" + state + "); only code goes there: inputs and puzzle text stay in " + a.DataDir()
-	}); err != nil {
-		return err
-	}
-	repo := a.Config.RepoDir(p.Repo, c.home())
-	if repo, err = filepath.Abs(repo); err != nil {
-		return err
+		if repo, err = filepath.Abs(a.Config.RepoDir(p.Repo, c.home())); err != nil {
+			return err
+		}
+		// A directory with files but no contract is probably not a
+		// solutions repo (e.g. another project): scaffolding into it would
+		// mix files in. Ask, or refuse without a person to ask.
+		files := foreignFiles(repo)
+		if p.Level == config.LevelBYO || len(files) == 0 || o.force {
+			break
+		}
+		what := fmt.Sprintf("%s already has files (%s) but no aoc.toml or Makefile, so it does not look like a solutions repo", repo, strings.Join(files, ", "))
+		if q.off || c.Ask == nil {
+			return errors.New(what + "; choose another -repo, or pass -force to use it anyway")
+		}
+		ans, err := c.Ask("  "+what+". Use it anyway? [y/N]: ", false)
+		if err != nil {
+			return err
+		}
+		if a := strings.ToLower(strings.TrimSpace(ans)); a == "y" || a == "yes" {
+			break
+		}
+		repoDef = fmt.Sprintf("~/adventofcode-%d", year)
 	}
 
-	var created []string
+	// The rest of the questions; nothing is written until all are answered.
+	var assisted contract.File
 	switch p.Level {
 	case config.LevelManaged:
 		if p.Lang, err = q.askThen("Language: go | node", first(o.lang, p.Lang, defaultLang()), oneOf(scaffold.Langs...), func(v string) string {
@@ -265,15 +289,11 @@ func setup(c *Ctx, o setupOpts) error {
 		if p.Layout = first(o.layout, p.Layout, config.DefaultLayout); scaffold.CheckLayout(p.Layout) != nil {
 			return scaffold.CheckLayout(p.Layout)
 		}
-		created, err = scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: year})
-		if err != nil {
-			return err
-		}
 	case config.LevelAssisted:
-		s := contract.File{}
 		if p.Solution != nil {
-			s = *p.Solution
+			assisted = *p.Solution
 		}
+		s := &assisted
 		if s.Executor, err = q.ask("Executor: go | node", first(o.executor, s.Executor, defaultLang()), oneOf(executor.Known...)); err != nil {
 			return err
 		}
@@ -286,11 +306,30 @@ func setup(c *Ctx, o setupOpts) error {
 		if s.Test, err = q.ask("Test command (optional; {day} {dd})", first(o.test, s.Test), nil); err != nil {
 			return err
 		}
-		p.Solution = &s
+		p.Solution = &assisted
+	case config.LevelBYO:
+		if _, err := contract.Find(repo); err != nil {
+			return fmt.Errorf("%s: %w; add an aoc.toml or a Makefile (see `aoc formats`), or choose -level managed", repo, err)
+		}
+	}
+	// Session cookie: optional; without it nothing is fetched yet.
+	cookieValue, cookie, err := askSetupCookie(c, a, o, q)
+	if err != nil {
+		return err
+	}
+
+	// Everything is answered: now write.
+	var created []string
+	switch p.Level {
+	case config.LevelManaged:
+		if created, err = scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: year}); err != nil {
+			return err
+		}
+	case config.LevelAssisted:
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			return err
 		}
-		wrote, err := scaffold.WriteContract(repo, s)
+		wrote, err := scaffold.WriteContract(repo, assisted)
 		if err != nil {
 			return err
 		}
@@ -298,10 +337,6 @@ func setup(c *Ctx, o setupOpts) error {
 			created = append(created, "aoc.toml")
 		} else {
 			fmt.Fprintf(c.Stderr, "note: %s/aoc.toml exists and was kept; your commands are in the profile\n", repo)
-		}
-	case config.LevelBYO:
-		if _, err := contract.Find(repo); err != nil {
-			return fmt.Errorf("%s: %w; add an aoc.toml or a Makefile (see `aoc formats`), or choose -level managed", repo, err)
 		}
 	}
 	gitInit := false
@@ -314,11 +349,12 @@ func setup(c *Ctx, o setupOpts) error {
 			}
 		}
 	}
-
-	// Session cookie: optional here; without it nothing is fetched yet.
-	cookie, freshCookie, err := setupCookie(c, a, o, q)
-	if err != nil {
-		return err
+	freshCookie := false
+	if cookieValue != "" {
+		if err := storeCookie(c, a, cookieValue); err != nil {
+			return err
+		}
+		cookie, freshCookie = true, true
 	}
 
 	if c.YearFlag() != 0 {
@@ -394,40 +430,61 @@ func setup(c *Ctx, o setupOpts) error {
 	return nil
 }
 
-// setupCookie stores a cookie from -cookie-file or a hidden prompt and
-// reports whether one is stored afterwards, and whether it is new.
-func setupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (stored, fresh bool, err error) {
+// askSetupCookie asks for the cookie (or reads -cookie-file) without
+// storing it yet. It returns the new value ("" for none) and whether one is
+// already stored.
+func askSetupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (value string, stored bool, err error) {
 	_, gerr := a.Secrets.Get(secrets.SessionCookie)
 	stored = gerr == nil
-	var v string
 	switch {
 	case o.cookieFile != "":
 		b, err := os.ReadFile(o.cookieFile)
 		if err != nil {
-			return stored, false, err
+			return "", stored, err
 		}
-		if v, err = ExtractCookie(string(b)); err != nil {
-			return stored, false, fmt.Errorf("%s: %w", o.cookieFile, err)
+		if value, err = ExtractCookie(string(b)); err != nil {
+			return "", stored, fmt.Errorf("%s: %w", o.cookieFile, err)
 		}
 	case c.Ask != nil && !q.off:
 		hint := "hidden; Enter skips: without it nothing is fetched yet"
 		if stored {
 			hint = "hidden; Enter keeps the one stored"
 		}
-		if v, err = askCookie(c, a, hint); err != nil {
-			return stored, false, err
+		if value, err = askCookie(c, a, hint); err != nil {
+			return "", stored, err
 		}
-	}
-	if v == "" {
-		if stored && c.Ask != nil && !q.off {
+		if value == "" && stored {
 			c.Printf("  -> kept the stored cookie\n")
 		}
-		return stored, false, nil
 	}
-	if err := storeCookie(c, a, v); err != nil {
-		return stored, false, err
+	return value, stored, nil
+}
+
+// foreignFiles lists (up to five) entries of an existing, non-empty
+// directory that has no aoc.toml or Makefile; nil when the directory is
+// missing, empty, or already a solutions repo.
+func foreignFiles(dir string) []string {
+	es, err := os.ReadDir(dir)
+	if err != nil || len(es) == 0 {
+		return nil
 	}
-	return true, true, nil
+	for _, n := range []string{"aoc.toml", "Makefile"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			return nil
+		}
+	}
+	var out []string
+	for _, e := range es {
+		if e.Name() == ".git" {
+			continue
+		}
+		if len(out) == 5 {
+			out = append(out, "...")
+			break
+		}
+		out = append(out, e.Name())
+	}
+	return out
 }
 
 // validContact accepts an email address or a URL.

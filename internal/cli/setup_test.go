@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,5 +211,71 @@ func TestSetupNeedsAContact(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1))
 	if _, e, code := h.run("setup", "-yes"); code == 0 || !strings.Contains(e, "contact address is required") {
 		t.Fatalf("%d %s", code, e)
+	}
+}
+
+// Quitting at any question (here: the cookie) leaves nothing behind: no
+// repo files, no profile, no cookie.
+func TestSetupWritesNothingUntilEveryQuestionIsAnswered(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	repo := filepath.Join(t.TempDir(), "solutions")
+	prof := filepath.Join(h.env["AOC_CONFIG_DIR"], "profile.toml")
+	os.Remove(prof)
+	var out, errb bytes.Buffer
+	n := 0
+	code := Run(context.Background(), Env{
+		Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return h.env[k] }, Interactive: true,
+		Ask: func(p string, secret bool) (string, error) {
+			n++
+			if secret {
+				return "", errors.New("interrupted") // ctrl-c at the cookie
+			}
+			return map[int]string{1: "me@example.invalid", 2: "", 3: repo, 4: "go"}[n], nil
+		},
+	}, []string{"setup"})
+	if code == 0 {
+		t.Fatalf("setup succeeded:\n%s", out.String())
+	}
+	if _, err := os.Stat(repo); !os.IsNotExist(err) {
+		t.Fatal("the repo was created before every question was answered")
+	}
+	if _, err := os.Stat(prof); !os.IsNotExist(err) {
+		t.Fatal("the profile was written")
+	}
+}
+
+// A directory with files but no contract is not silently scaffolded into.
+func TestSetupAsksBeforeUsingAForeignDirectory(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	foreign := t.TempDir()
+	os.WriteFile(filepath.Join(foreign, "go.mod"), []byte("module other\n"), 0o644)
+	os.WriteFile(filepath.Join(foreign, "README.md"), []byte("another project\n"), 0o644)
+	fresh := filepath.Join(t.TempDir(), "solutions")
+
+	// Interactive: asked; "no" asks for the directory again.
+	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", foreign, "n", fresh, "go", ""}, "setup")
+	if code != 0 {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if len(prompts) < 5 || !strings.Contains(prompts[3], "README.md, go.mod") || !strings.Contains(prompts[3], "Use it anyway?") {
+		t.Fatalf("prompts: %q", prompts)
+	}
+	if _, err := os.Stat(filepath.Join(foreign, "aoc.toml")); !os.IsNotExist(err) {
+		t.Fatal("scaffolded into the foreign directory")
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "aoc.toml")); err != nil {
+		t.Fatal("the second directory was not used")
+	}
+
+	// Non-interactive: refused, unless -force.
+	h2 := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	if _, e, code := h2.run("setup", "-yes", "-contact", "me@example.invalid", "-repo", foreign); code == 0 || !strings.Contains(e, "-force") {
+		t.Fatalf("-yes into a foreign directory: %d %s", code, e)
+	}
+	if _, e, code := h2.run("setup", "-yes", "-contact", "me@example.invalid", "-repo", foreign, "-force"); code != 0 {
+		t.Fatalf("-force: %s", e)
+	}
+	if _, err := os.Stat(filepath.Join(foreign, "aoc.toml")); err != nil {
+		t.Fatal("-force did not scaffold")
 	}
 }
