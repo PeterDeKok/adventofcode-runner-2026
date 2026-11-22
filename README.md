@@ -23,18 +23,31 @@ curl -fsSL https://github.com/PeterDeKok/adventofcode-runner-2026/releases/lates
 ```
 
 or from a clone (needs Go and Node): `make install`. Both install `aoc` into
-`~/.local/bin` and run `aoc setup`, which asks for:
+`~/.local/bin` and run `aoc setup`. The first run is a short wizard, one
+question per screen, and each answer says what it will do:
 
 - your contact address, which is sent to adventofcode.com in the User-Agent (required);
 - how much handholding you want;
 - where your solution repo lives (default `~/adventofcode-YEAR`; created and git-initialised if missing);
 - the template language (go or node);
-- your session cookie (hidden, optional).
+- where the session cookie is kept (`agent`, `file` or `none`), and the cookie itself (hidden);
+- whether the daemon starts at login.
 
-It writes `~/.config/aoc/profile.toml` and scaffolds the latest unlocked day
-(or day 1). If that day is unlocked, it fetches the story and input so
-`aoc run` works straight away. Every question is also a flag: `aoc setup -h`.
-Use `-yes` for no questions.
+`esc` goes back a step and `ctrl-c` quits. Nothing is written until you confirm
+the review screen. Then setup writes `~/.config/aoc/profile.toml` and scaffolds
+the latest unlocked day (or day 1); if that day is unlocked, it also fetches the
+story and input, so `aoc run` works straight away.
+
+Later runs of `aoc setup` show every setting in one list instead: `j`/`k` to
+move, `enter` to change, `s` to save, `c` to check the cookie, `q` to quit (it
+asks first if you have unsaved changes). The dashboard has the same list under
+`[Settings]`, except for settings that change which code runs or where your
+credentials go, or write to your repo: the repo, handholding, the language, the build/run/test commands, the stats
+repo, scheduled benchmarks and start-at-login. Those stay `aoc setup` only.
+
+Every question is also a flag: `aoc setup -h`. Use `-yes` for no questions.
+Without a terminal (a pipe), or with `AOC_PLAIN=1`, setup asks the same
+questions line by line. `NO_COLOR` turns colours off.
 
 Handholding levels:
 
@@ -170,8 +183,10 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
-`s` submit, `c` confirm sample, `j`/`k` runs, `?` help, `:` command bar (the
-same grammar as the CLI, no shell). Commands run one at a time: the status
+`s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
+Settings), `?` help, `:` command bar (the same grammar as the CLI, no shell).
+Saving settings restarts the daemon in place; the cookie is handed over, so
+the agent does not ask again. Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or
 `ctrl-c` cancels it (killing the solution). The dashboard listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
@@ -279,6 +294,7 @@ skip without it; never commit real pages.
 | `internal/puzzle` | story, samples and shown answers derived from raw pages |
 | `internal/store` | atomic writes, append-only JSON Lines, flock |
 | `internal/formats` | registry that generates `FORMATS.md` |
+| `internal/tui` | the terminal UI `aoc setup` uses: raw mode, keys, styles, select/input/list widgets (standard library + x/sys) |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |

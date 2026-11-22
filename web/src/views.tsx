@@ -2,7 +2,10 @@ import { useState, type ReactNode } from "react";
 import type { DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo } from "./api";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 
-export function Header(props: { state: State; tab: "mine" | "team"; onTab: (t: "mine" | "team") => void; onCommand: () => void }) {
+type Tab = "mine" | "team" | "settings";
+const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
+
+export function Header(props: { state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void }) {
   const { state } = props;
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
   return (
@@ -13,10 +16,10 @@ export function Header(props: { state: State; tab: "mine" | "team"; onTab: (t: "
         {state.mode === "test" && <span className="badge-test" title="talking to a fake AoC server">TEST</span>}
       </div>
       <nav className="nav" aria-label="Views">
-        {(["mine", "team"] as const).map((t) => (
-          <a key={t} href={t === "team" ? "/team" : "/"} className={props.tab === t ? "current" : undefined}
+        {(["mine", "team", "settings"] as const).map((t) => (
+          <a key={t} href={t === "mine" ? "/" : `/${t}`} className={props.tab === t ? "current" : undefined}
             aria-current={props.tab === t ? "page" : undefined} title="v switches"
-            onClick={(e) => { e.preventDefault(); props.onTab(t); }}>[{t === "mine" ? "Mine" : "Team"}]</a>
+            onClick={(e) => { e.preventDefault(); props.onTab(t); }}>[{tabLabel[t]}]</a>
         ))}
       </nav>
       <div className="header-right">
@@ -357,7 +360,7 @@ export const allKeys: [string, string][] = [
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
-  ["v", "switch Mine / Team"], ["r (Team)", "sync the stats repo"],
+  ["v", "next view: Mine, Team, Settings"], ["r (Team)", "sync the stats repo"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];
 

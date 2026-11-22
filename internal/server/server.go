@@ -99,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/bench/jobs", s.handleBenchJob)
 	api.HandleFunc("POST /api/bench/jobs/{id}/cancel", s.handleBenchCancel)
 	api.HandleFunc("POST /api/team/sync", s.handleTeamSync)
+	api.HandleFunc("GET /api/settings", s.handleSettings)
+	api.HandleFunc("PUT /api/settings", s.handleSaveSettings)
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.requireToken(api))
@@ -356,6 +358,28 @@ func (s *Server) RunCommand(ctx context.Context, args []string, nonce string) co
 	cur := &runningCmd{Args: args, Started: time.Now(), cancel: cancel}
 	s.running = cur
 	s.cmdMu.Unlock()
+	return s.runClaimed(ctx, cur, args, nonce)
+}
+
+// claim takes the command slot for something that is not a command (a
+// settings save); false when a command runs. release frees it.
+func (s *Server) claim(args []string) bool {
+	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
+	if s.running != nil {
+		return false
+	}
+	s.running = &runningCmd{Args: args, Started: time.Now(), cancel: func() {}}
+	return true
+}
+
+func (s *Server) release() {
+	s.cmdMu.Lock()
+	s.running = nil
+	s.cmdMu.Unlock()
+}
+
+func (s *Server) runClaimed(ctx context.Context, cur *runningCmd, args []string, nonce string) commandResponse {
 	s.events.publish(`{"kind":"running","day":0}`)
 	resp := s.runLocked(ctx, cur, args, nonce)
 	s.cmdMu.Lock()

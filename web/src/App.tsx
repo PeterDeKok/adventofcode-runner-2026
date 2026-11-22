@@ -7,10 +7,14 @@ import {
   About, allKeys, Calendar, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
+import { Settings } from "./settings";
 
-type Tab = "mine" | "team";
+type Tab = "mine" | "team" | "settings";
+const tabs: Tab[] = ["mine", "team", "settings"];
 
-function tabFromPath(): Tab { return location.pathname === "/team" ? "team" : "mine"; }
+function tabFromPath(): Tab {
+  return location.pathname === "/team" ? "team" : location.pathname === "/settings" ? "settings" : "mine";
+}
 
 function dayFromPath(): number | null {
   const m = /^\/day\/(\d+)/.exec(location.pathname);
@@ -150,7 +154,7 @@ export function App(props: { token: string }) {
   }, [day, loadDay]);
 
   useEffect(() => {
-    const want = tab === "team" ? "/team" : day !== null ? `/day/${day}` : "/";
+    const want = tab === "team" ? "/team" : tab === "settings" ? "/settings" : day !== null ? `/day/${day}` : "/";
     if (location.pathname !== want) history.replaceState(null, "", want);
     if (tab === "team") { void loadTeam(); void loadBench(); }
   }, [tab, day, loadTeam, loadBench]);
@@ -268,6 +272,7 @@ export function App(props: { token: string }) {
       }
       if (!action) return;
       if (tab === "team" && !["view", "run", "help", "command", "escape"].includes(action.kind)) return;
+      if (tab === "settings" && !["view", "help", "command"].includes(action.kind)) return; // the view has its own keys
       e.preventDefault();
       if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
       const d = day ?? 1;
@@ -288,7 +293,7 @@ export function App(props: { token: string }) {
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
         case "escape": setHelp(false); setDetails(false); break;
-        case "view": setTab((t) => (t === "mine" ? "team" : "mine")); break;
+        case "view": setTab((t) => tabs[(tabs.indexOf(t) + 1) % tabs.length]); break;
       }
     }
     window.addEventListener("keydown", onKey);
@@ -316,6 +321,7 @@ export function App(props: { token: string }) {
             }}
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
+        {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={setDay} />}
         {tab === "mine" && view && view.day === day && (
           <div className="columns">
@@ -356,7 +362,7 @@ export function App(props: { token: string }) {
       </div>
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
-        <span>{tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}`}</span>
+        <span>{tab === "settings" ? "settings" : tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
           : state.ready.cookie === "locked"

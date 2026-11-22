@@ -122,37 +122,44 @@ func readCookieStdin(c *Ctx) (string, error) {
 	return ExtractCookie(l)
 }
 
-// checkCookie makes one request to adventofcode.com that needs the cookie:
-// your input for day 1 of the previous event. It reports whether the
-// cookie works and whether it is the account of an input stored before.
+// checkCookie makes one request to adventofcode.com that needs the cookie
+// (your input for day 1 of the previous event) and prints the outcome.
 func checkCookie(c *Ctx, a *app.App, year int) error {
+	msg, err := cookieCheck(c, a, year)
+	if err != nil {
+		return err
+	}
+	c.Printf("  -> %s\n", msg)
+	return nil
+}
+
+// cookieCheck is checkCookie's request; it returns the outcome as text,
+// including whether the cookie belongs to the account of an input you have.
+func cookieCheck(c *Ctx, a *app.App, year int) (string, error) {
 	if a.BaseURL != "" {
-		c.Printf("  -> not checked: talking to a fake server\n")
-		return nil
+		return "not checked: talking to a fake server", nil
 	}
 	gw, err := a.Gateway()
 	if err != nil {
-		return err
+		return "", err
 	}
 	prev := year - 1
 	body, _, err := gw.Input(c, prev, 1)
 	if errors.Is(err, gateway.ErrAuth) {
-		return errors.New("adventofcode.com did not accept the cookie (logged out, or a different value?): copy it again and run `aoc cookie set`")
+		return "", errors.New("adventofcode.com did not accept the cookie (logged out, or a different value?): copy it again")
 	}
 	if err != nil {
-		return fmt.Errorf("the check could not reach adventofcode.com: %w", err)
+		return "", fmt.Errorf("the check could not reach adventofcode.com: %w", err)
 	}
 	cur, ok, _ := a.Inputs.Personal(prev, 1)
 	switch {
 	case ok && cur.ID == inputs.ID(body):
-		c.Printf("  -> the cookie works, and it is the account of the %d day 1 input you already have\n", prev)
+		return fmt.Sprintf("the cookie works, and it is the account of the %d day 1 input you already have", prev), nil
 	case ok:
-		c.Printf("  -> the cookie works, but %d day 1 differs from the input you have: a different account?\n", prev)
-	default:
-		if _, err := a.Inputs.Add(prev, 1, body, inputs.Answers{Kind: inputs.KindInput, Personal: true}); err != nil {
-			return err
-		}
-		c.Printf("  -> the cookie works (your %d day 1 input was fetched and stored)\n", prev)
+		return fmt.Sprintf("the cookie works, but %d day 1 differs from the input you have: a different account?", prev), nil
 	}
-	return nil
+	if _, err := a.Inputs.Add(prev, 1, body, inputs.Answers{Kind: inputs.KindInput, Personal: true}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("the cookie works (your %d day 1 input was fetched and stored)", prev), nil
 }

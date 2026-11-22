@@ -12,6 +12,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	_ "github.com/PeterDeKok/adventofcode-runner-2026/internal/server" // registers `aoc serve`
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tui"
 )
 
 func main() {
@@ -20,6 +21,15 @@ func main() {
 	env := cli.Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Getenv: os.Getenv, Interactive: interactive,
+	}
+	if tui.Usable(os.Stdin, os.Stdout, os.Getenv) {
+		env.TUI = func() (tui.Terminal, func(), error) {
+			t, err := tui.Open(os.Stdin, os.Stdout)
+			if err != nil {
+				return nil, nil, err
+			}
+			return t, t.Close, nil
+		}
 	}
 	if interactive {
 		// One reader for every prompt, so no typed-ahead input is lost.

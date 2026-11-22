@@ -103,7 +103,7 @@ check: fmt vet cross test fresh-clone ## gofmt + vet + cross-platform vet + test
 fresh-clone: ## build + vet + test from the tracked files only, as a clone would
 	@rm -rf $(FRESH) && mkdir -p $(FRESH)
 	@rev=$$(git stash create); git archive --format=tar $${rev:-HEAD} | tar -x -C $(FRESH)
-	cd $(FRESH) && $(GO) build ./... && $(GO) vet ./... && $(GO) test -count=1 ./... >/dev/null
+	cd $(FRESH) && $(GO) build ./... && $(GO) vet ./... && { $(GO) test -count=1 ./... >test.log 2>&1 || { grep -E -- "--- FAIL|_test.go:|^FAIL|panic:" test.log | head -40; exit 1; }; }
 	@rm -rf $(FRESH)
 	@echo "fresh-clone: ok"
 

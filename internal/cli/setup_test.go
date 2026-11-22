@@ -40,6 +40,9 @@ func (h *harness) runAsk(answers []string, args ...string) (string, string, []st
 				p = "(secret) " + p
 			}
 			prompts = append(prompts, p)
+			if len(prompts) > 40 {
+				return "", errors.New("asked too often: the same question loops")
+			}
 			if len(answers) == 0 {
 				return "", nil
 			}
@@ -68,7 +71,7 @@ func TestSetupManagedNonInteractive(t *testing.T) {
 			t.Errorf("missing %s", f)
 		}
 	}
-	if !strings.Contains(out, "fetched: day 3") || !strings.Contains(out, "next: aoc run 3") {
+	if !strings.Contains(out, "fetched: day 3") || !strings.Contains(out, "next: aoc run 3") || !strings.Contains(out, "aoc test 3") {
 		t.Fatalf("summary:\n%s", out)
 	}
 	p := h.profile()
@@ -138,7 +141,7 @@ func TestSetupInteractive(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, e)
 	}
-	if len(prompts) != 8 || !strings.HasPrefix(prompts[7], "Start the aoc daemon") || !strings.HasPrefix(prompts[4], "Keep the session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
+	if len(prompts) != 8 || !strings.HasPrefix(prompts[7], "Start at login") || !strings.HasPrefix(prompts[4], "Cookie store") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
 		t.Fatalf("prompts: %q", prompts)
 	}
 	if strings.Contains(out+e, testCookie[:16]) || strings.Contains(out+e, "s3cr3t") {
@@ -146,8 +149,9 @@ func TestSetupInteractive(t *testing.T) {
 	}
 	// Every answer says what it does; the cookie step explains itself.
 	for _, want := range []string{
-		"-> sent as the contact in the User-Agent", "-> aoc scaffolds each day", "(will be created)", "-> days are scaffolded from the node templates",
-		"Where to find it", "\"session\"", "not stored: a session cookie consists of 0-9 and a-f", "-> stored in", "ends ..." + testCookie[len(testCookie)-4:],
+		"✓ Contact address  me@example.invalid  sent in the User-Agent", "1) managed", "aoc scaffolds each day", "days are scaffolded in",
+		"F12", "\"session\"", "✗ a session cookie consists of 0-9 and a-f", "plain text, readable by you alone", "ends ..." + testCookie[len(testCookie)-4:],
+		"ok   cookie stored (file store)", "next: aoc run 1",
 	} {
 		if !strings.Contains(out+e, want) {
 			t.Errorf("setup output lacks %q:\n%s\n%s", want, out, e)
@@ -321,7 +325,7 @@ func TestSetupSecretStores(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
-	if !strings.Contains(prompts[4], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 gives the") {
+	if !strings.Contains(prompts[4], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 signs the same way") {
 		t.Fatalf("agent not offered or not explained: %q\n%s", prompts, out)
 	}
 	if p := h.profile(); p.Secret.Store != "agent" || !strings.HasPrefix(p.Secret.AgentKey, "SHA256:") {

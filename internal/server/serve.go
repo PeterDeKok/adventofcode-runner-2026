@@ -439,7 +439,7 @@ func reExec(s *Server, token string) error {
 		}
 	}
 	env = append(env, "AOC_SERVE_TOKEN="+token)
-	extra, err := s.handOver()
+	extra, keep, err := s.handOver()
 	if err != nil {
 		return err
 	}
@@ -454,7 +454,12 @@ func reExec(s *Server, token string) error {
 		args = append(args, os.Args[i])
 	}
 	os.Remove(controlSocket(s.App))
-	return syscall.Exec(exe, args, env)
+	err = syscall.Exec(exe, args, env)
+	// Only reached when the exec failed; until then keep held the pipe open.
+	if keep != nil {
+		keep.Close()
+	}
+	return err
 }
 
 // addJobs registers the scheduled jobs this profile asks for.

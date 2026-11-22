@@ -17,6 +17,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tui"
 )
 
 // Env is everything a command may use from its surroundings.
@@ -35,6 +36,9 @@ type Env struct {
 	Ask func(prompt string, secret bool) (string, error)
 	// App, when set, is used instead of opening one from Getenv.
 	App *app.App
+	// TUI opens the terminal UI (nil: no terminal, e.g. pipes and the
+	// dashboard); the returned func restores the terminal.
+	TUI func() (tui.Terminal, func(), error)
 }
 
 // Command is one subcommand.

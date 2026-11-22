@@ -103,13 +103,13 @@ func (k *keeper) snapshot() (state, why, store string, at time.Time) {
 // for the agent store one signature request (the person approves it).
 func (s *Server) Unlock() string {
 	a := s.App
+	s.keeper.mu.Lock()
+	s.keeper.store = a.Config.SecretStore()
+	s.keeper.mu.Unlock()
 	if a.BaseURL != "" { // the fake server takes the test cookie
 		s.keeper.set(CookieUnlocked, "", "")
 		return CookieUnlocked
 	}
-	s.keeper.mu.Lock()
-	s.keeper.store = a.Config.SecretStore()
-	s.keeper.mu.Unlock()
 	st := app.OpenSecrets(a.Config, a.Getenv)
 	if a.Config.SecretStore() == secrets.KindNone {
 		s.keeper.set(CookieOff, "", "")
@@ -241,30 +241,32 @@ const HandOverEnv = "AOC_DAEMON_HANDOVER_FD"
 
 // handOver prepares an exec of the daemon's own executable: the unlocked
 // cookie goes into a pipe whose read end the new process inherits. It
-// returns the environment addition, or nil when there is nothing to hand
-// over.
-func (s *Server) handOver() ([]string, error) {
+// returns the environment addition (nil when there is nothing to hand over)
+// and the read end, which the caller must keep open until the exec: once
+// it is collected, its finalizer closes the descriptor, which by then may
+// be a different file.
+func (s *Server) handOver() ([]string, *os.File, error) {
 	st, _, _, _ := s.keeper.snapshot()
 	if st != CookieUnlocked || s.App.BaseURL != "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	v, _ := s.keeper.Get(secrets.SessionCookie)
 	r, w, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := io.WriteString(w, v); err != nil {
 		r.Close()
 		w.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	w.Close()
 	fd := int(r.Fd())
 	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_SETFD, 0); e != 0 { // keep it across exec
 		r.Close()
-		return nil, e
+		return nil, nil, e
 	}
-	return []string{HandOverEnv + "=" + strconv.Itoa(fd)}, nil
+	return []string{HandOverEnv + "=" + strconv.Itoa(fd)}, r, nil
 }
 
 // takeHandOver reads a cookie handed over by the previous daemon, if any.

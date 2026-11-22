@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -163,14 +164,25 @@ func TestHandOver(t *testing.T) {
 	a, _ := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
 	s := New(a, 2026, static)
 	s.keeper.set(CookieUnlocked, "53616c7465645f5f", "")
-	extra, err := s.handOver()
-	if err != nil || len(extra) != 1 || !strings.HasPrefix(extra[0], HandOverEnv+"=") {
+	extra, keep, err := s.handOver()
+	if err != nil || len(extra) != 1 || !strings.HasPrefix(extra[0], HandOverEnv+"=") || keep == nil {
 		t.Fatalf("%q %v", extra, err)
 	}
+	defer keep.Close()
 	if strings.Contains(extra[0], "5361") {
 		t.Fatal("the cookie is in the environment")
 	}
-	t.Setenv(HandOverEnv, strings.TrimPrefix(extra[0], HandOverEnv+"="))
+	if extra[0] != HandOverEnv+"="+strconv.Itoa(int(keep.Fd())) {
+		t.Fatalf("the variable names another descriptor: %s", extra[0])
+	}
+	// A restarted daemon takes the descriptor it inherited; in this one
+	// process it takes a duplicate, so nothing is closed twice (a second
+	// close would hit whatever file reused the number).
+	dup, err := syscall.Dup(int(keep.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(HandOverEnv, strconv.Itoa(dup))
 	if v, ok := takeHandOver(); !ok || v != "53616c7465645f5f" {
 		t.Fatalf("taken: %q %v", v, ok)
 	}
@@ -179,7 +191,7 @@ func TestHandOver(t *testing.T) {
 	}
 	// Nothing to hand over while locked.
 	s.keeper.set(CookieLocked, "", "refused")
-	if extra, _ := s.handOver(); extra != nil {
+	if extra, keep, _ := s.handOver(); extra != nil || keep != nil {
 		t.Fatalf("handed over a locked cookie: %q", extra)
 	}
 }

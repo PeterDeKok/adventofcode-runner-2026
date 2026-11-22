@@ -201,3 +201,23 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .add-sample textarea { width: 100%; resize: vertical; }
 .bench-panel { margin: 16px 0 8px; }
 .bench-log { max-height: 12em; overflow: auto; margin-top: 8px; }
+
+/* settings */
+.settings { border: 1px solid var(--line); background: var(--panel); padding: 8px 0; }
+.settings-head { color: var(--dim); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; padding: 12px 16px 4px; }
+.settings-row, .settings-opt { display: grid; grid-template-columns: 1.2em minmax(9em, 14em) minmax(0, 1fr) auto; gap: 12px; padding: 4px 16px; cursor: pointer; align-items: baseline; }
+.settings-row .value { color: var(--bright); overflow-wrap: anywhere; }
+.settings-row .value.changed { color: var(--amber); }
+.settings-row .st { color: var(--muted); font-size: 13px; text-align: right; }
+.settings-row.sel, .settings-opt.sel { background: var(--raised); }
+.settings-row .marker, .settings-opt .marker { color: var(--green); }
+.settings-row.cli-only .value { color: var(--muted); }
+.settings-edit { margin: 4px 16px 10px calc(16px + 1.2em + 12px); border-left: 1px solid var(--green); padding-left: 12px; }
+.settings-opt { grid-template-columns: 1.2em minmax(6em, 10em) minmax(0, 1fr); padding-left: 0; }
+.settings-help { margin: 0 0 8px; font-size: 14px; }
+.settings-results { list-style: none; padding: 0; margin: 12px 0 0; font-size: 14px; }
+@media (max-width: 640px) {
+  .settings-row { grid-template-columns: 1.2em minmax(0, 1fr); }
+  .settings-row .value, .settings-row .st { grid-column: 2; text-align: left; }
+  .settings-edit { margin-left: 16px; }
+}

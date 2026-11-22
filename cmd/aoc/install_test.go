@@ -124,7 +124,7 @@ func TestFreshMachineToRunnableDayWithOneCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	for _, want := range []string{"installed aoc v0.0.0-test", "aoc.toml, go.mod)", "d02/main.go", "fetched: day 2", "next: aoc run 2"} {
+	for _, want := range []string{"installed aoc v0.0.0-test", "created .gitignore, README.md, aoc.toml, go.mod", "d02/main.go", "fetched: day 2", "next: aoc run 2"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("install output lacks %q:\n%s", want, out)
 		}

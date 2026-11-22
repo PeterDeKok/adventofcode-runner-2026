@@ -109,6 +109,17 @@ export interface BenchView {
   queued: BenchJob[]; running: BenchJob[]; done: BenchJob[];
 }
 
+/** A setting, as `aoc setup` edits it (internal/cli/settings_web.go). */
+export interface SettingOption { Value: string; Label: string; Help: string }
+export interface Setting {
+  key: string; section: string; title: string; help: string;
+  kind: "text" | "choice" | "bool" | "secret"; options?: SettingOption[];
+  value: string; display: string; status?: string; cliOnly?: boolean;
+}
+export interface SettingsPage { fields: Setting[]; profile: string }
+export interface SettingsResult { level: "ok" | "warn" | "info"; text: string }
+export interface SettingsSaved { results: SettingsResult[] | null; error?: string; restarting?: boolean; settings: SettingsPage }
+
 export function sessionToken(): string {
   const meta = document.querySelector('meta[name="aoc-session"]');
   if (meta) return meta.getAttribute("content") ?? "";
@@ -156,6 +167,10 @@ export class Api {
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+  settings(): Promise<SettingsPage> { return this.call("/api/settings"); }
+  saveSettings(values: Record<string, string>): Promise<SettingsSaved> {
+    return this.call("/api/settings", { method: "PUT", body: JSON.stringify({ values }) });
   }
   cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
     return this.call("/api/cancel", { method: "POST" });
