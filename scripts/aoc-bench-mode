@@ -25,9 +25,12 @@ save() { # save PATH: remember the current value of a writable setting
 	fi
 }
 
-set_to() { # set_to VALUE PATH
+set_to() { # set_to VALUE PATH; a setting that refuses is reported, not fatal
+	# ([ -w ] is true for root even on read-only sysfs files)
 	if [ -w "$2" ]; then
-		printf '%s\n' "$1" >"$2"
+		if ! printf '%s\n' "$1" 2>/dev/null >"$2"; then
+			echo "aoc-bench-mode: could not set $2" >&2
+		fi
 	fi
 }
 

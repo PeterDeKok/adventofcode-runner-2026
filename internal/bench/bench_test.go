@@ -462,6 +462,19 @@ func TestBenchModeScript(t *testing.T) {
 		t.Fatal("bad argument accepted")
 	}
 
+	// A setting that refuses the write (root passes [ -w ] even on read-only
+	// sysfs files; a directory stands in here) is reported, and the rest
+	// still switches.
+	gov := filepath.Join(cpu, "cpu1", "cpufreq", "scaling_governor")
+	os.Remove(gov)
+	os.Mkdir(gov, 0o755)
+	if out := run("on"); !strings.Contains(out, "could not set "+gov) || !strings.HasSuffix(out, "on") || read("intel_pstate", "no_turbo") != "1" {
+		t.Fatalf("on with a refusing setting: %q, no_turbo %s", out, read("intel_pstate", "no_turbo"))
+	}
+	run("off")
+	os.Remove(gov)
+	os.WriteFile(gov, []byte("powersave\n"), 0o644)
+
 	// A tampered state file can only restore the settings "on" touches,
 	// with sysfs-shaped values: nothing else is written.
 	victim := filepath.Join(dir, "victim")
