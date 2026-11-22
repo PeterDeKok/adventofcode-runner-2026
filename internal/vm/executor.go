@@ -343,7 +343,8 @@ func toResult(a agent.Result, wall time.Duration) executor.Result {
 	}
 	if a.Err != "" {
 		if a.StdoutOverflow {
-			r.Err = fmt.Errorf("%w: %s", executor.ErrStdoutLimit, a.Err)
+			// The agent's text already starts with the same words.
+			r.Err = fmt.Errorf("%w%s", executor.ErrStdoutLimit, strings.TrimPrefix(a.Err, executor.ErrStdoutLimit.Error()))
 		} else {
 			r.Err = errors.New(a.Err)
 		}
