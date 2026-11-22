@@ -30,9 +30,14 @@ func TestSeveralSolutionsPerDay(t *testing.T) {
 	if strings.Contains(out, "own build/run/test") {
 		t.Fatal("a new repo's commands use {dir}; no per-solution commands needed")
 	}
-	fast := filepath.Join(repo, "d03", "fast", "main.go")
-	src, _ := os.ReadFile(fast)
-	os.WriteFile(fast, []byte(strings.Replace(string(src), `return "0" // TODO: part 1`, `return "42"`, 1)), 0o644)
+	stub := `return 0, errors.New("not solved yet") // TODO: part 1`
+	for f, answer := range map[string]string{filepath.Join(repo, "d03", "main.go"): "return 0, nil", filepath.Join(repo, "d03", "fast", "main.go"): "return 42, nil"} {
+		src, _ := os.ReadFile(f)
+		if !strings.Contains(string(src), stub) {
+			t.Fatalf("%s: no stub to replace", f)
+		}
+		os.WriteFile(f, []byte(strings.Replace(string(src), stub, answer, 1)), 0o644)
+	}
 	if out, _ := exec.Command("git", "-C", repo, "check-ignore", "d03/aoc.toml").Output(); len(out) > 0 {
 		t.Fatal("the day file is git-ignored")
 	}

@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,17 +143,32 @@ func TestScaffoldedDayRunsAndTests(t *testing.T) {
 				}
 				return out.String(), errb.String()
 			}
+			want := "0" // the node stub answers 0
+			if lang == "go" {
+				// The Go stub says "not solved yet" (exit 3); then make it answer.
+				x := exec.Command("/bin/sh", "-c", p.Build+" && "+p.Run)
+				x.Dir = o.Repo
+				out, err := x.CombinedOutput()
+				var ee *exec.ExitError
+				if !errors.As(err, &ee) || ee.ExitCode() != 3 || !strings.Contains(string(out), "part 1: not solved yet") {
+					t.Fatalf("stub: %v\n%s", err, out)
+				}
+				main := filepath.Join(o.Repo, "d05", "main.go")
+				src, _ := os.ReadFile(main)
+				os.WriteFile(main, []byte(strings.Replace(string(src), `return 0, errors.New("not solved yet") // TODO: part 1`, `return len(lines), nil`, 1)), 0o644)
+				want = "2"
+			}
 			if p.Build != "" {
 				sh(p.Build)
 			}
 			out, errOut := sh(p.Run)
-			if strings.TrimSpace(out) != "0" || !strings.Contains(errOut, `"aoc_timing_ns"`) {
+			if strings.TrimSpace(out) != want || !strings.Contains(errOut, `"aoc_timing_ns"`) {
 				t.Fatalf("run: stdout %q stderr %q", out, errOut)
 			}
 			tp, _ := c.TestPlan(5, "")
 			_, _ = sh(tp.Run) // no samples: skips, passes
 			samples := filepath.Join(t.TempDir(), "samples.json")
-			b, _ := json.Marshal([]map[string]any{{"part": 1, "input": input, "answer": "0"}})
+			b, _ := json.Marshal([]map[string]any{{"part": 1, "input": input, "answer": want}})
 			os.WriteFile(samples, b, 0o644)
 			sh(tp.Run, "PUZZLE_SAMPLES="+samples)
 			b, _ = json.Marshal([]map[string]any{{"part": 1, "input": input, "answer": "3"}})

@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -13,16 +14,21 @@ import (
 	"time"
 )
 
-// solve returns the answer to one part for the whole puzzle input.
-func solve(part int, input string) string {
+// solve returns the answer to one part for the whole puzzle input. Most
+// answers are numbers; for one that is not (a word, "x,y"), return a string
+// instead: main and the test print whatever solve returns. Return an error
+// when the input is not what you expect.
+func solve(part int, input string) (int, error) {
 	lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
 	_ = lines
+
 	switch part {
 	case 1:
-		return "0" // TODO: part 1
-	default:
-		return "0" // TODO: part 2
+		return 0, errors.New("not solved yet") // TODO: part 1
+	case 2:
+		return 0, errors.New("not solved yet") // TODO: part 2
 	}
+	return 0, fmt.Errorf("no part %d", part)
 }
 
 func main() {
@@ -41,9 +47,14 @@ func main() {
 		os.Exit(1)
 	}
 	start := time.Now()
-	answer := solve(part, string(input))
+	answer, err := solve(part, string(input))
 	// Optional: lets the runner separate algorithm time from process startup.
 	_, _ = fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
+	if err != nil {
+		// Shown by aoc as the run's reason (exit status 3: the solution said no).
+		_, _ = fmt.Fprintf(os.Stderr, "part %d: %v\n", part, err)
+		os.Exit(3)
+	}
 	// The answer is the one write that matters: if it fails, say so by exit status.
 	if _, err := fmt.Println(answer); err != nil {
 		os.Exit(1)

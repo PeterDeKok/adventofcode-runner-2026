@@ -86,26 +86,29 @@ func TestSetupManagedNonInteractive(t *testing.T) {
 		}
 	}
 
-	// Runnable: the stub answers "0" (unverified), with metrics.
+	// Runnable: the stub builds, runs and says it is not solved yet.
 	out, e, code = h.run("run", "3", "-p", "1")
-	if code != 0 || !strings.Contains(out, "day 3 part 1: 0") {
+	if code != 0 || !strings.Contains(out, "day 3 part 1: -  [failed]") || !strings.Contains(out, "not solved yet") {
 		t.Fatalf("run: %d\n%s\n%s", code, out, e)
 	}
-	// aoc test passes the confirmed sample: the stub's "0" fails it.
+	// aoc test passes the confirmed sample: the unsolved stub fails it.
 	h.run("samples", "confirm", "-day", "3", "-part", "1", h.firstSample(3))
 	out, e, code = h.run("test", "3")
-	if code == 0 || !strings.Contains(out+e, "1 confirmed sample") || !strings.Contains(out+e, `want "`) {
+	if code == 0 || !strings.Contains(out+e, "1 confirmed sample") || !strings.Contains(out+e, "not solved yet") {
 		t.Fatalf("test with a failing sample: %d\n%s\n%s", code, out, e)
 	}
 	// Solve it for real (the fake puzzle sums the numbers) and the test passes.
 	main := filepath.Join(repo, "d03", "main.go")
 	src, _ := os.ReadFile(main)
-	src = bytes.Replace(src, []byte(`return "0" // TODO: part 1`), []byte(`n := 0
+	src = bytes.Replace(src, []byte(`return 0, errors.New("not solved yet") // TODO: part 1`), []byte(`n := 0
 		for _, l := range lines {
-			v, _ := strconv.Atoi(strings.TrimSpace(l))
+			v, err := strconv.Atoi(strings.TrimSpace(l))
+			if err != nil {
+				return 0, fmt.Errorf("line %q: %w", l, err)
+			}
 			n += v
 		}
-		return strconv.Itoa(n)`), 1)
+		return n, nil`), 1)
 	os.WriteFile(main, src, 0o644)
 	if out, e, code = h.run("test", "3"); code != 0 {
 		t.Fatalf("test after solving: %d\n%s\n%s", code, out, e)

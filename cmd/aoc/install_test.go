@@ -140,12 +140,12 @@ func TestFreshMachineToRunnableDayWithOneCommand(t *testing.T) {
 		t.Errorf("profile mode %v", st.Mode().Perm())
 	}
 
-	// The scaffolded day runs as it is.
+	// The scaffolded day builds and runs as it is, and says it is not solved yet.
 	run := exec.Command(filepath.Join(home, ".local/bin/aoc"), "run", "2")
 	run.Env = env
 	run.Dir = home
 	out, err = run.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "day 2 part 1: 0") {
+	if err != nil || !strings.Contains(string(out), "day 2 part 1: -  [failed]") || !strings.Contains(string(out), "not solved yet") {
 		t.Fatalf("aoc run 2: %v\n%s", err, out)
 	}
 }
