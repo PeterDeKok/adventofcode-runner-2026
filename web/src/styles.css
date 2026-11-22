@@ -239,3 +239,5 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .toast.ok { border-color: var(--green); }
 .toast.bad { border-color: var(--red); color: var(--red); }
 .toast > span:first-child { overflow-wrap: anywhere; }
+.list .line.other { opacity: .5; }
+.list .line.other:hover { opacity: .8; }

@@ -201,7 +201,11 @@ export function Samples(props: {
   samples: Sample[]; part: number; onConfirm: (s: Sample) => void;
   onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
 }) {
-  const list = props.samples;
+  // The selected part's samples first; the other part's dimmed below.
+  const list = [...props.samples].sort((a, b) => Number(a.part !== props.part) - Number(b.part !== props.part));
+  const both = props.samples.some((x) => x.part !== props.part);
+  // The suggestion c confirms: the selected part's first one (as in App).
+  const cTarget = props.samples.find((x) => x.part === props.part && x.provenance === "suggested");
   const [adding, setAdding] = useState(false);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
@@ -215,7 +219,7 @@ export function Samples(props: {
   return (
     <section>
       <div className="sec-head">
-        <span>-- samples --</span>
+        <span>-- samples · part {props.part} --{both && <span className="muted"> <kbd>p</kbd> switches part</span>}</span>
         <span className="keys">
           <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add your own]"}</button>
           {" · "}<kbd>t</kbd> run samples
@@ -252,14 +256,14 @@ export function Samples(props: {
               detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
             }
             return (
-              <div className="line" key={s.id + s.part} title={s.input}>
+              <div className={`line${s.part !== props.part ? " other" : ""}`} key={s.id + s.part} title={s.input}>
                 {tag}
                 <span>sample {s.index} · part {s.part}</span>
                 <span className="muted">{detail}</span>
                 {s.provenance === "suggested" && (
                   <>
                     <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>
-                    {s.part === props.part && <kbd>c</kbd>}
+                    {s === cTarget ? <kbd>c</kbd> : s.part !== props.part && <span className="muted"><kbd>p</kbd> then <kbd>c</kbd></span>}
                   </>
                 )}
               </div>
