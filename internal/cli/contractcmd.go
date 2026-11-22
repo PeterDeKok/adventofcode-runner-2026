@@ -32,7 +32,7 @@ func init() {
 				if err != nil {
 					return err
 				}
-				ct, err := contract.Find(a.Config.RepoDir(*repo, c.home()))
+				ct, err := contract.Find(a.Config.RepoFor(year, *repo, c.home()))
 				if err != nil {
 					return err
 				}

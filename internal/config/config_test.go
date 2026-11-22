@@ -39,3 +39,37 @@ min_interval = "1s"
 		t.Fatal("newer profile accepted")
 	}
 }
+
+// One repo per year: an override, the profile repo for its own year, else
+// a sibling named after the year.
+func TestRepoFor(t *testing.T) {
+	c := Config{Profile: Profile{Repo: "~/aoc/adventofcode-2026", Years: map[string]YearConfig{"2019": {Repo: "/elsewhere/old"}}}}
+	for _, tc := range []struct {
+		year     int
+		explicit string
+		want     string
+	}{
+		{2026, "", "/h/aoc/adventofcode-2026"},
+		{2015, "", "/h/aoc/adventofcode-2015"},
+		{2019, "", "/elsewhere/old"},
+		{2015, "/x", "/x"},
+		{0, "", "/h/aoc/adventofcode-2026"},
+	} {
+		if got := c.RepoFor(tc.year, tc.explicit, "/h"); got != tc.want {
+			t.Errorf("RepoFor(%d, %q) = %q, want %q", tc.year, tc.explicit, got, tc.want)
+		}
+	}
+	// A name without a year: the profile year says whose it is.
+	c = Config{Profile: Profile{Repo: "/r/solutions", Year: 2026}}
+	if got := c.RepoFor(2015, "", "/h"); got != "/r/solutions-2015" {
+		t.Errorf("no year in the name: %q", got)
+	}
+	if got := c.RepoFor(2026, "", "/h"); got != "/r/solutions" {
+		t.Errorf("own year: %q", got)
+	}
+	// Neither: the one repo serves every year, as before.
+	c = Config{Profile: Profile{Repo: "/r/solutions"}}
+	if got := c.RepoFor(2015, "", "/h"); got != "/r/solutions" {
+		t.Errorf("unknown year: %q", got)
+	}
+}

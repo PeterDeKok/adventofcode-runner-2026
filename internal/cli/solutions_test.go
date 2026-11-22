@@ -133,3 +133,32 @@ func TestRunForwardingArgs(t *testing.T) {
 		t.Fatalf("explicit repo kept: %q", got)
 	}
 }
+
+// One repo per year: the first day of another year starts that year's repo
+// next to the profile's, and run/contract use it for that year.
+func TestAnotherYearGetsItsOwnRepo(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go"); code != 0 {
+		t.Fatal(e)
+	}
+	old := filepath.Join(h.env["HOME"], "adventofcode-2015")
+	out, e, code := h.run("new", "-year", "2015", "1")
+	if code != 0 || !strings.Contains(out, "2015: new repo "+old) || !strings.Contains(out, "d01/main.go") {
+		t.Fatalf("new: %d\n%s\n%s", code, out, e)
+	}
+	for _, f := range []string{"aoc.toml", "go.mod", "d01/main.go"} {
+		if _, err := os.Stat(filepath.Join(old, f)); err != nil {
+			t.Errorf("2015 repo: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.env["HOME"], "adventofcode-2026", "d01")); err == nil {
+		t.Error("2015 day 1 landed in the 2026 repo")
+	}
+	if out, e, code := h.run("contract", "-year", "2015", "1"); code != 0 || !strings.Contains(out, old) {
+		t.Fatalf("contract 2015: %d\n%s\n%s", code, out, e)
+	}
+	// A second day of that year goes into the same repo, no new repo.
+	if out, _, _ := h.run("new", "-year", "2015", "2"); strings.Contains(out, "new repo") || !strings.Contains(out, "d02/main.go") {
+		t.Fatalf("second day: %s", out)
+	}
+}

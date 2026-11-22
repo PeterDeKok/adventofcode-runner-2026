@@ -164,7 +164,7 @@ func (s *Server) handleBenchJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		home, _ := os.UserHomeDir()
-		dir, err := filepath.Abs(a.Config.RepoDir("", home))
+		dir, err := filepath.Abs(a.Config.RepoFor(j.Year, "", home))
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err)
 			return

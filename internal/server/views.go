@@ -15,6 +15,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
@@ -219,7 +220,11 @@ type dayView struct {
 	// version first per solution and part); BenchJob is "queued" or
 	// "running" while one for this day is.
 	Benchmarks []bench.Version `json:"benchmarks"`
-	BenchJob   string          `json:"bench_job,omitempty"`
+	// Repo is the year's solutions repo; Code says the day has code there
+	// (else the dashboard offers to start it: aoc new).
+	Repo     string `json:"repo"`
+	Code     bool   `json:"code"`
+	BenchJob string `json:"bench_job,omitempty"`
 }
 
 type sampleView struct {
@@ -282,11 +287,17 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Fetch = s.fetchStatus(year, day)
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()
-	if c, err := contract.Find(a.Config.RepoDir("", home)); err == nil {
+	v.Repo = a.Config.RepoFor(year, "", home)
+	if c, err := contract.Find(v.Repo); err == nil {
 		if all, err := c.Solutions(day); err == nil {
 			v.Solutions = all
 		}
 		v.Bench, _ = c.BenchSolution(day)
+		v.Code = true
+		if p := a.Config.Profile; p.Level == "" || p.Level == config.LevelManaged {
+			_, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(p.DayDir(day))))
+			v.Code = err == nil
+		}
 	}
 
 	v.Benchmarks = []bench.Version{}

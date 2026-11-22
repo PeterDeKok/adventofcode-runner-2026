@@ -471,6 +471,7 @@ export const allKeys: [string, string][] = [
   ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
   ["b", "benchmark this part and solution (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
+  ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
@@ -560,6 +561,25 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
         </div>
       )}
       <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · <code>aoc bench stats {view.day}</code></div>
+    </section>
+  );
+}
+
+/** A day with no code yet: say where it would go and offer to start it. */
+export function StartCode(props: { view: DayView; onStart: () => void }) {
+  const { view } = props;
+  const year = view.year;
+  return (
+    <section>
+      <div className="sec-head">
+        <span>-- your code --</span>
+        <span className="keys"><button className="link-btn" onClick={props.onStart}>[start]</button> <kbd>n</kbd></span>
+      </div>
+      <div className="empty">
+        no code for day {view.day} yet in <code>{view.repo}</code>. [start] creates it from the templates
+        {" "}(the first day of a year also creates that year's repo; one repo per year), or in a terminal:
+        {" "}<code>aoc new -year {year} {view.day}</code>. Then <kbd>r</kbd> runs it.
+      </div>
     </section>
   );
 }

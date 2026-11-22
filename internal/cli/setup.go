@@ -82,6 +82,21 @@ func init() {
 				if err != nil {
 					return err
 				}
+				// One repo per year: the first day of another year starts its repo.
+				if _, err := os.Stat(filepath.Join(o.Repo, "aoc.toml")); errors.Is(err, os.ErrNotExist) {
+					created, err := scaffold.InitRepo(o)
+					if err != nil {
+						return err
+					}
+					c.Printf("%d: new repo %s (%s)\n", year, o.Repo, strings.Join(created, ", "))
+					if !insideGit(o.Repo) {
+						if _, err := exec.LookPath("git"); err == nil {
+							if out, err := exec.Command("git", "-C", o.Repo, "init", "-q").CombinedOutput(); err != nil {
+								fmt.Fprintf(c.Stderr, "git init: %v %s\n", err, out)
+							}
+						}
+					}
+				}
 				if name != "" {
 					return newSolution(c, o, day, scaffold.SolutionOptions{Name: name, From: *from, Blank: *blank})
 				}
@@ -470,7 +485,7 @@ func scaffoldOpts(c *Ctx, a *app.App, explicitRepo string, year int) (scaffold.O
 	if p.Lang == "" {
 		return scaffold.Options{}, errors.New("no template language in the profile; run `aoc setup`")
 	}
-	repo, err := filepath.Abs(a.Config.RepoDir(explicitRepo, c.home()))
+	repo, err := filepath.Abs(a.Config.RepoFor(year, explicitRepo, c.home()))
 	if err != nil {
 		return scaffold.Options{}, err
 	}
@@ -486,7 +501,7 @@ type testSample struct {
 
 func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time.Duration, native bool) error {
 	a, _ := c.App()
-	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
+	ct, err := contract.Find(a.Config.RepoFor(year, explicitRepo, c.home()))
 	if err != nil {
 		return err
 	}
@@ -582,7 +597,7 @@ func (c *Ctx) solutions(year, day int, explicitRepo, s string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
+	ct, err := contract.Find(a.Config.RepoFor(year, explicitRepo, c.home()))
 	if err != nil {
 		return nil, err
 	}

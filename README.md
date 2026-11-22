@@ -143,6 +143,22 @@ aoc update               # install the latest release now (release binaries)
 aoc version
 ```
 
+### Other years
+
+One repo per year. The profile's `repo` is its own year's (the year in its
+name, e.g. `adventofcode-2026`); another year's repo sits next to it, named
+after that year (`adventofcode-2015`), unless `[years.2015] repo = "…"` says
+otherwise. Every command with `-year` uses that year's repo, and so does the
+dashboard for the year shown.
+
+```sh
+aoc new -year 2015 1     # the first day of a year also creates its repo (git init)
+aoc run -year 2015 1
+```
+
+In the dashboard, `[` / `]` change the year; a day without code shows
+`[start]` (or `n`), which does the same as `aoc new`.
+
 ### Several solutions per day
 
 A day always has the solution `main`, in the day directory (`d03/main.go`). Add

@@ -394,7 +394,7 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 		r.Live = pt.run
 	}
 	out, err := r.Run(c, runner.Request{
-		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(o.repo, c.Getenv("HOME")),
+		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoFor(year, o.repo, c.Getenv("HOME")),
 		SamplesOnly: o.samplesOnly, Inputs: o.ids, Solution: sol,
 	})
 	pt.finish()

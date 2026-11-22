@@ -64,6 +64,7 @@ export interface DayView {
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
+  repo: string; code: boolean; // the year's solutions repo; the day has code there
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {

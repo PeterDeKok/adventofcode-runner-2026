@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -160,7 +161,8 @@ func (c Config) WriteProfile(p Profile) error {
 
 // YearConfig overrides per-year facts.
 type YearConfig struct {
-	Days int `toml:"days,omitempty" doc:"number of puzzle days"`
+	Days int    `toml:"days,omitempty" doc:"number of puzzle days"`
+	Repo string `toml:"repo,omitempty" doc:"solution repo for that year (default: next to repo, named after the year: adventofcode-2026 -> adventofcode-2015); ~ is expanded"`
 }
 
 // GatewayConfig tunes the gateway. Durations use Go syntax ("5s").
@@ -309,6 +311,41 @@ func (c Config) DefaultYear(now time.Time) int {
 
 // RepoDir returns the solution repo to use: explicit, else the profile's,
 // else the current directory.
+// RepoFor is the solution repo for a year: one repo per year. An explicit
+// repo wins, then [years.YYYY] repo, then the profile repo when it is that
+// year's (its name holds the year, else the profile year, else it serves
+// every year), else a sibling named after the year: adventofcode-2026 ->
+// adventofcode-2015, solutions -> solutions-2015.
+func (c Config) RepoFor(year int, explicit, home string) string {
+	if explicit != "" {
+		return c.RepoDir(explicit, home)
+	}
+	if y, ok := c.Profile.Years[strconv.Itoa(year)]; ok && y.Repo != "" {
+		return c.RepoDir(y.Repo, home)
+	}
+	base := c.RepoDir("", home)
+	if year == 0 || c.Profile.Repo == "" {
+		return base
+	}
+	name := filepath.Base(filepath.Clean(base))
+	own := c.Profile.Year
+	if m := yearInName.FindString(name); m != "" {
+		own, _ = strconv.Atoi(m)
+	}
+	switch {
+	case own == 0 || own == year:
+		return base
+	case yearInName.MatchString(name):
+		return filepath.Join(filepath.Dir(base), yearInName.ReplaceAllLiteralString(name, strconv.Itoa(year)))
+	}
+	return filepath.Join(filepath.Dir(base), name+"-"+strconv.Itoa(year))
+}
+
+// yearInName finds an event year in a repo's name.
+var yearInName = regexp.MustCompile(`20[1-9][0-9]`)
+
+// RepoDir resolves a repo setting (~ expanded); "" is the profile repo. For
+// a year's repo use RepoFor.
 func (c Config) RepoDir(explicit, home string) string {
 	r := explicit
 	if r == "" {

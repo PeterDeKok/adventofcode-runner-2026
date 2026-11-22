@@ -345,6 +345,9 @@ func withRepo(c *Ctx, args, rest []string) []string {
 	if err != nil {
 		return args
 	}
+	if a.Config.Profile.Repo != "" {
+		return args // the daemon resolves the year's repo from the same profile
+	}
 	dir, err := filepath.Abs(a.Config.RepoDir("", c.home()))
 	if err != nil {
 		return args

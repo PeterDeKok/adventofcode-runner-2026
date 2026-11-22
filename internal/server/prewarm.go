@@ -31,7 +31,7 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 			case <-a.Clock.After(wait):
 			}
 		}
-		if err := s.warmFor(ctx, d); err != nil {
+		if err := s.warmFor(ctx, year, d); err != nil {
 			a.Log.Info("dev VM not pre-warmed", "day", d, "why", err)
 		} else {
 			a.Log.Info("dev VM pre-warmed", "day", d)
@@ -46,13 +46,13 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 }
 
 // warmFor boots the dev VM a day's main solution would run in.
-func (s *Server) warmFor(ctx context.Context, day int) error {
+func (s *Server) warmFor(ctx context.Context, year, day int) error {
 	a := s.App
 	if a.RunMode() != app.RunDev || vm.Platform() != nil {
 		return nil
 	}
 	home, _ := os.UserHomeDir()
-	c, err := contract.Find(a.Config.RepoDir("", home))
+	c, err := contract.Find(a.Config.RepoFor(year, "", home))
 	if err != nil {
 		return err
 	}

@@ -40,7 +40,7 @@ func init() {
 				if err := ensureVM(c, a); err != nil {
 					return err
 				}
-				dir, err := filepath.Abs(a.Config.RepoDir(*repo, c.home()))
+				dir, err := filepath.Abs(a.Config.RepoFor(year, *repo, c.home()))
 				if err != nil {
 					return err
 				}

@@ -4,7 +4,7 @@ import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  About, allKeys, Benchmarks, Calendar, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Benchmarks, Calendar, StartCode, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -403,6 +403,7 @@ export function App(props: { token: string }) {
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
         case "bench": if (!locked) void benchMine(d, curPart); break;
+        case "new": if (!locked && view && !view.code) void runCommand(`new ${d}`); break;
         case "year": {
           // [ older, ] newer; the list is oldest first, as on screen.
           const ys = state?.years.map((y) => y.year) ?? [];
@@ -472,6 +473,7 @@ export function App(props: { token: string }) {
               ) : (
                 <>
                   <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
+                  {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
                   <Samples samples={view.samples} part={curPart}
                     onAdd={async (p, input, answer) => {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
