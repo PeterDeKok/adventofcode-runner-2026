@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ func init() {
 			fs.StringVar(&o.run, "run", "", "assisted: run command template ({day} {dd} {part} {input})")
 			fs.StringVar(&o.test, "test", "", "assisted: test command template ({day} {dd})")
 			fs.StringVar(&o.cookieFile, "cookie-file", "", "read the session cookie from this file instead of asking")
+			fs.StringVar(&o.store, "secrets", "", "where to keep the cookie: agent (encrypted via your SSH agent), file (plain, readable by you alone), none (no cookie, no requests)")
+			fs.StringVar(&o.agentKey, "agent-key", "", "secrets agent: fingerprint (SHA256:...) of the ssh-ed25519 key in your SSH agent")
 			fs.IntVar(&o.day, "day", 0, "day to scaffold (default: the latest unlocked day, else day 1)")
 			fs.BoolVar(&o.git, "git", true, "git init a new repo")
 			fs.BoolVar(&o.yes, "yes", false, "do not ask; use flags, the current profile and defaults")
@@ -114,6 +117,7 @@ type setupOpts struct {
 	contact, repo, level, lang, layout string
 	executor, build, run, test         string
 	cookieFile                         string
+	store, agentKey                    string
 	force                              bool
 	day                                int
 	git, yes                           bool
@@ -312,10 +316,17 @@ func setup(c *Ctx, o setupOpts) error {
 			return fmt.Errorf("%s: %w; add an aoc.toml or a Makefile (see `aoc formats`), or choose -level managed", repo, err)
 		}
 	}
-	// Session cookie: optional; without it nothing is fetched yet.
-	cookieValue, cookie, err := askSetupCookie(c, a, o, q)
-	if err != nil {
+	// Where the cookie is kept, then the cookie (none: no cookie at all).
+	oldStore, oldSecrets := a.Config.SecretStore(), a.Secrets
+	if err := askSecretStore(c, a, o, q, &p); err != nil {
 		return err
+	}
+	var cookieValue string
+	cookie := false
+	if p.Secret.Store != secrets.KindNone {
+		if cookieValue, cookie, err = askSetupCookie(c, a, o, q); err != nil {
+			return err
+		}
 	}
 
 	// Everything is answered: now write.
@@ -349,12 +360,46 @@ func setup(c *Ctx, o setupOpts) error {
 			}
 		}
 	}
+	// The store as chosen; a cookie in the store used before moves over.
+	cfg := a.Config
+	cfg.Profile = p
+	a.Secrets = app.OpenSecrets(cfg, c.Getenv)
 	freshCookie := false
-	if cookieValue != "" {
+	switch {
+	case p.Secret.Store == secrets.KindNone:
+		if had, _ := secrets.Has(oldSecrets, secrets.SessionCookie); had {
+			if err := oldSecrets.Delete(secrets.SessionCookie); err != nil {
+				return err
+			}
+			c.Printf("  -> removed the cookie stored before (%s): no cookie now\n", oldStore)
+		}
+		cookie = false
+	case cookieValue != "":
+		if p.Secret.Store == secrets.KindAgent {
+			c.Printf("  approve the signature request in your SSH agent...\n")
+		}
 		if err := storeCookie(c, a, cookieValue); err != nil {
 			return err
 		}
 		cookie, freshCookie = true, true
+		if oldStore != p.Secret.Store {
+			oldSecrets.Delete(secrets.SessionCookie)
+		}
+	case cookie && oldStore != p.Secret.Store:
+		if p.Secret.Store == secrets.KindAgent || oldStore == secrets.KindAgent {
+			c.Printf("  approve the signature request in your SSH agent to move the cookie...\n")
+		}
+		v, err := oldSecrets.Get(secrets.SessionCookie)
+		if err != nil {
+			return fmt.Errorf("moving the cookie from the %s store: %w", oldStore, err)
+		}
+		if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
+			return err
+		}
+		if err := oldSecrets.Delete(secrets.SessionCookie); err != nil {
+			return err
+		}
+		c.Printf("  -> moved the cookie from the %s store to the %s store\n", oldStore, p.Secret.Store)
 	}
 
 	if c.YearFlag() != 0 {
@@ -434,8 +479,7 @@ func setup(c *Ctx, o setupOpts) error {
 // storing it yet. It returns the new value ("" for none) and whether one is
 // already stored.
 func askSetupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (value string, stored bool, err error) {
-	_, gerr := a.Secrets.Get(secrets.SessionCookie)
-	stored = gerr == nil
+	stored, _ = secrets.Has(a.Secrets, secrets.SessionCookie)
 	switch {
 	case o.cookieFile != "":
 		b, err := os.ReadFile(o.cookieFile)
@@ -458,6 +502,100 @@ func askSetupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (value string, sto
 		}
 	}
 	return value, stored, nil
+}
+
+// agentHelp explains the agent store before choosing a key.
+const agentHelp = `
+  The cookie is encrypted with a key only your SSH agent can produce: aoc asks
+  the agent to sign a fixed message with an ssh-ed25519 key (Ed25519 gives the
+  same signature every time) and derives the key from that signature. The
+  agent asks you to approve once per aoc process (e.g. when aoc serve starts).
+
+  Use a dedicated ssh-ed25519 key with a running agent (SSH_AUTH_SOCK), e.g. a
+  new "SSH key" item (type Ed25519) in Bitwarden's SSH agent, or
+    ssh-keygen -t ed25519 -f ~/.ssh/aoc-secrets && ssh-add ~/.ssh/aoc-secrets
+  Unattended jobs (timers) can only read it while the agent can approve.
+`
+
+// askSecretStore asks where the cookie is kept and, for the agent store,
+// which key.
+func askSecretStore(c *Ctx, a *app.App, o setupOpts, q asker, p *config.Profile) error {
+	sock := p.Secret.AgentSocket
+	if sock == "" {
+		sock = c.Getenv("SSH_AUTH_SOCK")
+	}
+	def := first(o.store, p.Secret.Store)
+	if def == "" {
+		def = secrets.KindFile
+		// Offer the agent first only to a person, and only when it has a key.
+		if !q.off && c.Ask != nil && sock != "" {
+			if keys, err := secrets.AgentKeys(sock); err == nil && len(keys) > 0 {
+				def = secrets.KindAgent
+			}
+		}
+	}
+	for {
+		store, err := q.askThen("Keep the session cookie: agent (encrypted via your SSH agent) | file (plain file only you can read) | none (no cookie: aoc makes no requests)",
+			def, oneOf(secrets.KindAgent, secrets.KindFile, secrets.KindNone), func(v string) string {
+				switch v {
+				case secrets.KindFile:
+					return "kept in plain text in " + filepath.Join(a.Config.SecretsDir(), secrets.SessionCookie) + ", readable by you alone (0600): anyone with access to your account or its backups can read it"
+				case secrets.KindNone:
+					return "no cookie: aoc fetches and submits nothing; solutions still run on inputs you add yourself (aoc import)"
+				}
+				return "encrypted with a key from your SSH agent (see below)"
+			})
+		if err != nil {
+			return err
+		}
+		p.Secret.Store = store
+		if store != secrets.KindAgent {
+			p.Secret.AgentKey = ""
+			return nil
+		}
+		if q.off || c.Ask == nil {
+			key := first(o.agentKey, p.Secret.AgentKey)
+			if !strings.HasPrefix(key, "SHA256:") {
+				return errors.New("-secrets agent needs -agent-key SHA256:... (the key's fingerprint: ssh-add -l)")
+			}
+			p.Secret.AgentKey = key
+			return nil
+		}
+		c.Printf(agentHelp)
+		keys, err := secrets.AgentKeys(sock)
+		if err != nil || len(keys) == 0 {
+			why := "it offers no ssh-ed25519 key"
+			if err != nil {
+				why = err.Error()
+			}
+			fmt.Fprintf(c.Stderr, "  your SSH agent cannot be used: %s. Add a key as above and choose agent again, or choose file or none.\n", why)
+			def = secrets.KindFile
+			continue
+		}
+		pick := ""
+		for i, k := range keys {
+			c.Printf("    %d) %s  %s\n", i+1, k.Fingerprint(), k.Comment)
+			if k.Fingerprint() == first(o.agentKey, p.Secret.AgentKey) {
+				pick = strconv.Itoa(i + 1)
+			}
+		}
+		n, err := q.askThen("  Which key? (number; a dedicated key is best)", pick, func(v string) error {
+			i, err := strconv.Atoi(v)
+			if err != nil || i < 1 || i > len(keys) {
+				return fmt.Errorf("choose 1-%d", len(keys))
+			}
+			return nil
+		}, func(v string) string {
+			i, _ := strconv.Atoi(v)
+			return "the cookie will be encrypted for " + keys[i-1].Fingerprint() + " (" + keys[i-1].Comment + ")"
+		})
+		if err != nil {
+			return err
+		}
+		i, _ := strconv.Atoi(n)
+		p.Secret.AgentKey = keys[i-1].Fingerprint()
+		return nil
+	}
 }
 
 // foreignFiles lists (up to five) entries of an existing, non-empty

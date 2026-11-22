@@ -14,6 +14,7 @@ import (
 	"io/fs"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 	"github.com/PeterDeKok/adventofcode-runner-2026/web"
@@ -60,6 +61,16 @@ func init() {
 				ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
 				defer stop()
 				s.ctx = ctx
+				// With the agent store, ask the agent now, while someone is
+				// starting the server, not at the next unlock.
+				if st, ok := a.Secrets.(*secrets.AgentStore); ok && a.BaseURL == "" {
+					if has, _ := st.Has(secrets.SessionCookie); has {
+						c.Printf("unlocking the session cookie: approve the request in your SSH agent\n")
+						if err := st.Unlock(); err != nil {
+							a.Log.Warn("session cookie locked; fetching will ask again", "err", err)
+						}
+					}
+				}
 				go cli.AutoUpdate(ctx, c, a, func() bool {
 					gw, err := a.Gateway()
 					return s.Running() != nil || (err == nil && gw.Busy())

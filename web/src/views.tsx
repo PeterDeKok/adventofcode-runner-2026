@@ -317,7 +317,8 @@ export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: No
       <div className="kv">
         <div><span>session cookie</span>{r.cookie === "test" ? <span className="warn">fake (test mode)</span>
           : r.cookie === "rejected" ? <span className="bad">rejected (expired?): aoc cookie set</span>
-          : ok(r.cookie === "stored", "stored", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
+          : r.cookie === "off" ? <span className="muted">off by choice (no requests)</span>
+          : ok(r.cookie === "stored", r.store === "agent" ? "stored (encrypted, SSH agent)" : "stored (file)", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
         <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
         <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>
         {Object.entries(r.executors).map(([n, has]) => (

@@ -138,6 +138,9 @@ func New(o Options) (*Gateway, error) {
 			if errors.Is(err, secrets.ErrNotFound) {
 				return "", ErrNoCookie
 			}
+			if errors.Is(err, secrets.ErrDisabled) {
+				return "", fmt.Errorf("%w: %v", ErrNoCookie, err)
+			}
 			return c, err
 		}
 	}

@@ -255,6 +255,9 @@ func init() {
 						if err != nil {
 							return err
 						}
+						if a.Config.SecretStore() == secrets.KindNone {
+							return secrets.ErrDisabled
+						}
 						var v string
 						if c.Ask != nil {
 							if v, err = askCookie(c, a, "hidden; Enter cancels"); err != nil {
@@ -304,7 +307,10 @@ func init() {
 						if err != nil {
 							return err
 						}
-						if _, err := a.Secrets.Get(secrets.SessionCookie); err != nil {
+						if has, _ := secrets.Has(a.Secrets, secrets.SessionCookie); !has {
+							if a.Config.SecretStore() == secrets.KindNone {
+								return secrets.ErrDisabled
+							}
 							return errors.New("no session cookie stored; run `aoc cookie set`")
 						}
 						year, err := c.Year()
@@ -323,14 +329,17 @@ func init() {
 						if err != nil {
 							return err
 						}
-						_, err = a.Secrets.Get(secrets.SessionCookie)
+						has, err := secrets.Has(a.Secrets, secrets.SessionCookie)
+						store := a.Config.SecretStore()
 						switch {
-						case errors.Is(err, secrets.ErrNotFound):
-							c.Printf("no session cookie stored; run `aoc cookie set`\n")
 						case err != nil:
 							return err
+						case store == secrets.KindNone:
+							c.Printf("no session cookie, by choice ([secrets] store = none): aoc makes no requests; aoc setup changes it\n")
+						case !has:
+							c.Printf("no session cookie stored (store: %s); run `aoc cookie set`\n", store)
 						default:
-							c.Printf("session cookie stored\n")
+							c.Printf("session cookie stored (store: %s)\n", store)
 							if st, ok, _ := a.Cache().AuthRejection(); ok {
 								c.Printf("but adventofcode.com rejected it at %s (expired?); auto-fetch is paused until `aoc cookie set`\n",
 									st.RejectedAt.Local().Format(time.DateTime))

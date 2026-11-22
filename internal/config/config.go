@@ -43,6 +43,22 @@ type Profile struct {
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`
 	Bench  BenchConfig  `toml:"bench,omitempty" doc:"benchmark machine settings (maintainers)"`
+	Secret SecretConfig `toml:"secrets,omitempty" doc:"where the session cookie is kept"`
+}
+
+// SecretConfig is the [secrets] section.
+type SecretConfig struct {
+	Store       string `toml:"store,omitempty" doc:"agent (encrypted with a key from your SSH agent) | file (plain, readable by you alone) | none (no cookie: no requests); default file"`
+	AgentKey    string `toml:"agent_key,omitempty" doc:"agent: fingerprint (SHA256:...) of the ssh-ed25519 key in your SSH agent"`
+	AgentSocket string `toml:"agent_socket,omitempty" doc:"agent: the agent's socket (default $SSH_AUTH_SOCK)"`
+}
+
+// SecretStore is the configured store kind.
+func (c Config) SecretStore() string {
+	if c.Profile.Secret.Store == "" {
+		return "file"
+	}
+	return c.Profile.Secret.Store
 }
 
 // BenchConfig is the [bench] section.
@@ -205,6 +221,15 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if _, err := c.TeamSync(); err != nil {
 		return c, err
+	}
+	switch s := c.Profile.Secret; s.Store {
+	case "", "file", "none":
+	case "agent":
+		if !strings.HasPrefix(s.AgentKey, "SHA256:") {
+			return c, fmt.Errorf("%s: [secrets] store = \"agent\" needs agent_key = \"SHA256:...\" (run aoc setup)", c.ProfilePath())
+		}
+	default:
+		return c, fmt.Errorf("%s: [secrets] store %q: want agent, file or none", c.ProfilePath(), s.Store)
 	}
 	if _, err := c.UpdatePolicy(); err != nil {
 		return c, fmt.Errorf("%s: %w", c.ProfilePath(), err)

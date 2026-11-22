@@ -25,6 +25,10 @@ type harness struct {
 
 func newHarness(t *testing.T, fakeNow time.Time) *harness {
 	t.Helper()
+	// No test may reach the developer's real SSH agent (it would ask them to
+	// approve a signature): anything that bypasses the harness environment
+	// finds a dead socket instead.
+	t.Setenv("SSH_AUTH_SOCK", filepath.Join(t.TempDir(), "no-agent-in-tests.sock"))
 	dir := t.TempDir()
 	off, anchored, _ := clock.ParseFakeNow(fakeNow.Format(time.RFC3339))
 	srv := fakeaoc.New(2026, 12, off)

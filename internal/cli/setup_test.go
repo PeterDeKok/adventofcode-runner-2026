@@ -133,12 +133,12 @@ func (h *harness) firstSample(day int) string {
 func TestSetupInteractive(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
 	// The first cookie paste is not a cookie: explained and asked again.
-	answers := []string{"me@example.invalid", "", "~/aoc", "node", "s3cr3t", "session=" + testCookie}
+	answers := []string{"me@example.invalid", "", "~/aoc", "node", "file", "s3cr3t", "session=" + testCookie}
 	out, e, prompts, code := h.runAsk(answers, "setup")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, e)
 	}
-	if len(prompts) != 6 || !strings.HasPrefix(prompts[4], "(secret) Session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") {
+	if len(prompts) != 7 || !strings.HasPrefix(prompts[4], "Keep the session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
 		t.Fatalf("prompts: %q", prompts)
 	}
 	if strings.Contains(out+e, testCookie[:16]) || strings.Contains(out+e, "s3cr3t") {
@@ -230,7 +230,7 @@ func TestSetupWritesNothingUntilEveryQuestionIsAnswered(t *testing.T) {
 			if secret {
 				return "", errors.New("interrupted") // ctrl-c at the cookie
 			}
-			return map[int]string{1: "me@example.invalid", 2: "", 3: repo, 4: "go"}[n], nil
+			return map[int]string{1: "me@example.invalid", 2: "", 3: repo, 4: "go", 5: "file"}[n], nil
 		},
 	}, []string{"setup"})
 	if code == 0 {
@@ -253,7 +253,7 @@ func TestSetupAsksBeforeUsingAForeignDirectory(t *testing.T) {
 	fresh := filepath.Join(t.TempDir(), "solutions")
 
 	// Interactive: asked; "no" asks for the directory again.
-	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", foreign, "n", fresh, "go", ""}, "setup")
+	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", foreign, "n", fresh, "go", "file", ""}, "setup")
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
@@ -277,5 +277,87 @@ func TestSetupAsksBeforeUsingAForeignDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(foreign, "aoc.toml")); err != nil {
 		t.Fatal("-force did not scaffold")
+	}
+}
+
+// The agent store: the cookie is encrypted with a key from an SSH agent
+// (a throwaway ssh-agent here), never kept in plain text; switching stores
+// moves it and leaves no copy behind; "none" removes it.
+func TestSetupSecretStores(t *testing.T) {
+	for _, tool := range []string{"ssh-agent", "ssh-add", "ssh-keygen"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	dir := t.TempDir()
+	key, sock := filepath.Join(dir, "k"), filepath.Join(dir, "agent.sock")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "aoc secrets test", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	agent := exec.Command("ssh-agent", "-D", "-a", sock)
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	add := exec.Command("ssh-add", "-q", key)
+	add.Env = append(os.Environ(), "SSH_AUTH_SOCK="+sock)
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v %s", err, out)
+	}
+	h.env["SSH_AUTH_SOCK"] = sock
+	secretsDir := filepath.Join(h.env["AOC_CONFIG_DIR"], "secrets")
+	plain := filepath.Join(secretsDir, "aoc-session")
+	repo := filepath.Join(t.TempDir(), "solutions")
+
+	// agent (offered first: the agent has a key), key 1, a cookie.
+	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", repo, "go", "", "1", testCookie}, "setup")
+	if code != 0 {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if !strings.Contains(prompts[4], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 gives the") {
+		t.Fatalf("agent not offered or not explained: %q\n%s", prompts, out)
+	}
+	if p := h.profile(); p.Secret.Store != "agent" || !strings.HasPrefix(p.Secret.AgentKey, "SHA256:") {
+		t.Fatalf("profile: %+v", p.Secret)
+	}
+	vault, _ := os.ReadFile(filepath.Join(secretsDir, "vault.json"))
+	if len(vault) == 0 || strings.Contains(string(vault), testCookie) {
+		t.Fatal("no vault, or plaintext in it")
+	}
+	if _, err := os.Stat(plain); !os.IsNotExist(err) {
+		t.Fatal("a plain-text copy exists")
+	}
+	if o, _, _ := h.run("cookie", "status"); !strings.Contains(o, "store: agent") {
+		t.Fatalf("status: %s", o)
+	}
+
+	// Switch to file, keeping the cookie (Enter): moved, vault emptied.
+	if _, e, _, code := h.runAsk([]string{"", "", "", "", "file", ""}, "setup"); code != 0 {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile(plain); strings.TrimSpace(string(b)) != testCookie {
+		t.Fatal("cookie not moved to the file store")
+	}
+	if vault, _ := os.ReadFile(filepath.Join(secretsDir, "vault.json")); strings.Contains(string(vault), `"aoc-session"`) {
+		t.Fatal("the vault still holds the cookie")
+	}
+
+	// none: the cookie is removed, and nothing asks for one.
+	out, e, prompts, code = h.runAsk([]string{"", "", "", "", "none"}, "setup")
+	if code != 0 || len(prompts) != 5 {
+		t.Fatalf("%d %q %s %s", code, prompts, out, e)
+	}
+	if _, err := os.Stat(plain); !os.IsNotExist(err) {
+		t.Fatal("cookie kept with store none")
+	}
+	if _, e, code := h.run("cookie", "set"); code == 0 || !strings.Contains(e, "no secrets by choice") {
+		t.Fatalf("cookie set with none: %d %s", code, e)
 	}
 }

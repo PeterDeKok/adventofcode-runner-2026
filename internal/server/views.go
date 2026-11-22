@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -53,7 +52,8 @@ type dayTile struct {
 }
 
 type readyView struct {
-	Cookie    string          `json:"cookie"` // stored | rejected | missing | test | error
+	Cookie    string          `json:"cookie"` // stored | rejected | missing | off | test | error
+	Store     string          `json:"store"`  // agent | file | none
 	Contact   bool            `json:"contact"`
 	Contract  string          `json:"contract"` // aoc.toml | Makefile | missing
 	Repo      string          `json:"repo"`
@@ -104,13 +104,17 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ready() readyView {
 	a := s.App
 	rv := readyView{Contact: a.Config.Profile.Contact != "", Executors: map[string]bool{}}
-	switch _, err := a.Secrets.Get(secrets.SessionCookie); {
+	// Has never asks the SSH agent: this runs on every dashboard refresh.
+	rv.Store = a.Config.SecretStore()
+	switch has, err := secrets.Has(a.Secrets, secrets.SessionCookie); {
 	case a.BaseURL != "":
 		rv.Cookie = "test"
-	case errors.Is(err, secrets.ErrNotFound):
-		rv.Cookie = "missing"
+	case rv.Store == secrets.KindNone:
+		rv.Cookie = "off"
 	case err != nil:
 		rv.Cookie = "error"
+	case !has:
+		rv.Cookie = "missing"
 	default:
 		rv.Cookie = "stored"
 	}

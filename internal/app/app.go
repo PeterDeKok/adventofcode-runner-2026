@@ -105,7 +105,7 @@ func Open(o Options) (*App, error) {
 		Config:      cfg,
 		Clock:       clk,
 		Calendar:    cal,
-		Secrets:     secrets.FileStore{Dir: cfg.SecretsDir()},
+		Secrets:     OpenSecrets(cfg, o.Getenv),
 		Inputs:      inputs.Store{Root: cfg.Dirs.Data},
 		Submissions: submissions.Log{Root: cfg.Dirs.Data},
 		Runs:        runs.Log{Root: cfg.Dirs.Data},
@@ -122,6 +122,23 @@ func Open(o Options) (*App, error) {
 		vm.PerfHelper = p
 	}
 	return a, nil
+}
+
+// OpenSecrets builds the configured secrets store. The agent socket comes
+// from the profile, else from getenv("SSH_AUTH_SOCK"), never from the
+// process environment directly (tests must not reach a real agent).
+func OpenSecrets(cfg config.Config, getenv func(string) string) secrets.Secrets {
+	switch cfg.SecretStore() {
+	case secrets.KindAgent:
+		sock := cfg.Profile.Secret.AgentSocket
+		if sock == "" && getenv != nil {
+			sock = getenv("SSH_AUTH_SOCK")
+		}
+		return &secrets.AgentStore{Dir: cfg.SecretsDir(), KeyID: cfg.Profile.Secret.AgentKey, Socket: sock}
+	case secrets.KindNone:
+		return secrets.None{}
+	}
+	return secrets.FileStore{Dir: cfg.SecretsDir()}
 }
 
 // DataDir is the data directory.

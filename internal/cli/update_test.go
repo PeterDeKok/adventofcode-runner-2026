@@ -169,6 +169,7 @@ func TestSignReleaseThroughSSHAgent(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	h := newHarness(t, calendar.Unlock(2026, 1)) // before t.Setenv: the harness points SSH_AUTH_SOCK nowhere
 	t.Setenv("SSH_AUTH_SOCK", sock)
 	if out, err := exec.Command("ssh-add", "-q", key).CombinedOutput(); err != nil {
 		t.Fatalf("ssh-add: %v %s", err, out)
@@ -179,7 +180,6 @@ func TestSignReleaseThroughSSHAgent(t *testing.T) {
 	update.SetTestKeys([]ed25519.PublicKey{pub})
 	t.Cleanup(func() { update.SetTestKeys(nil) })
 
-	h := newHarness(t, calendar.Unlock(2026, 1))
 	h.env["SSH_AUTH_SOCK"] = sock
 	if out, _, _ := h.run("dev", "release-key", "-pub", key+".pub"); !strings.Contains(out, "your SSH agent holds the private key") {
 		t.Fatalf("release-key: %s", out)

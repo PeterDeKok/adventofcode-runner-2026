@@ -18,8 +18,8 @@ const cookieHelp = `
 The session cookie is your login on adventofcode.com. aoc needs it to fetch
 your personal puzzle input and to submit answers. It is stored only in
   %s
-(readable by you alone), sent only to adventofcode.com, and never given to
-solutions, printed, or written into a repo.
+(%s), sent only to adventofcode.com, and never given to solutions, printed,
+or written into a repo.
 
 Where to find it, while logged in on adventofcode.com:
   1. Open https://adventofcode.com and press F12 (developer tools).
@@ -65,7 +65,11 @@ func ExtractCookie(pasted string) (string, error) {
 // askCookie explains the cookie and asks for it until a valid one is
 // pasted, or Enter skips ("" returned).
 func askCookie(c *Ctx, a *app.App, skipHint string) (string, error) {
-	c.Printf(cookieHelp, a.Config.SecretsDir())
+	how := "readable by you alone"
+	if a.Config.SecretStore() == secrets.KindAgent {
+		how = "encrypted with a key from your SSH agent"
+	}
+	c.Printf(cookieHelp, a.Config.SecretsDir(), how)
 	for {
 		line, err := c.Ask("Session cookie ("+skipHint+"): ", true)
 		if err != nil {
@@ -92,7 +96,11 @@ func storeCookie(c *Ctx, a *app.App, v string) error {
 	if err := a.Cache().ClearAuth(); err != nil {
 		return err
 	}
-	c.Printf("  -> stored in %s (%d characters, ends ...%s)\n", a.Config.SecretsDir(), len(v), v[len(v)-4:])
+	where := "in plain text in " + a.Config.SecretsDir() + " (readable by you alone)"
+	if a.Config.SecretStore() == secrets.KindAgent {
+		where = "encrypted in " + a.Config.SecretsDir() + "/vault.json (key from your SSH agent)"
+	}
+	c.Printf("  -> stored %s; %d characters, ends ...%s\n", where, len(v), v[len(v)-4:])
 	return nil
 }
 

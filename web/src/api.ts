@@ -6,7 +6,7 @@ export interface DayTile {
   story_parts: number; input: boolean; best_wall_ns?: number;
 }
 export interface Ready {
-  cookie: "stored" | "rejected" | "missing" | "test" | "error"; contact: boolean;
+  cookie: "stored" | "rejected" | "missing" | "off" | "test" | "error"; store: "agent" | "file" | "none"; contact: boolean;
   contract: string; repo: string; executors: Record<string, boolean>;
 }
 export interface State {
