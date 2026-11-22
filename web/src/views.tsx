@@ -197,7 +197,8 @@ export function Samples(props: {
   );
 }
 
-export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void }) {
+export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean }) {
+  const cols = props.solutions ? 11 : 10;
   return (
     <section>
       <div className="sec-head"><span>-- runs --</span><span className="keys"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details</span></div>
@@ -206,7 +207,7 @@ export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSe
           <table className="runs">
             <thead>
               <tr>
-                <th>run</th><th>at</th><th>input</th><th>part</th><th>verdict</th><th>answer</th>
+                <th>run</th><th>at</th>{props.solutions && <th>solution</th>}<th>input</th><th>part</th><th>verdict</th><th>answer</th>
                 <th className="num">wall</th><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th>
               </tr>
             </thead>
@@ -217,6 +218,7 @@ export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSe
                   <tr key={r.id} className={sel ? "selected" : undefined} onClick={() => props.onSelect(i)}>
                     <td>#{r.seq}</td>
                     <td>{clock(r.at)}</td>
+                    {props.solutions && <td>{r.solution ?? "main"}</td>}
                     <td>{r.label}</td>
                     <td>{r.part}</td>
                     <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
@@ -228,7 +230,7 @@ export function Runs(props: { runs: Run[]; selected: number; open: boolean; onSe
                   </tr>,
                   sel && props.open && (
                     <tr key={r.id + "-d"} className="details">
-                      <td colSpan={10}>
+                      <td colSpan={cols}>
                         {[
                           r.reason && `reason: ${r.reason}`,
                           r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
@@ -262,6 +264,12 @@ export function DaySummary(props: { view: DayView }) {
       <div className="title">-- day {pad2(view.day)} --</div>
       <div className="kv">
         {view.parts.map((p) => <PartLine key={p.part} p={p} />)}
+        {view.solutions.length > 1 && (
+          <div><span>solutions</span><span>{view.solutions.map((s) => {
+            const best = view.parts.map((p) => p.best_by_solution?.[s]).filter((x): x is number => x !== undefined);
+            return `${s}${s === view.bench ? " (bench)" : ""}${best.length ? " " + best.map((b) => duration(b)).join(" / ") : ""}`;
+          }).join(" · ")}</span></div>
+        )}
         <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
         <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
         <div><span>input</span><span className={view.input ? undefined : "warn"}>{view.input ? "cached" : "not fetched"}</span></div>
@@ -341,7 +349,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["s"], "submit"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["s"], "submit"], [["S"], "next solution"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -357,7 +365,7 @@ export function Keys(props: { locked: boolean }) {
 
 export const allKeys: [string, string][] = [
   ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
-  ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"],
+  ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
   ["v", "next view: Mine, Team, Settings"], ["r (Team)", "sync the stats repo"],

@@ -42,6 +42,7 @@ export function App(props: { token: string }) {
   const [benchView, setBenchView] = useState<BenchView | null>(null);
   const [view, setView] = useState<DayView | null>(null);
   const [part, setPart] = useState<number | null>(null);
+  const [solution, setSolution] = useState("main");
   const [sel, setSel] = useState(0);
   const [details, setDetails] = useState(false);
   const [cmd, setCmd] = useState<string | null>(null);
@@ -188,6 +189,9 @@ export function App(props: { token: string }) {
 
   // Default part: the first unsolved one.
   const curPart = part ?? (view?.parts[0]?.accepted ? 2 : 1);
+  // The selected solution, if the day still has it (days differ).
+  const curSol = view?.solutions?.includes(solution) ? solution : "main";
+  const solFlag = curSol === "main" ? "" : ` -s ${curSol}`;
   const partView = view?.parts.find((p) => p.part === curPart);
   useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
 
@@ -280,8 +284,13 @@ export function App(props: { token: string }) {
         case "day": setDay(Math.min(days, Math.max(1, d + action.delta))); break;
         case "goto": setDay(action.day); break;
         case "part": setPart(curPart === 1 ? 2 : 1); break;
-        case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}`); break;
-        case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples`); break;
+        case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
+        case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
+        case "solution": {
+          const all = view?.solutions ?? ["main"];
+          setSolution(all[(all.indexOf(curSol) + 1) % all.length]);
+          break;
+        }
         case "submit": if (!locked) submit(); break;
         case "confirm": {
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
@@ -298,7 +307,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel, cmd, confirm, curPart, day, days, help, loadTeam, locked, running, runCommand, submit, tab, view]);
+  }, [busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, running, runCommand, solFlag, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -337,7 +346,7 @@ export function App(props: { token: string }) {
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
-                  <Runs runs={view.runs} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
+                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }} />
                 </>
               )}
             </main>
@@ -362,7 +371,7 @@ export function App(props: { token: string }) {
       </div>
       <footer className="status">
         {cmd !== null ? <span className="mode-command">COMMAND</span> : <span className="mode-normal">NORMAL</span>}
-        <span>{tab === "settings" ? "settings" : tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}`}</span>
+        <span>{tab === "settings" ? "settings" : tab === "team" ? `team · ${team?.name || "stats repo"}` : `day ${pad2(day)} · ${locked ? "locked" : `part ${curPart}`}${curSol !== "main" ? ` · solution ${curSol}` : ""}`}</span>
         <span>{next ? `day ${pad2(next.day)} unlocks ${unlockText(next.at).split(" · ")[2]} · ` : ""}{state.ready.cookie === "rejected"
           ? <span className="bad">auto-fetch paused: cookie rejected · aoc cookie set</span>
           : state.ready.cookie === "locked"

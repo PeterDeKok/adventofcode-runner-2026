@@ -35,6 +35,7 @@ type Runner struct {
 // Request is one `aoc run`.
 type Request struct {
 	Year, Day, Part int
+	Solution        string // "" or "main": the day's main solution
 	RepoDir         string
 	SamplesOnly     bool
 	Inputs          []string // explicit input ID prefixes instead of the personal input
@@ -75,6 +76,15 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	c, err := contract.Find(req.RepoDir)
 	if err != nil {
 		return out, err
+	}
+	// An unknown solution is a usage error, not a failed run per input.
+	if req.Solution != "" && req.Solution != contract.Main {
+		if ok, err := c.HasSolution(req.Day, req.Solution); err != nil {
+			return out, err
+		} else if !ok {
+			all, _ := c.Solutions(req.Day)
+			return out, fmt.Errorf("day %d has no solution %q (declared: %s)", req.Day, req.Solution, strings.Join(all, ", "))
+		}
 	}
 	out.Contract = c
 	out.Warnings = LintRepo(c.Dir, r.DataDir)
@@ -184,7 +194,7 @@ func (b *batch) run(ctx context.Context, e inputs.Entry) runs.Record {
 
 func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 	rec := runs.Record{
-		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part,
+		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part, Solution: solutionField(b.req.Solution),
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
 		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
@@ -193,7 +203,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) runs.Record {
 	if g, ok := b.r.Exec.(executor.GuestPaths); ok {
 		inputArg = g.GuestInput()
 	}
-	plan, err := b.c.Resolve(b.req.Day, b.req.Part, inputArg)
+	plan, err := b.c.Resolve(b.req.Day, b.req.Part, b.req.Solution, inputArg)
 	rec.Executor = plan.Executor
 	if err != nil {
 		rec.Verdict, rec.Reason = runs.Failed, err.Error()
@@ -279,4 +289,12 @@ func newID() string {
 	var b [8]byte
 	rand.Read(b[:])
 	return time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b[:])
+}
+
+// solutionField is the record's solution: empty for main.
+func solutionField(s string) string {
+	if s == contract.Main {
+		return ""
+	}
+	return s
 }

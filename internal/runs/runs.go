@@ -54,6 +54,8 @@ type Record struct {
 	Year   int       `json:"year" doc:"event year"`
 	Day    int       `json:"day" doc:"puzzle day"`
 	Part   int       `json:"part" doc:"1 or 2"`
+	// Solution is which of the day's solutions ran; absent means main.
+	Solution string `json:"solution,omitempty" doc:"the day's solution that ran (absent: main)"`
 
 	Input     string `json:"input" doc:"sha256 of the input (its directory under inputs/)"`
 	InputKind string `json:"input_kind" doc:"input | sample"`

@@ -56,14 +56,23 @@ func init() {
 		},
 	})
 	register(&Command{
-		Name: "new", Summary: "scaffold a day from the templates (managed); never overwrites",
-		Usage: "[-year Y] [DAY]",
+		Name: "new", Summary: "scaffold a day from the templates, or add a solution to a day (managed); never overwrites",
+		Usage: "[-year Y] [DAY [NAME [-from SOLUTION | -blank]]]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`)")
+			from := fs.String("from", "", "NAME: copy this solution (default main)")
+			blank := fs.Bool("blank", false, "NAME: start from the day template instead of a copy")
 			return func(args []string) error {
 				a, err := c.App()
 				if err != nil {
 					return err
+				}
+				name := ""
+				if len(args) == 2 {
+					name, args = args[1], args[:1]
+				}
+				if name == "" && (*from != "" || *blank) {
+					return usageErr("-from and -blank need a solution NAME")
 				}
 				year, day, err := c.optionalDay(args)
 				if err != nil {
@@ -72,6 +81,9 @@ func init() {
 				o, err := scaffoldOpts(c, a, *repo, year)
 				if err != nil {
 					return err
+				}
+				if name != "" {
+					return newSolution(c, o, day, scaffold.SolutionOptions{Name: name, From: *from, Blank: *blank})
 				}
 				files, err := scaffold.NewDay(o, day)
 				if err != nil {
@@ -90,16 +102,37 @@ func init() {
 	})
 	register(&Command{
 		Name: "test", Summary: "run the day's tests (the contract's test command) with its confirmed samples in $PUZZLE_SAMPLES",
-		Usage: "[-year Y] [-repo DIR] DAY",
+		Usage: "[-year Y] [-repo DIR] [-s NAME|all] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit")
+			sol := solutionFlag(fs)
 			return func(args []string) error {
 				year, day, _, err := c.dayArg(0, args)
 				if err != nil {
 					return err
 				}
-				return runTests(c, year, day, *repo, *timeout)
+				sols, err := c.solutions(year, day, *repo, *sol)
+				if err != nil {
+					return err
+				}
+				var failed []string
+				for _, s := range sols {
+					if len(sols) > 1 {
+						c.Printf("== solution %s\n", s)
+					}
+					if err := runTests(c, year, day, s, *repo, *timeout); err != nil {
+						if len(sols) == 1 {
+							return err
+						}
+						fmt.Fprintf(c.Stderr, "solution %s: %v\n", s, err)
+						failed = append(failed, s)
+					}
+				}
+				if len(failed) > 0 {
+					return fmt.Errorf("tests failed for: %s", strings.Join(failed, ", "))
+				}
+				return nil
 			}
 		},
 	})
@@ -450,13 +483,13 @@ type testSample struct {
 	Answer string `json:"answer"`
 }
 
-func runTests(c *Ctx, year, day int, explicitRepo string, timeout time.Duration) error {
+func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time.Duration) error {
 	a, _ := c.App()
 	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
 	if err != nil {
 		return err
 	}
-	plan, err := ct.TestPlan(day)
+	plan, err := ct.TestPlan(day, solution)
 	if err != nil {
 		return err
 	}
@@ -498,4 +531,61 @@ func runTests(c *Ctx, year, day int, explicitRepo string, timeout time.Duration)
 		return fmt.Errorf("tests failed: %v", res.Err)
 	}
 	return nil
+}
+
+func newSolution(c *Ctx, o scaffold.Options, day int, so scaffold.SolutionOptions) error {
+	res, err := scaffold.NewSolution(o, day, so)
+	if err != nil {
+		return err
+	}
+	src := "a copy of " + orStr(so.From, contract.Main)
+	if so.Blank {
+		src = "the template"
+	}
+	c.Printf("day %d solution %s: created %s from %s\n", day, so.Name, strings.Join(res.Files, ", "), src)
+	c.Printf("  declared in %s\n", res.DayFile)
+	if res.Commands {
+		c.Printf("  with its own build/run/test commands: aoc.toml's commands do not use {dir}, so they would run main\n")
+	}
+	if res.Ignore {
+		c.Printf("  .gitignore: day files may now be committed (the team bench reads them)\n")
+	}
+	c.Printf("next: aoc run %d -s %s · aoc test %d -s %s\n", day, so.Name, day, so.Name)
+	return nil
+}
+
+// solutionFlag adds -s (and -solution).
+func solutionFlag(fs *flag.FlagSet) *string {
+	s := fs.String("solution", "", "which of the day's solutions (default main; all: each in turn)")
+	fs.StringVar(s, "s", "", "short for -solution")
+	return s
+}
+
+// solutions expands a -s value: "" is main, "all" every declared solution;
+// a named one must be declared.
+func (c *Ctx) solutions(year, day int, explicitRepo, s string) ([]string, error) {
+	if s == "" || s == contract.Main {
+		return []string{contract.Main}, nil
+	}
+	a, err := c.App()
+	if err != nil {
+		return nil, err
+	}
+	ct, err := contract.Find(a.Config.RepoDir(explicitRepo, c.home()))
+	if err != nil {
+		return nil, err
+	}
+	all, err := ct.Solutions(day)
+	if err != nil {
+		return nil, err
+	}
+	if s == "all" {
+		return all, nil
+	}
+	for _, x := range all {
+		if x == s {
+			return []string{s}, nil
+		}
+	}
+	return nil, fmt.Errorf("day %d has no solution %q (declared: %s; add one with aoc new %d %s)", day, s, strings.Join(all, ", "), day, s)
 }

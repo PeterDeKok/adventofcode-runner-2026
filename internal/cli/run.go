@@ -4,10 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runner"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
@@ -23,7 +26,7 @@ func init() {
 	register(&Command{
 		Name:    "run",
 		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input",
-		Usage:   "[-year Y] [-part P] [-samples] [-input ID]... [-repo DIR] [-timeout D] DAY",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-repo DIR] [-timeout D] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -34,6 +37,7 @@ func init() {
 			inVM := fs.Bool("vm", false, "run in VMs (benchmark grade: no network, instruction counts) instead of natively")
 			var ids multiFlag
 			fs.Var(&ids, "input", "run against this stored input (ID prefix) instead of your own; repeatable")
+			sol := solutionFlag(fs)
 			return func(args []string) error {
 				year, d, _, err := c.dayArg(*day, args)
 				if err != nil {
@@ -44,45 +48,25 @@ func init() {
 				if err != nil {
 					return err
 				}
-				r := a.Runner(*timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
-				if *inVM {
-					if err := ensureVM(c, a); err != nil {
-						return err
-					}
-					r.Exec = a.VMExecutor(c.Stderr)
-				}
-				out, err := r.Run(c, runner.Request{
-					Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(*repo, c.Getenv("HOME")),
-					SamplesOnly: *samplesOnly, Inputs: ids,
-				})
-				printWarnings(c, out.Warnings)
+				sols, err := c.solutions(year, d, *repo, *sol)
 				if err != nil {
 					return err
 				}
-				for _, rec := range append(out.Samples, out.Main...) {
-					if strings.HasPrefix(rec.Reason, "no executor for") {
-						fmt.Fprintf(c.Stderr, "hint: this aoc does not know executor %q; a newer release may\n", rec.Executor)
-						checkNow(c)
-						break
+				var failed []string
+				for _, s := range sols {
+					if len(sols) > 1 {
+						c.Printf("== solution %s\n", s)
+					}
+					if err := runOne(c, a, year, d, p, s, *repo, *timeout, *samplesOnly, *inVM, ids); err != nil {
+						if len(sols) == 1 {
+							return err
+						}
+						fmt.Fprintf(c.Stderr, "solution %s: %v\n", s, err)
+						failed = append(failed, s)
 					}
 				}
-				if len(out.Samples) == 0 {
-					fmt.Fprintf(c.Stderr, "no samples for part %d (see `aoc samples %d`)\n", p, d)
-				}
-				if out.Unconfirmed > 0 {
-					fmt.Fprintf(c.Stderr, "warning: %d unconfirmed sample(s) disagree; confirm or reject them with `aoc samples`\n", out.Unconfirmed)
-				}
-				if out.Blocked {
-					return errors.New("a confirmed sample failed; not running your input")
-				}
-				for _, rec := range out.Main {
-					if strings.HasPrefix(rec.Bench, "non-canonical") {
-						fmt.Fprintf(c.Stderr, "note: %s (timings are not comparable with benchmark runs)\n", rec.Bench)
-					}
-					c.Printf("day %d part %d: %s  [%s]  %s\n", d, p, orDash(rec.Answer), rec.Verdict, metricsLine(rec))
-					if rec.Reason != "" {
-						c.Printf("  %s\n", rec.Reason)
-					}
+				if len(failed) > 0 {
+					return fmt.Errorf("failed: %s", strings.Join(failed, ", "))
 				}
 				return nil
 			}
@@ -119,7 +103,7 @@ func init() {
 					shown = shown[len(shown)-*n:]
 				}
 				tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "WHEN\tPART\tINPUT\tANSWER\tVERDICT\tWALL\tCPU\tMEM")
+				fmt.Fprintln(tw, "WHEN\tPART\tSOLUTION\tINPUT\tANSWER\tVERDICT\tWALL\tCPU\tMEM")
 				for _, r := range shown {
 					if e, err := a.Inputs.Find(year, d, r.Input); err == nil {
 						r = runs.Rejudge(r, e.Answers)
@@ -128,7 +112,7 @@ func init() {
 					if r.Personal {
 						in = "mine"
 					}
-					fmt.Fprintf(tw, "%s\t%d\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, in, r.Input[:8],
+					fmt.Fprintf(tw, "%s\t%d\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, orStr(r.Solution, contract.Main), in, r.Input[:8],
 						orDash(r.Answer), r.Verdict, dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
 				}
 				return tw.Flush()
@@ -139,11 +123,13 @@ func init() {
 		Name:    "submit",
 		Daemon:  true,
 		Summary: "submit an answer (default: your latest run's) after showing cooldown and known-wrong answers",
-		Usage:   "[-year Y] [-part P] DAY [ANSWER]",
+		Usage:   "[-year Y] [-part P] [-s NAME] DAY [ANSWER]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
 			fs.IntVar(part, "p", 0, "short for -part")
+			sol := fs.String("solution", "", "take the answer from this solution's latest run (default: any solution's)")
+			fs.StringVar(sol, "s", "", "short for -solution")
 			return func(args []string) error {
 				year, d, rest, err := c.dayArg(*day, args)
 				if err != nil {
@@ -156,10 +142,11 @@ func init() {
 				}
 				answer := strings.Join(rest, " ")
 				if answer == "" {
-					if answer, err = latestAnswer(a.Runs, year, d, p); err != nil {
+					if answer, err = latestAnswer(a.Runs, year, d, p, *sol); err != nil {
 						return err
 					}
 				}
+				warnDisagreement(c, a.Runs, year, d, p, answer)
 				s, err := a.Submitter()
 				if err != nil {
 					return err
@@ -217,18 +204,52 @@ func (c *Ctx) defaultPart(year, day, part int) (int, error) {
 	return 1, nil
 }
 
-func latestAnswer(l runs.Log, year, day, part int) (string, error) {
+func latestAnswer(l runs.Log, year, day, part int, solution string) (string, error) {
 	recs, _, err := l.Read(year, day)
 	if err != nil {
 		return "", err
 	}
+	if solution == contract.Main {
+		solution = "" // records store main as ""
+	}
 	for i := len(recs) - 1; i >= 0; i-- {
 		r := recs[i]
+		if solution != "" && r.Solution != solution {
+			continue
+		}
 		if r.Personal && r.Part == part && r.Answer != "" && (r.Verdict == runs.Unverified || r.Verdict == runs.Correct) {
 			return r.Answer, nil
 		}
 	}
+	if solution != "" {
+		return "", fmt.Errorf("no run of your input by solution %s for part %d; run `aoc run %d -s %s` or pass the answer", solution, part, day, solution)
+	}
 	return "", fmt.Errorf("no run of your input for part %d to take an answer from; run `aoc run %d` or pass the answer", part, day)
+}
+
+// warnDisagreement says when the latest answers of the day's solutions on
+// your input differ from the one about to be submitted.
+func warnDisagreement(c *Ctx, l runs.Log, year, day, part int, answer string) {
+	recs, _, err := l.Read(year, day)
+	if err != nil {
+		return
+	}
+	latest := map[string]string{}
+	for _, r := range recs {
+		if r.Personal && r.Part == part && r.Answer != "" && r.Verdict != runs.Failed && r.Verdict != runs.TimedOut {
+			latest[orStr(r.Solution, contract.Main)] = r.Answer
+		}
+	}
+	var other []string
+	for s, v := range latest {
+		if v != answer {
+			other = append(other, fmt.Sprintf("%s says %q", s, v))
+		}
+	}
+	if len(other) > 0 {
+		sort.Strings(other)
+		fmt.Fprintf(c.Stderr, "warning: your solutions disagree: %s\n", strings.Join(other, ", "))
+	}
 }
 
 func printPreview(c *Ctx, p submit.Preview) {
@@ -334,4 +355,57 @@ func printWarnings(c *Ctx, ws []string) {
 		}
 		fmt.Fprintf(c.Stderr, "warning: %s\n", w)
 	}
+}
+
+// runOne runs one solution of a day.
+func runOne(c *Ctx, a *app.App, year, d, p int, sol, repo string, timeout time.Duration, samplesOnly, inVM bool, ids []string) error {
+	r := a.Runner(timeout, func(f string, args ...any) { fmt.Fprintf(c.Stderr, f, args...) })
+	if inVM {
+		if err := ensureVM(c, a); err != nil {
+			return err
+		}
+		r.Exec = a.VMExecutor(c.Stderr)
+	}
+	out, err := r.Run(c, runner.Request{
+		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoDir(repo, c.Getenv("HOME")),
+		SamplesOnly: samplesOnly, Inputs: ids, Solution: sol,
+	})
+	printWarnings(c, out.Warnings)
+	if err != nil {
+		return err
+	}
+	for _, rec := range append(out.Samples, out.Main...) {
+		if strings.HasPrefix(rec.Reason, "no executor for") {
+			fmt.Fprintf(c.Stderr, "hint: this aoc does not know executor %q; a newer release may\n", rec.Executor)
+			checkNow(c)
+			break
+		}
+	}
+	if len(out.Samples) == 0 {
+		fmt.Fprintf(c.Stderr, "no samples for part %d (see `aoc samples %d`)\n", p, d)
+	}
+	if out.Unconfirmed > 0 {
+		fmt.Fprintf(c.Stderr, "warning: %d unconfirmed sample(s) disagree; confirm or reject them with `aoc samples`\n", out.Unconfirmed)
+	}
+	if out.Blocked {
+		return errors.New("a confirmed sample failed; not running your input")
+	}
+	for _, rec := range out.Main {
+		if strings.HasPrefix(rec.Bench, "non-canonical") {
+			fmt.Fprintf(c.Stderr, "note: %s (timings are not comparable with benchmark runs)\n", rec.Bench)
+		}
+		c.Printf("day %d part %d%s: %s  [%s]  %s\n", d, p, solTag(sol), orDash(rec.Answer), rec.Verdict, metricsLine(rec))
+		if rec.Reason != "" {
+			c.Printf("  %s\n", rec.Reason)
+		}
+	}
+	return nil
+}
+
+// solTag names a non-main solution in output.
+func solTag(s string) string {
+	if s == "" || s == contract.Main {
+		return ""
+	}
+	return " [" + s + "]"
 }

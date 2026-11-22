@@ -135,12 +135,36 @@ aoc samples confirm -day 3 ID [-part P -answer X]
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
 aoc new 3                # scaffold day 3 from the templates (managed; never overwrites)
+aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
 aoc update               # install the latest release now (release binaries)
 aoc version
 ```
+
+### Several solutions per day
+
+A day always has the solution `main`, in the day directory (`d03/main.go`). Add
+more to try other approaches without losing the first:
+
+```sh
+aoc new 3 fast           # d03/fast/: a copy of main (-from NAME copies another, -blank the template)
+aoc run 3 -s fast        # run, test and submit take -s NAME; -s all runs each in turn
+aoc runs 3               # the SOLUTION column says which one ran
+aoc contract 3           # the day's solutions and resolved commands, with where each value comes from
+```
+
+Solutions are declared, never guessed from directories: `aoc new` adds
+`[solution.fast]` to the day file `d03/aoc.toml`. That file layers over the
+repo's `aoc.toml`: root settings, then root `[day.03]`, then the day file, then
+part and solution overrides, with the most specific winning. In commands,
+`{dir}` is a solution's directory and `{bin}` the same with `/` as `-`. For
+repos whose `aoc.toml` predates `{dir}`, `aoc new` gives the new solution its
+own commands, and lets git commit day files if the allow-list did not. On the
+dashboard, `S` picks the solution that `r` and `t` run. The team board
+benchmarks `main` unless the day file says `bench = "fast"`. Submitting warns
+when your solutions disagree on an answer.
 
 ## Benchmark-grade runs in VMs
 

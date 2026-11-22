@@ -497,3 +497,46 @@ func TestBenchModeScript(t *testing.T) {
 		t.Fatalf("symlinked state: %v %s", err, out)
 	}
 }
+
+// A member can pin another solution for the board; it is benchmarked and
+// recorded, under its own cache keys. Main keeps the keys it had before
+// solutions existed.
+func TestBenchPinnedSolution(t *testing.T) {
+	if Key("c", "v", "i", 1, "p", 3, "") != Key("c", "v", "i", 1, "p", 3, "main") {
+		t.Fatal("main changed its cache key")
+	}
+	r := newRig(t)
+	ctx := context.Background()
+	os.MkdirAll(filepath.Join(r.bob, "d01"), 0o755)
+	os.WriteFile(filepath.Join(r.bob, "d01", "aoc.toml"), []byte(`schema = 1
+bench = "fast"
+[solution.fast]
+build = "go build -o bin/fast ."
+run = "bin/fast {day} {part} {input}"
+`), 0o644)
+	teamtest.Git(t, r.bob, "add", ".")
+	teamtest.Git(t, r.bob, "commit", "-q", "-m", "pin fast")
+	if _, err := r.e.Do(ctx, Job{ID: "p1", Trigger: TriggerManual, Year: 2026, Members: []string{"bob"}, Days: []int{1, 2}}); err != nil {
+		t.Fatal(err)
+	}
+	b1 := r.result("bob", 1)
+	if b1.Solution != "fast" || len(b1.Results) != 4 || b1.Results[0].Verdict != runs.Correct {
+		t.Fatalf("pinned day: %+v", b1)
+	}
+	want := Key(b1.Commit, "test-go", b1.Results[0].Input, b1.Results[0].Part, "cpus=2,mem=2048", runs.MeasurementVersion, "fast")
+	if b1.Results[0].Key != want {
+		t.Fatal("the cache key does not include the solution")
+	}
+	if b2 := r.result("bob", 2); b2.Solution != "" {
+		t.Fatalf("day 2 has no pin: %+v", b2.Solution)
+	}
+	// A pin naming no declared solution fails its entries with a fixed reason.
+	os.WriteFile(filepath.Join(r.bob, "d01", "aoc.toml"), []byte("schema = 1\nbench = \"ghost\"\n"), 0o644)
+	teamtest.Git(t, r.bob, "commit", "-q", "-am", "bad pin")
+	if _, err := r.e.Do(ctx, Job{ID: "p2", Trigger: TriggerManual, Year: 2026, Members: []string{"bob"}, Days: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if b1 := r.result("bob", 1); b1.Results[0].Reason != "bench pin is not a declared solution" {
+		t.Fatalf("bad pin: %+v", b1.Results[0])
+	}
+}

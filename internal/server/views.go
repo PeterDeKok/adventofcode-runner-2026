@@ -176,6 +176,8 @@ type dayView struct {
 	Runs        []runView            `json:"runs"` // newest first
 	Submissions []submissions.Record `json:"submissions"`
 	Parts       []partView           `json:"parts"`
+	Solutions   []string             `json:"solutions"`       // main first, then the declared ones
+	Bench       string               `json:"bench,omitempty"` // the team board's solution (pin, else main)
 }
 
 type sampleView struct {
@@ -204,6 +206,8 @@ type partView struct {
 	FromRun       int             `json:"from_run,omitempty"`
 	Preview       *submit.Preview `json:"preview,omitempty"`
 	WrongCount    int             `json:"wrong_count"`
+	// BestBySolution is the fastest correct personal run per solution.
+	BestBySolution map[string]int64 `json:"best_by_solution,omitempty"`
 }
 
 func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
@@ -233,6 +237,14 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	personal, hasInput, _ := a.Inputs.Personal(year, day)
 	v.Input = hasInput
+	v.Solutions = []string{contract.Main}
+	home, _ := os.UserHomeDir()
+	if c, err := contract.Find(a.Config.RepoDir("", home)); err == nil {
+		if all, err := c.Solutions(day); err == nil {
+			v.Solutions = all
+		}
+		v.Bench, _ = c.BenchSolution(day)
+	}
 
 	samples, _ := a.Inputs.Samples(year, day)
 	sort.Slice(samples, func(i, j int) bool { return samples[i].ID < samples[j].ID })
@@ -302,6 +314,20 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	for p := 1; p <= 2; p++ {
 		pv := partView{Part: p, BestWallNS: bestWall(recs, a.Inputs, year, day, p)}
+		if len(v.Solutions) > 1 {
+			pv.BestBySolution = map[string]int64{}
+			for _, sol := range v.Solutions {
+				var only []runs.Record
+				for _, r := range recs {
+					if r.Solution == sol || (sol == contract.Main && r.Solution == "") {
+						only = append(only, r)
+					}
+				}
+				if b := bestWall(only, a.Inputs, year, day, p); b != nil {
+					pv.BestBySolution[sol] = *b
+				}
+			}
+		}
 		if hasInput {
 			if x := personal.Answers.Part(p); x.Proven() {
 				pv.Accepted = x.Value

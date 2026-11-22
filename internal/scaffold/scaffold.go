@@ -217,6 +217,7 @@ func gitignore(lang, layout string) string {
 			b.WriteString(dir + "/*\n")
 		}
 	}
+	b.WriteString("!/" + glob + "/**/aoc.toml\n") // day files: solutions, overrides, bench pin
 	for _, dir := range []string{"/" + glob, "/internal"} {
 		if dir == "/internal" {
 			b.WriteString("!/internal/\n")

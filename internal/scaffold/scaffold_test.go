@@ -34,10 +34,10 @@ func TestInitRepoAndNewDayNeverOverwrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := c.Resolve(5, 1, "/tmp/in"); err != nil {
+			if _, err := c.Resolve(5, 1, "", "/tmp/in"); err != nil {
 				t.Fatalf("contract does not resolve: %v", err)
 			}
-			if _, err := c.TestPlan(5); err != nil {
+			if _, err := c.TestPlan(5, ""); err != nil {
 				t.Fatalf("no test plan: %v", err)
 			}
 			day, err := NewDay(o, 5)
@@ -130,7 +130,7 @@ func TestScaffoldedDayRunsAndTests(t *testing.T) {
 			c, _ := contract.Load(o.Repo)
 			input := filepath.Join(t.TempDir(), "in.txt")
 			os.WriteFile(input, []byte("1\n2\n"), 0o644)
-			p, _ := c.Resolve(5, 1, input)
+			p, _ := c.Resolve(5, 1, "", input)
 			sh := func(cmd string, env ...string) (string, string) {
 				x := exec.Command("/bin/sh", "-c", cmd)
 				x.Dir = o.Repo
@@ -149,7 +149,7 @@ func TestScaffoldedDayRunsAndTests(t *testing.T) {
 			if strings.TrimSpace(out) != "0" || !strings.Contains(errOut, `"aoc_timing_ns"`) {
 				t.Fatalf("run: stdout %q stderr %q", out, errOut)
 			}
-			tp, _ := c.TestPlan(5)
+			tp, _ := c.TestPlan(5, "")
 			_, _ = sh(tp.Run) // no samples: skips, passes
 			samples := filepath.Join(t.TempDir(), "samples.json")
 			b, _ := json.Marshal([]map[string]any{{"part": 1, "input": input, "answer": "0"}})

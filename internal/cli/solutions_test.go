@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+)
+
+// A day with several solutions: aoc new copies main, declares it in the
+// day file, and run/test/runs/contract/submit know which solution is which.
+func TestSeveralSolutionsPerDay(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not installed")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	repo := filepath.Join(h.env["HOME"], "adventofcode-2026")
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go"); code != 0 {
+		t.Fatal(e)
+	}
+	// main answers 0; make the copy answer something else so they disagree.
+	out, e, code := h.run("new", "3", "fast")
+	if code != 0 || !strings.Contains(out, "d03/fast/main.go") || !strings.Contains(out, "from a copy of main") || !strings.Contains(out, "declared in d03/aoc.toml") {
+		t.Fatalf("new: %d\n%s\n%s", code, out, e)
+	}
+	if strings.Contains(out, "own build/run/test") {
+		t.Fatal("a new repo's commands use {dir}; no per-solution commands needed")
+	}
+	fast := filepath.Join(repo, "d03", "fast", "main.go")
+	src, _ := os.ReadFile(fast)
+	os.WriteFile(fast, []byte(strings.Replace(string(src), `return "0" // TODO: part 1`, `return "42"`, 1)), 0o644)
+	if out, _ := exec.Command("git", "-C", repo, "check-ignore", "d03/aoc.toml").Output(); len(out) > 0 {
+		t.Fatal("the day file is git-ignored")
+	}
+
+	if _, e, code := h.run("new", "3", "fast"); code == 0 || !strings.Contains(e, "already has a solution") {
+		t.Fatalf("second new: %s", e)
+	}
+	if _, e, code := h.run("run", "3", "-p", "1", "-s", "nope"); code == 0 || !strings.Contains(e, "declared: main, fast") {
+		t.Fatalf("unknown solution: %s", e)
+	}
+	out, e, code = h.run("run", "3", "-p", "1", "-s", "all")
+	if code != 0 || !strings.Contains(out, "== solution fast") || !strings.Contains(out, "day 3 part 1: 0") || !strings.Contains(out, "day 3 part 1 [fast]: 42") {
+		t.Fatalf("run all: %d\n%s\n%s", code, out, e)
+	}
+	out, _, _ = h.run("runs", "3")
+	if !strings.Contains(out, "SOLUTION") || !strings.Contains(out, " fast ") || !strings.Contains(out, " main ") {
+		t.Fatalf("runs:\n%s", out)
+	}
+	out, _, _ = h.run("contract", "3", "-p", "2")
+	for _, want := range []string{"day 3 solutions: main, fast", "team bench: main", "fast · part 2 · d03/fast", "go build -o bin/{bin} ./{dir}  (aoc.toml)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("contract lacks %q:\n%s", want, out)
+		}
+	}
+	// Submit takes fast's answer when asked, and says main disagrees.
+	_, e, _, _ = h.runAsk([]string{"n"}, "submit", "3", "-p", "1", "-s", "fast")
+	if !strings.Contains(e, `your solutions disagree: main says "0"`) {
+		t.Fatalf("no disagreement warning: %s", e)
+	}
+
+	// A pin for the team board.
+	day := filepath.Join(repo, "d03", "aoc.toml")
+	b, _ := os.ReadFile(day)
+	os.WriteFile(day, []byte(strings.Replace(string(b), "schema = 1\n", "schema = 1\nbench = \"fast\"\n", 1)), 0o644)
+	if out, _, _ := h.run("contract", "3"); !strings.Contains(out, "team bench: fast") {
+		t.Fatalf("pin:\n%s", out)
+	}
+}
+
+// Repos scaffolded before solutions: root commands hard-code d{dd} and the
+// allow-list lacks day files. aoc new fixes both for the new solution.
+func TestNewSolutionInAnOlderRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	repo := filepath.Join(h.env["HOME"], "adventofcode-2026")
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go"); code != 0 {
+		t.Fatal(e)
+	}
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nbuild = \"go build -o bin/d{dd} ./d{dd}\"\nrun = \"bin/d{dd} {part} {input}\"\ntest = \"go test ./d{dd}\"\n"), 0o644)
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(strings.ReplaceAll(string(gi), "!/d[0-9][0-9]/**/aoc.toml\n", "")), 0o644)
+
+	out, e, code := h.run("new", "3", "fast", "-blank")
+	if code != 0 || !strings.Contains(out, "from the template") || !strings.Contains(out, "own build/run/test commands") || !strings.Contains(out, ".gitignore: day files may now be committed") {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	if out, e, code := h.run("contract", "3", "-s", "fast"); code != 0 || !strings.Contains(out, "(d03/aoc.toml [solution.fast])") || strings.Contains(out, "!") {
+		t.Fatalf("contract: %d\n%s\n%s", code, out, e)
+	}
+	if out, _ := exec.Command("git", "-C", repo, "check-ignore", "d03/aoc.toml").Output(); len(out) > 0 {
+		t.Fatal("still ignored")
+	}
+}

@@ -29,6 +29,7 @@ type BenchDay struct {
 	Day      int           `json:"day" doc:"puzzle day"`
 	Member   string        `json:"member" doc:"member handle (team.toml)"`
 	Commit   string        `json:"commit" doc:"commit SHA of the member's code that was run"`
+	Solution string        `json:"solution,omitempty" doc:"the member's solution that was run: the day's bench pin (absent: main)"`
 	Executor string        `json:"executor,omitempty" doc:"VM executor"`
 	At       time.Time     `json:"at" doc:"when the results were recorded"`
 	Bench    string        `json:"bench,omitempty" doc:"canonical (benchmark gate passed) or non-canonical: <failed checks>"`
@@ -44,7 +45,7 @@ type BenchResult struct {
 	WallNS  []int64 `json:"wall_ns,omitempty" doc:"raw wall-time samples of the measured runs, nanoseconds (process start to exit, measured in the VM)"`
 	PeakRSS int64   `json:"peak_rss,omitempty" doc:"peak memory over the measured runs, bytes"`
 
-	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version; a job skips entries whose key has a result"`
+	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version (and the solution, unless main); a job skips entries whose key has a result"`
 	ExecutorVersion string `json:"executor_version,omitempty" doc:"VM kernel and image identity"`
 	VMProfile       string `json:"vm_profile,omitempty" doc:"VM size, e.g. cpus=2,mem=2048"`
 	Measurement     int    `json:"measurement,omitempty" doc:"measurement version"`

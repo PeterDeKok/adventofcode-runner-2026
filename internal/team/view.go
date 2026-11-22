@@ -73,6 +73,7 @@ type OtherView struct {
 type BenchCell struct {
 	Day       int         `json:"day"`
 	Commit    string      `json:"commit"`
+	Solution  string      `json:"solution,omitempty"` // the member's pinned solution (absent: main)
 	At        time.Time   `json:"at"`
 	Canonical bool        `json:"canonical"`       // the benchmark gate passed
 	Bench     string      `json:"bench,omitempty"` // canonical, or why not
@@ -221,7 +222,7 @@ var verdictRank = map[string]int{"correct": 0, "unverified": 1, "wrong": 2, "tim
 func benchCells(days map[int]BenchDay) []BenchCell {
 	var out []BenchCell
 	for d, bd := range days {
-		cell := BenchCell{Day: d, Commit: bd.Commit, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical"}
+		cell := BenchCell{Day: d, Commit: bd.Commit, Solution: bd.Solution, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical"}
 		parts := map[int]*BenchPart{}
 		medians := map[int][]int64{}
 		walls := map[int][]int64{}

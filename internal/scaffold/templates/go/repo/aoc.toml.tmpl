@@ -1,7 +1,11 @@
-# Contract with the aoc runner. Settings layer global -> [day.NN] -> [day.NN.part.P].
+# Contract with the aoc runner. Settings layer global -> day ([day.NN], then the
+# day file dNN/aoc.toml) -> part -> solution; `aoc contract DAY` shows the result.
 # The answer is the last line on stdout; {"aoc_timing_ns": N} on stderr is optional.
+# {dir} is a solution's directory (the day directory for main), {bin} the same
+# with / as - (a binary name).
 schema   = 1
+layout   = "{{.Layout}}"
 executor = "go"
-build    = "go build -o bin/{{.LayoutBin}} ./{{.Layout}}"
-run      = "bin/{{.LayoutBin}} {part} {input}"
-test     = "go test ./{{.Layout}}"
+build    = "go build -o bin/{bin} ./{dir}"
+run      = "bin/{bin} {part} {input}"
+test     = "go test ./{dir}"

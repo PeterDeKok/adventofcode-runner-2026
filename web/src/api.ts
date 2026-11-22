@@ -23,7 +23,7 @@ export interface Metrics {
 }
 export type Verdict = "correct" | "wrong" | "unverified" | "timed_out" | "failed";
 export interface Run {
-  id: string; at: string; year: number; day: number; part: number;
+  id: string; at: string; year: number; day: number; part: number; solution?: string;
   input: string; input_kind: "input" | "sample"; personal?: boolean;
   answer?: string; expected?: string; expected_provenance?: string;
   verdict: Verdict; reason?: string; gate?: boolean;
@@ -47,11 +47,13 @@ export interface Preview {
 export interface Part {
   part: number; accepted?: string; best_wall_ns?: number; latest?: Run;
   default_answer?: string; from_run?: number; preview?: Preview; wrong_count: number;
+  best_by_solution?: Record<string, number>;
 }
 export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
   submissions: Submission[]; parts: Part[];
+  solutions: string[]; bench?: string;
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;
@@ -76,7 +78,7 @@ export interface BenchPart {
   /** Range of the raw samples without the single fastest and slowest run (derived, not stored). */
   min_ns?: number; max_ns?: number; runs?: number;
 }
-export interface BenchCell { day: number; commit: string; at: string; canonical: boolean; bench?: string; parts: BenchPart[] }
+export interface BenchCell { day: number; commit: string; solution?: string; at: string; canonical: boolean; bench?: string; parts: BenchPart[] }
 export interface TeamMember {
   handle: string; name: string; aoc_id?: number; repo?: string;
   board: "on" | "no_id" | "absent" | "no_snapshot";

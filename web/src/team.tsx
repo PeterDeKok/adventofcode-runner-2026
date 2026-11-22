@@ -21,7 +21,8 @@ function BenchTd({ cell }: { cell?: BenchCell }) {
   if (!cell) return <td className="num muted">–</td>;
   const where = cell.canonical ? "" : ` · ${cell.bench ?? "non-canonical"}`;
   return (
-    <td className="num" title={`commit ${cell.commit.slice(0, 12)} · ${new Date(cell.at).toLocaleString()}${where}`}>
+    <td className="num" title={`commit ${cell.commit.slice(0, 12)}${cell.solution ? ` · solution ${cell.solution}` : ""} · ${new Date(cell.at).toLocaleString()}${where}`}>
+      {cell.solution && <div className="muted">{cell.solution}</div>}
       {cell.parts.map((p) => (
         <div key={p.part} className={verdictCls(p.verdict)}
           title={`part ${p.part}: ${p.correct}/${p.inputs} inputs correct` + (p.runs ? ` · ${p.runs} runs · range ${duration(p.min_ns)}–${duration(p.max_ns)} (without the single fastest and slowest)` : "")}>

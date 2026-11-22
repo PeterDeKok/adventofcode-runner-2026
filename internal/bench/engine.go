@@ -105,8 +105,14 @@ func (e *Engine) defaults() {
 }
 
 // Key is an entry's cache key.
-func Key(commit, executorVersion, input string, part int, profile string, measurement int) string {
-	h := sha256.Sum256([]byte(strings.Join([]string{commit, executorVersion, input, strconv.Itoa(part), profile, strconv.Itoa(measurement)}, "\x00")))
+// The solution joins the key only when it is not main, so keys (and cached
+// results) from before solutions existed stay valid.
+func Key(commit, executorVersion, input string, part int, profile string, measurement int, solution string) string {
+	parts := []string{commit, executorVersion, input, strconv.Itoa(part), profile, strconv.Itoa(measurement)}
+	if solution != "" && solution != contract.Main {
+		parts = append(parts, "solution="+solution)
+	}
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(h[:12])
 }
 
@@ -115,6 +121,7 @@ type entry struct {
 	member   team.Member
 	day      int
 	part     int
+	solution string // the member's bench pin ("" or main: main)
 	input    inputs.Entry
 	expected inputs.Answers
 	key      string
@@ -264,15 +271,19 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				if len(ins) == 0 {
 					continue
 				}
-				plan, perr := c.Resolve(day, part, e.Machine.GuestInput())
+				sol, perr := c.BenchSolution(day)
+				var plan contract.Plan
+				if perr == nil {
+					plan, perr = c.Resolve(day, part, sol, e.Machine.GuestInput())
+				}
 				exeVer := ""
 				if perr == nil {
 					exeVer = e.Machine.Version(plan.Executor)
 				}
 				for _, in := range ins {
 					sum.Entries++
-					en := &entry{member: m, day: day, part: part, input: in, expected: in.Answers, plan: plan, exeVer: exeVer,
-						key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion)}
+					en := &entry{member: m, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan, exeVer: exeVer,
+						key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
 					if !j.Force && done[en.key] {
 						sum.Cached++
 						continue
@@ -280,6 +291,11 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 					switch {
 					case perr != nil:
 						en.verdict, en.reason = runs.Failed, "no run command for this day"
+						if errors.Is(perr, contract.ErrSameAsMain) {
+							en.reason = "bench solution has main's commands"
+						} else if strings.Contains(perr.Error(), "bench =") {
+							en.reason = "bench pin is not a declared solution"
+						}
 					case !e.Machine.Supports(plan.Executor):
 						en.verdict, en.reason = runs.Failed, "no executor for "+safeName(plan.Executor)
 					default:
@@ -287,7 +303,7 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 					}
 					bk := "\x00" + plan.BuildKey + "\x00" + plan.Executor
 					if perr != nil || !en.live {
-						bk = fmt.Sprintf("failed-%d-%d", day, part)
+						bk = fmt.Sprintf("failed-%d-%d-%s", day, part, sol)
 					}
 					u := byBuild[bk]
 					if u == nil {
@@ -344,6 +360,9 @@ func loadContract(dir string) (*contract.Contract, error) {
 		}
 	}
 	c, err := contract.Load(dir)
+	if err == nil {
+		c.NoLinks = true
+	}
 	if err != nil {
 		if errors.Is(err, contract.ErrNoContract) {
 			return nil, errors.New("no aoc.toml or Makefile")
@@ -583,8 +602,12 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 	for _, k := range keys {
 		ens := groups[k]
 		commit := commitOf(e, ens[0])
+		sol := ens[0].solution
+		if sol == contract.Main {
+			sol = ""
+		}
 		bd := team.BenchDay{Schema: team.BenchSchema, Machine: e.MachineID, Year: year, Day: k.day, Member: k.member,
-			Commit: commit, Executor: ens[0].plan.Executor, At: e.Clock.Now().UTC(), Bench: label}
+			Commit: commit, Solution: sol, Executor: ens[0].plan.Executor, At: e.Clock.Now().UTC(), Bench: label}
 		replaced := map[string]bool{}
 		for _, en := range ens {
 			replaced[fmt.Sprintf("%d/%s", en.part, en.input.ID)] = true
@@ -595,7 +618,7 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 		}
 		// Keep earlier results of the same commit that this job did not
 		// re-run (other parts or inputs); results of older commits go.
-		if old, ok := existing[k.member][k.day]; ok && old.Commit == commit {
+		if old, ok := existing[k.member][k.day]; ok && old.Commit == commit && old.Solution == sol {
 			for _, r := range old.Results {
 				if !replaced[fmt.Sprintf("%d/%s", r.Part, r.Input)] {
 					bd.Results = append(bd.Results, r)

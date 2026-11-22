@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
@@ -36,18 +35,43 @@ type File struct {
 	Executor string `toml:"executor,omitempty" doc:"default executor"`
 	Build    string `toml:"build,omitempty" doc:"default build command"`
 	Run      string `toml:"run,omitempty" doc:"default run command"`
-	Test     string `toml:"test,omitempty" doc:"default test command (aoc test), e.g. go test ./d{dd}"`
+	Test     string `toml:"test,omitempty" doc:"default test command (aoc test), e.g. go test ./{dir}"`
+	// Layout and SolutionDir say where a day's code lives (dNN/aoc.toml is
+	// read from the day directory).
+	Layout      string `toml:"layout,omitempty" doc:"day directory, placeholders {day} {dd} (default d{dd})"`
+	SolutionDir string `toml:"solution_dir,omitempty" doc:"directory of an extra solution, placeholders {daydir} {solution} (default {daydir}/{solution})"`
 	// Day is keyed by the day number ("07" or "7").
 	Day map[string]DayFile `toml:"day,omitempty" doc:"per-day overrides, keyed by day number ([day.07])"`
 }
 
-// DayFile is a [day.NN] table.
+// DayFile is a [day.NN] table, and the content of a day file dNN/aoc.toml
+// (which also has a schema).
 type DayFile struct {
-	Executor string              `toml:"executor,omitempty" doc:"executor for this day"`
-	Build    string              `toml:"build,omitempty" doc:"build command for this day"`
-	Run      string              `toml:"run,omitempty" doc:"run command for this day"`
-	Test     string              `toml:"test,omitempty" doc:"test command for this day"`
-	Part     map[string]Settings `toml:"part,omitempty" doc:"per-part overrides ([day.12.part.2])"`
+	Schema   int                     `toml:"schema,omitempty" doc:"format version (day files only)"`
+	Executor string                  `toml:"executor,omitempty" doc:"executor for this day"`
+	Build    string                  `toml:"build,omitempty" doc:"build command for this day"`
+	Run      string                  `toml:"run,omitempty" doc:"run command for this day"`
+	Test     string                  `toml:"test,omitempty" doc:"test command for this day"`
+	Bench    string                  `toml:"bench,omitempty" doc:"the solution the team benchmarks (default main)"`
+	Part     map[string]Settings     `toml:"part,omitempty" doc:"per-part overrides ([day.12.part.2])"`
+	Solution map[string]SolutionFile `toml:"solution,omitempty" doc:"extra solutions, declared by name ([day.12.solution.fast]); main always exists"`
+}
+
+// SolutionFile is a [solution.NAME] table: overrides for one solution.
+type SolutionFile struct {
+	Executor string              `toml:"executor,omitempty" doc:"executor for this solution"`
+	Build    string              `toml:"build,omitempty" doc:"build command for this solution"`
+	Run      string              `toml:"run,omitempty" doc:"run command for this solution"`
+	Test     string              `toml:"test,omitempty" doc:"test command for this solution"`
+	Part     map[string]Settings `toml:"part,omitempty" doc:"per-part overrides for this solution"`
+}
+
+func (d DayFile) settings() Settings {
+	return Settings{Executor: d.Executor, Build: d.Build, Run: d.Run, Test: d.Test}
+}
+
+func (s SolutionFile) settings() Settings {
+	return Settings{Executor: s.Executor, Build: s.Build, Run: s.Run, Test: s.Test}
 }
 
 func init() {
@@ -56,10 +80,13 @@ func init() {
 		Path:     "<solution repo>/aoc.toml (lives in the solution repo, not the data dir)",
 		Encoding: "TOML",
 		Schema:   Schema,
-		Doc: `The solution contract. Settings layer global -> [day.NN] -> [day.NN.part.P]. The run
+		Doc: `The solution contract. Settings layer global -> day ([day.NN], then the day file
+dNN/aoc.toml) -> day part -> solution ([solution.NAME]) -> solution part; aoc contract DAY
+shows where each value comes from. A day has the solution main plus the ones declared. The run
 command gets the input path and part through placeholders and prints the answer on stdout.
 Optional self-timing: print a line {"aoc_timing_ns": N} on stderr. Without aoc.toml, a
 Makefile with targets run-dDD-pP (INPUT=<path>), optional build-dDD, and AOC_EXECUTOR := <name>
+(extra solutions: run-dDD-pP-NAME, build-dDD-NAME, test-dDD-NAME)
 follows the same contract. The optional test command (aoc test; Makefile target test-dDD)
 delegates to the language's own test tool; $PUZZLE_SAMPLES names a JSON file of the day's
 confirmed samples: [{"part": 1, "input": "<path>", "answer": "<expected>"}].`,
@@ -81,6 +108,10 @@ type Contract struct {
 	Form Form
 	toml *File
 	make *makefile
+	days map[int]*dayDir // day files read so far
+	// NoLinks refuses day files reached through a symbolic link (teammates'
+	// checkouts: a link could point at host files).
+	NoLinks bool
 }
 
 // Plan is what to execute for one day and part. Commands are shell commands
@@ -133,6 +164,11 @@ func Load(dir string) (*Contract, error) {
 		if err := store.CheckSchema(filepath.Join(dir, "aoc.toml"), f.Schema, Schema); err != nil {
 			return nil, err
 		}
+		for _, p := range []struct{ key, v string }{{"layout", f.Layout}, {"solution_dir", f.SolutionDir}} {
+			if err := checkRel(p.v); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", filepath.Join(dir, "aoc.toml"), p.key, err)
+			}
+		}
 		c.Form, c.toml = FormTOML, &f
 		return c, nil
 	case !errors.Is(err, fs.ErrNotExist):
@@ -147,89 +183,6 @@ func Load(dir string) (*Contract, error) {
 	}
 	c.Form, c.make = FormMakefile, parseMakefile(string(b))
 	return c, nil
-}
-
-// Resolve returns the plan for a day and part. inputPath is substituted into
-// the commands (shell-quoted). A missing executor yields ErrNoExecutor.
-func (c *Contract) Resolve(day, part int, inputPath string) (Plan, error) {
-	if c.make != nil {
-		return c.make.resolve(day, part, inputPath)
-	}
-	s := c.toml.settings(day, part)
-	if s.Run == "" {
-		return Plan{}, fmt.Errorf("aoc.toml: no run command for day %d part %d", day, part)
-	}
-	plan := Plan{Executor: s.Executor, Build: expand(s.Build, day, part, inputPath), Run: expand(s.Run, day, part, inputPath)}
-	plan.BuildKey = plan.Build
-	if plan.Executor == "" {
-		return plan, ErrNoExecutor
-	}
-	return plan, nil
-}
-
-// settings layers global -> day -> part (part 0: the day only).
-func (f *File) settings(day, part int) Settings {
-	s := Settings{Executor: f.Executor, Build: f.Build, Run: f.Run, Test: f.Test}
-	for k, d := range f.Day {
-		if n, err := strconv.Atoi(k); err != nil || n != day {
-			continue
-		}
-		s = overlay(s, Settings{Executor: d.Executor, Build: d.Build, Run: d.Run, Test: d.Test})
-		for pk, p := range d.Part {
-			if n, err := strconv.Atoi(pk); err == nil && n == part {
-				s = overlay(s, p)
-			}
-		}
-	}
-	return s
-}
-
-// TestPlan returns the day's test command (aoc test). Its Run field is the
-// test command; nothing is built first, since test tools build for themselves.
-func (c *Contract) TestPlan(day int) (Plan, error) {
-	var p Plan
-	if c.make != nil {
-		t := fmt.Sprintf("test-d%02d", day)
-		if !c.make.has(t) {
-			return p, fmt.Errorf("Makefile: no target %s: %w", t, ErrNoTest)
-		}
-		p = Plan{Executor: c.make.executor, Run: "make --no-print-directory -s " + t}
-	} else {
-		s := c.toml.settings(day, 0)
-		if s.Test == "" {
-			return p, fmt.Errorf("aoc.toml: %w for day %d", ErrNoTest, day)
-		}
-		p = Plan{Executor: s.Executor, Run: expand(s.Test, day, 0, "")}
-	}
-	if p.Executor == "" {
-		return p, ErrNoExecutor
-	}
-	return p, nil
-}
-
-func overlay(base, over Settings) Settings {
-	if over.Executor != "" {
-		base.Executor = over.Executor
-	}
-	if over.Build != "" {
-		base.Build = over.Build
-	}
-	if over.Run != "" {
-		base.Run = over.Run
-	}
-	if over.Test != "" {
-		base.Test = over.Test
-	}
-	return base
-}
-
-func expand(cmd string, day, part int, input string) string {
-	return strings.NewReplacer(
-		"{day}", strconv.Itoa(day),
-		"{dd}", fmt.Sprintf("%02d", day),
-		"{part}", strconv.Itoa(part),
-		"{input}", ShellQuote(input),
-	).Replace(cmd)
 }
 
 // ShellQuote quotes s for POSIX sh.
@@ -283,8 +236,29 @@ func (m *makefile) has(name string) bool {
 	return false
 }
 
-func (m *makefile) resolve(day, part int, input string) (Plan, error) {
-	run := fmt.Sprintf("run-d%02d-p%d", day, part)
+// solutions lists the extra solutions named by literal run-dDD-pP-NAME targets.
+func (m *makefile) solutions(day int) []string {
+	re := regexp.MustCompile(fmt.Sprintf(`^run-d%02d-p[12]-(%s)$`, day, solutionNameExpr))
+	seen := map[string]bool{}
+	var out []string
+	for t := range m.targets {
+		if x := re.FindStringSubmatch(t); x != nil && !seen[x[1]] && x[1] != Main && x[1] != "all" {
+			seen[x[1]] = true
+			out = append(out, x[1])
+		}
+	}
+	return out
+}
+
+func suffix(solution string) string {
+	if solution == Main || solution == "" {
+		return ""
+	}
+	return "-" + solution
+}
+
+func (m *makefile) resolve(day, part int, solution, input string) (Plan, error) {
+	run := fmt.Sprintf("run-d%02d-p%d%s", day, part, suffix(solution))
 	if !m.has(run) {
 		return Plan{}, fmt.Errorf("Makefile: no target %s", run)
 	}
@@ -292,7 +266,7 @@ func (m *makefile) resolve(day, part int, input string) (Plan, error) {
 		Executor: m.executor,
 		Run:      fmt.Sprintf("make --no-print-directory -s %s INPUT=%s", run, ShellQuote(input)),
 	}
-	if b := fmt.Sprintf("build-d%02d", day); m.has(b) {
+	if b := fmt.Sprintf("build-d%02d%s", day, suffix(solution)); m.has(b) {
 		p.Build = "make --no-print-directory -s " + b
 		p.BuildKey = p.Build
 	}
