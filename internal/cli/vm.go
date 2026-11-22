@@ -309,12 +309,13 @@ previous settings afterwards. It is a small root-owned script with fixed
 paths that reads no environment; one sudoers rule (NOSETENV) lets %[3]s run
 it with on, off or status and nothing else.
 
-To install it (from a release archive, or this repo's scripts/); the
-sudoers rule is checked before it is installed:
+To install it (from a release archive, or this repo's scripts/). The
+sudoers rule is checked by visudo before it is installed, straight from the
+text: no temporary file.
 
   sudo install -D -o root -g root -m 0755 %[1]s %[2]s
-  rule=$(mktemp) && echo '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' > "$rule" \
-    && visudo -cf "$rule" && sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/aoc-bench-mode; rm -f "$rule"
+  printf '%%s\n' '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' | visudo -cf - \
+    && printf '%%s\n' '%[3]s ALL=(root) NOPASSWD:NOSETENV: %[2]s on, %[2]s off, %[2]s status' | sudo install -o root -g root -m 0440 /dev/stdin /etc/sudoers.d/aoc-bench-mode
 
 The installed copy is what runs as root: after aoc ships a new version of
 the script, run the first command again (aoc vm bench-mode says when).
