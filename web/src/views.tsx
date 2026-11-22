@@ -201,9 +201,7 @@ export function Samples(props: {
   samples: Sample[]; part: number; onConfirm: (s: Sample) => void;
   onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
 }) {
-  // The selected part's samples first; the other part's dimmed below.
-  const list = [...props.samples].sort((a, b) => Number(a.part !== props.part) - Number(b.part !== props.part));
-  const both = props.samples.some((x) => x.part !== props.part);
+  const list = props.samples;
   // The suggestion c confirms: the selected part's first one (as in App).
   const cTarget = props.samples.find((x) => x.part === props.part && x.provenance === "suggested");
   const [adding, setAdding] = useState(false);
@@ -216,10 +214,38 @@ export function Samples(props: {
     setErr(e);
     if (!e) { setAdding(false); setInput(""); setAnswer(""); }
   };
+  const line = (s: Sample) => {
+    const last = s.last;
+    let tag = <span className="muted">[ -- ]</span>;
+    let detail: string;
+    if (s.provenance === "suggested") {
+      tag = <span className="warn">[ ?? ]</span>;
+      detail = `suggested ${s.expected} · unconfirmed, doesn't gate`;
+      if (last) detail += ` · got ${last.answer ?? "–"}`;
+    } else if (!last) {
+      detail = `expected ${s.expected} · not run yet`;
+    } else {
+      tag = last.verdict === "correct" ? <span className="ok">[pass]</span> : <span className="bad">[fail]</span>;
+      detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
+    }
+    return (
+      <div className="line" key={s.id + s.part} title={s.input}>
+        {tag}
+        <span>sample {s.index} · part {s.part}</span>
+        <span className="muted">{detail}</span>
+        {s.provenance === "suggested" && (
+          <>
+            <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>
+            {s === cTarget && <kbd>c</kbd>}
+          </>
+        )}
+      </div>
+    );
+  };
   return (
     <section>
       <div className="sec-head">
-        <span>-- samples · part {props.part} --{both && <span className="muted"> <kbd>p</kbd> switches part</span>}</span>
+        <span>-- samples --</span>
         <span className="keys">
           <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add your own]"}</button>
           {" · "}<kbd>t</kbd> run samples
@@ -239,38 +265,20 @@ export function Samples(props: {
           <div className="hint">added samples are confirmed: they gate your runs{err && <span className="bad"> · {err}</span>}</div>
         </form>
       )}
-      {list.length === 0 ? <div className="empty">no samples yet</div> : (
-        <div className="list">
-          {list.map((s) => {
-            const last = s.last;
-            let tag = <span className="muted">[ -- ]</span>;
-            let detail: string;
-            if (s.provenance === "suggested") {
-              tag = <span className="warn">[ ?? ]</span>;
-              detail = `suggested ${s.expected} · unconfirmed, doesn't gate`;
-              if (last) detail += ` · got ${last.answer ?? "–"}`;
-            } else if (!last) {
-              detail = `expected ${s.expected} · not run yet`;
-            } else {
-              tag = last.verdict === "correct" ? <span className="ok">[pass]</span> : <span className="bad">[fail]</span>;
-              detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
-            }
-            return (
-              <div className={`line${s.part !== props.part ? " other" : ""}`} key={s.id + s.part} title={s.input}>
-                {tag}
-                <span>sample {s.index} · part {s.part}</span>
-                <span className="muted">{detail}</span>
-                {s.provenance === "suggested" && (
-                  <>
-                    <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>
-                    {s === cTarget ? <kbd>c</kbd> : s.part !== props.part && <span className="muted"><kbd>p</kbd> then <kbd>c</kbd></span>}
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {list.length === 0 ? <div className="empty">no samples yet</div> : [1, 2].map((part) => {
+        const mine = list.filter((x) => x.part === part);
+        if (mine.length === 0) return null;
+        const sel = part === props.part;
+        return (
+          <div key={part} className={`sample-part${sel ? " selected" : ""}`}>
+            <div className="sample-part-head">
+              -- part {part} --
+              {sel ? <span className="sel-mark"> ‹ selected</span> : <span className="muted"> <kbd>p</kbd> to select</span>}
+            </div>
+            <div className="list">{mine.map(line)}</div>
+          </div>
+        );
+      })}
     </section>
   );
 }
