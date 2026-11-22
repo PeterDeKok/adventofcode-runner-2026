@@ -222,9 +222,26 @@ func mineWork(c *Ctx, a *app.App, j bench.Job) error {
 		if done.Error != "" {
 			return errors.New(done.Error)
 		}
-		return nil
+		return nil // the daemon's worker updated the README
 	}
-	return benchWork(c, a)
+	if err := benchWork(c, a); err != nil {
+		return err
+	}
+	if a.Config.Profile.ReadmeStats {
+		readmeAfter(c, a, j.Year)
+	}
+	return nil
+}
+
+// readmeAfter updates the year's README stats table and says so.
+func readmeAfter(c *Ctx, a *app.App, year int) {
+	changed, err := a.UpdateReadme(year)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "warning: README stats: %v\n", err)
+	case changed:
+		c.Printf("README: stars and times updated in %s (not committed)\n", filepath.Join(a.Config.RepoFor(year, "", c.home()), "README.md"))
+	}
 }
 
 // printLocal prints the local benchmark history of a day, newest code

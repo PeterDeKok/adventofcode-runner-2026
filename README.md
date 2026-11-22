@@ -166,6 +166,16 @@ click to open its day) and a table per day. A part's runtime is your
 benchmark median where there is one (marked b), else its fastest correct run
 (r); main solution, your input.
 
+### A stars and times table in your README
+
+With `readme_stats` on (`aoc setup`), each year's `README.md` gets a table
+of stars and benchmark medians per day, between `<!-- aoc:stats … -->`
+markers. aoc rewrites only that section, after an accepted submit and after
+your benchmarks (`aoc bench`, `b`); `aoc readme` does it by hand
+(`-print` shows it). Days link to their puzzles, so no puzzle text lands in
+the repo, and aoc never commits. With `github` set in the profile, new repos
+get the Go module path `github.com/<account>/<repo name>`.
+
 ### Several solutions per day
 
 A day always has the solution `main`, in the day directory (`d03/main.go`). Add

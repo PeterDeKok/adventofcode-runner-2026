@@ -224,7 +224,15 @@ func (s *Server) workBench(ctx context.Context) error {
 		s.events.publish(`{"kind":"bench","day":0}`)
 	}()
 	e := s.App.BenchEngine(&s.bench)
-	err := e.Work(ctx, s.App.BenchQueue(), func(bench.Job) { s.events.publish(`{"kind":"bench","day":0}`) })
+	err := e.Work(ctx, s.App.BenchQueue(), func(j bench.Job) {
+		// Your own benchmark done: the year's README table, when kept.
+		if j.Mine != nil && j.Deferred == "" && s.App.Config.Profile.ReadmeStats {
+			if _, err := s.App.UpdateReadme(j.Year); err != nil {
+				fmt.Fprintf(&s.bench, "README stats: %v\n", err)
+			}
+		}
+		s.events.publish(`{"kind":"bench","day":0}`)
+	})
 	if errors.Is(err, bench.ErrBusy) {
 		s.bench.mu.Lock()
 		s.bench.note = "another benchmark worker is running; it will pick the job up"

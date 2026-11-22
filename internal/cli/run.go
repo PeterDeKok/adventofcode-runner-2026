@@ -187,6 +187,9 @@ func init() {
 					return err
 				}
 				c.Printf("%s\n", outcomeText(rec))
+				if rec.Outcome == submissions.Accepted && a.Config.Profile.ReadmeStats {
+					readmeAfter(c, a, year)
+				}
 				return nil
 			}
 		},

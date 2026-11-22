@@ -36,10 +36,12 @@ type Profile struct {
 	Gateway     GatewayConfig         `toml:"gateway,omitempty" doc:"adventofcode.com gateway settings"`
 
 	// Handholding (written by aoc setup).
-	Level    string         `toml:"level,omitempty" doc:"managed | assisted | byo: how much the tool does in the solution repo"`
-	Lang     string         `toml:"lang,omitempty" doc:"go | node: language of the scaffolded templates (managed)"`
-	Layout   string         `toml:"layout,omitempty" doc:"directory of a day's code, with placeholders {day} {dd} (managed; default d{dd})"`
-	Solution *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
+	Level       string         `toml:"level,omitempty" doc:"managed | assisted | byo: how much the tool does in the solution repo"`
+	Lang        string         `toml:"lang,omitempty" doc:"go | node: language of the scaffolded templates (managed)"`
+	Layout      string         `toml:"layout,omitempty" doc:"directory of a day's code, with placeholders {day} {dd} (managed; default d{dd})"`
+	Solution    *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
+	GitHub      string         `toml:"github,omitempty" doc:"your GitHub account: new repos get the Go module path github.com/<account>/<repo name> (managed)"`
+	ReadmeStats bool           `toml:"readme_stats,omitempty" doc:"keep a stars and benchmark table in each year's README (between aoc:stats markers), updated after an accepted submit and after your benchmarks"`
 
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`

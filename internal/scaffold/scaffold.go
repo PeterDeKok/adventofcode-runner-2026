@@ -35,6 +35,7 @@ type Options struct {
 	Lang   string // go | node
 	Layout string // day directory pattern, e.g. d{dd}
 	Year   int
+	GitHub string // account: module path github.com/<account>/<repo name> ("" a plain name)
 }
 
 // data is what templates see.
@@ -87,7 +88,7 @@ func InitRepo(o Options) ([]string, error) {
 	name := filepath.Base(filepath.Clean(o.Repo))
 	d := data{
 		Year: o.Year, Layout: o.Layout, LayoutBin: strings.ReplaceAll(o.Layout, "/", "-"),
-		Module: moduleName(name), GoVersion: goVersion(), Name: packageName(name),
+		Module: modulePath(o.GitHub, name), GoVersion: goVersion(), Name: packageName(name),
 	}
 	created, err := render(o.Repo, "templates/"+o.Lang+"/repo", d)
 	if err != nil {
@@ -236,12 +237,12 @@ answers.jsonl
 }
 
 func readme(name string, o Options) string {
-	day := expandLayout(o.Layout, 1)
+	day := strings.NewReplacer("{dd}", "NN", "{day}", "N").Replace(o.Layout)
 	main := "main.go"
 	if o.Lang == "node" {
 		main = "main.ts"
 	}
-	return fmt.Sprintf(`# %s
+	return fmt.Sprintf(`# Advent of Code %d
 
 Advent of Code %d solutions, run with the [aoc runner](https://github.com/PeterDeKok/adventofcode-runner-2026).
 
@@ -249,15 +250,17 @@ Advent of Code %d solutions, run with the [aoc runner](https://github.com/PeterD
 outside it, and .gitignore allows only code and config.
 
 - aoc.toml: how the runner builds, runs and tests a day.
-- %s/%s: one day (from `+"`aoc new 1`"+`); `+"`solve`"+` returns the answer.
+- %s/%s: one day; `+"`solve`"+` returns the answer; main scaffolds it.
+`, o.Year, o.Year, day, main)
+}
 
-`+"```"+`sh
-aoc new 1      # scaffold day 1
-aoc test 1     # the language's own tests, with the confirmed samples
-aoc run 1      # samples first, then your input
-aoc submit 1   # asks before submitting
-`+"```"+`
-`, name, o.Year, day, main)
+// modulePath is a new repo's Go module path: github.com/<account>/<name>
+// with an account, else the name made valid.
+func modulePath(account, name string) string {
+	if account != "" {
+		return "github.com/" + account + "/" + name
+	}
+	return moduleName(name)
 }
 
 // moduleName turns a directory name into a valid Go module path.

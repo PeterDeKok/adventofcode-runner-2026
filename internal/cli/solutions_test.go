@@ -167,3 +167,39 @@ func TestAnotherYearGetsItsOwnRepo(t *testing.T) {
 		t.Fatalf("second day: %s", out)
 	}
 }
+
+// The README stats table: added at the end the first time, then only the
+// section between the markers is rewritten; text around it stays.
+func TestReadmeStats(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-github", "SomeOne", "-readme", "yes"); code != 0 {
+		t.Fatal(e)
+	}
+	repo := filepath.Join(h.env["HOME"], "adventofcode-2026")
+	if mod, _ := os.ReadFile(filepath.Join(repo, "go.mod")); !strings.HasPrefix(string(mod), "module github.com/SomeOne/adventofcode-2026\n") {
+		t.Fatalf("go.mod: %s", mod)
+	}
+	if _, e, code := h.run("fetch", "2"); code != 0 {
+		t.Fatal(e)
+	}
+	if _, e, code := h.run("import", "2", "-p1", "41"); code != 0 {
+		t.Fatal(e)
+	}
+	out, e, code := h.run("readme")
+	readme, _ := os.ReadFile(filepath.Join(repo, "README.md"))
+	if code != 0 || !strings.Contains(out, "updated") || !strings.Contains(string(readme), "| [2](https://adventofcode.com/2026/day/2) | ★☆ | – | – |") ||
+		!strings.Contains(string(readme), "| **Total** | **1**/24 |") || !strings.HasPrefix(string(readme), "# Advent of Code 2026") {
+		t.Fatalf("readme: %d %s %s\n%s", code, out, e, readme)
+	}
+	if out, _, _ := h.run("readme"); !strings.Contains(out, "up to date") {
+		t.Fatalf("again: %s", out)
+	}
+	// Text after the section stays; the section is replaced in place.
+	os.WriteFile(filepath.Join(repo, "README.md"), append(readme, []byte("\nMy notes.\n")...), 0o644)
+	h.run("import", "2", "-p2", "7")
+	h.run("readme")
+	readme, _ = os.ReadFile(filepath.Join(repo, "README.md"))
+	if !strings.Contains(string(readme), "| ★★ |") || !strings.HasSuffix(string(readme), "My notes.\n") || strings.Count(string(readme), "aoc:stats:") != 1 {
+		t.Fatalf("replaced:\n%s", readme)
+	}
+}

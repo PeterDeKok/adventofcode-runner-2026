@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -169,6 +170,9 @@ func yesNo(b bool) string {
 	return "no"
 }
 
+// githubName is a GitHub account name.
+var githubName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
+
 func boolOptions(yes, no string) func(*Draft) []tui.Option {
 	return func(*Draft) []tui.Option {
 		return []tui.Option{{Value: "yes", Label: "yes", Help: yes}, {Value: "no", Label: "no", Help: no}}
@@ -287,6 +291,27 @@ func Fields() []Field {
 			func(s *contract.File) *string { return &s.Run }, required("a run command")),
 		assistedField("test", "Test command", "Optional, for aoc test; placeholders {day} {dd}.", false,
 			func(s *contract.File) *string { return &s.Test }, nil),
+		{
+			Key: "github", CLIOnly: true, Section: "Solutions", Title: "GitHub account", Kind: KindText,
+			Help: "Optional. New repos get the Go module path github.com/<account>/<repo name> (else a plain name). Nothing is sent to GitHub.",
+			Show: func(d *Draft) bool { return d.P.Level == "" || d.P.Level == config.LevelManaged },
+			Get:  func(d *Draft) string { return d.P.GitHub },
+			Set: func(d *Draft, v string) error {
+				v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "@"))
+				if v != "" && !githubName.MatchString(v) {
+					return errors.New("a GitHub account name: letters, digits and single dashes, at most 39")
+				}
+				d.P.GitHub = v
+				return nil
+			},
+		},
+		{
+			Key: "readme_stats", CLIOnly: true, Section: "Solutions", Title: "README table", Kind: KindBool,
+			Help:    "Keep a table of stars and benchmark times in each year's README.md, between <!-- aoc:stats --> markers; aoc updates it after an accepted submit and after your benchmarks, and never commits.",
+			Options: boolOptions("aoc keeps the table up to date (aoc readme does it by hand too)", "the README is left alone"),
+			Get:     func(d *Draft) string { return yesNo(d.P.ReadmeStats) },
+			Set:     func(d *Draft, v string) error { d.P.ReadmeStats = v == "yes"; return nil },
+		},
 		{
 			Key: "store", Section: "Session cookie", Title: "Cookie store", Kind: KindChoice, First: true,
 			Help: "Where aoc keeps your adventofcode.com session cookie.",
@@ -596,7 +621,7 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 	}
 	switch level {
 	case config.LevelManaged:
-		created, err := scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: d.Year})
+		created, err := scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: d.Year, GitHub: p.GitHub})
 		if err != nil {
 			return out, err
 		}
