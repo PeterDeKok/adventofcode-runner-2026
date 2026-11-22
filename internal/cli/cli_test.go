@@ -101,7 +101,7 @@ func TestCookieCommandsNeverPrintTheCookie(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1))
 	var out, errb bytes.Buffer
 	code := Run(context.Background(), Env{
-		Stdin: strings.NewReader("session=abcdef123456\n"), Stdout: &out, Stderr: &errb,
+		Stdin: strings.NewReader("session=" + testCookie + "\n"), Stdout: &out, Stderr: &errb,
 		Getenv: func(k string) string { return h.env[k] },
 	}, []string{"cookie", "set"})
 	if code != 0 {
@@ -109,12 +109,12 @@ func TestCookieCommandsNeverPrintTheCookie(t *testing.T) {
 	}
 	o2, e2, _ := h.run("cookie", "status")
 	for _, s := range []string{out.String(), errb.String(), o2, e2} {
-		if strings.Contains(s, "abcdef123456") {
+		if strings.Contains(s, testCookie[:16]) {
 			t.Fatal("cookie printed")
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "secrets", "aoc-session"))
-	if strings.TrimSpace(string(b)) != "abcdef123456" {
+	if strings.TrimSpace(string(b)) != testCookie {
 		t.Fatalf("stored %q", b)
 	}
 }
@@ -224,12 +224,41 @@ func TestRejectedCookieIsReportedAndClearedByCookieSet(t *testing.T) {
 	}
 	var out, errb bytes.Buffer
 	if Run(context.Background(), Env{
-		Stdin: strings.NewReader("new-cookie\n"), Stdout: &out, Stderr: &errb,
+		Stdin: strings.NewReader(strings.Repeat("ab", 64) + "\n"), Stdout: &out, Stderr: &errb,
 		Getenv: func(k string) string { return h.env[k] },
 	}, []string{"cookie", "set"}) != 0 {
 		t.Fatal(errb.String())
 	}
 	if o, _, _ := h.run("status"); strings.Contains(o, "auto-fetch paused") {
 		t.Fatalf("cookie set did not clear the pause:\n%s", o)
+	}
+}
+
+// testCookie is an invented session cookie value (128 hex characters).
+const testCookie = "53616c7465645f5f53616c7465645f5f53616c7465645f5f53616c7465645f5f53616c7465645f5f53616c7465645f5f53616c7465645f5f53616c7465645f5f"
+
+func TestExtractCookie(t *testing.T) {
+	for _, in := range []string{
+		testCookie,
+		"  " + strings.ToUpper(testCookie) + "\n",
+		"session=" + testCookie,
+		"Cookie: _ga=GA1.2.3; session=" + testCookie + "; _gid=x",
+		"cookie: session=" + testCookie,
+		"curl 'https://adventofcode.com/2025/day/1' -H 'cookie: session=" + testCookie + "'",
+	} {
+		if v, err := ExtractCookie(in); err != nil || v != testCookie {
+			t.Errorf("%q: %q %v", in, v, err)
+		}
+	}
+	for in, want := range map[string]string{
+		"abcdef":                     "128 characters",
+		"session=xyz123":             "0-9 and a-f",
+		"_ga=GA1.2.3; other=1":       "no session=",
+		strings.Repeat("g", 128):     "0-9 and a-f",
+		"Cookie: session=" + "ab cd": "128 characters",
+	} {
+		if _, err := ExtractCookie(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v (want %q)", in, err, want)
+		}
 	}
 }

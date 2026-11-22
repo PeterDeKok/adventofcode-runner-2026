@@ -1,0 +1,141 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+)
+
+// cookieHelp is shown before asking for the session cookie.
+const cookieHelp = `
+The session cookie is your login on adventofcode.com. aoc needs it to fetch
+your personal puzzle input and to submit answers. It is stored only in
+  %s
+(readable by you alone), sent only to adventofcode.com, and never given to
+solutions, printed, or written into a repo.
+
+Where to find it, while logged in on adventofcode.com:
+  1. Open https://adventofcode.com and press F12 (developer tools).
+  2. Firefox: tab "Storage" > Cookies > https://adventofcode.com
+     Chrome, Edge, Brave: tab "Application" > Storage > Cookies > https://adventofcode.com
+  3. In the row named "session", copy the Value: a long string of 0-9 and a-f.
+Pasting more is fine too: "session=...", or a whole "Cookie:" request header
+(Network tab > any request to adventofcode.com > Request Headers); aoc picks
+out the session value. The input stays hidden while you paste.
+
+`
+
+var (
+	sessionInRe = regexp.MustCompile(`(?i)(?:^|[\s;'"])session=([0-9a-z]+)`)
+	hexRe       = regexp.MustCompile(`^[0-9a-f]+$`)
+)
+
+// ExtractCookie finds the session value in what was pasted: the value
+// itself, "session=...", or a Cookie header holding it.
+func ExtractCookie(pasted string) (string, error) {
+	s := strings.TrimSpace(pasted)
+	s = strings.TrimPrefix(s, "Cookie:")
+	s = strings.TrimPrefix(s, "cookie:")
+	s = strings.TrimSpace(s)
+	v := s
+	if m := sessionInRe.FindStringSubmatch(s); m != nil {
+		v = m[1]
+	} else if strings.ContainsAny(s, "=; \t") {
+		return "", errors.New("there is no session=... in that; copy the Value of the \"session\" cookie")
+	}
+	v = strings.ToLower(v)
+	switch {
+	case v == "":
+		return "", errors.New("empty")
+	case !hexRe.MatchString(v):
+		return "", errors.New("a session cookie consists of 0-9 and a-f only; that is something else")
+	case len(v) < 64 || len(v) > 256:
+		return "", fmt.Errorf("a session cookie is a long hex string (usually 128 characters); that one has %d", len(v))
+	}
+	return v, nil
+}
+
+// askCookie explains the cookie and asks for it until a valid one is
+// pasted, or Enter skips ("" returned).
+func askCookie(c *Ctx, a *app.App, skipHint string) (string, error) {
+	c.Printf(cookieHelp, a.Config.SecretsDir())
+	for {
+		line, err := c.Ask("Session cookie ("+skipHint+"): ", true)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(line) == "" {
+			return "", nil
+		}
+		v, err := ExtractCookie(line)
+		if err == nil {
+			return v, nil
+		}
+		fmt.Fprintf(c.Stderr, "  not stored: %v; try again (Enter skips)\n", err)
+	}
+}
+
+// storeCookie stores the cookie and says so (length and last characters
+// only, so you can tell it is the one you meant).
+func storeCookie(c *Ctx, a *app.App, v string) error {
+	if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
+		return err
+	}
+	// A new cookie resumes auto-fetch paused on a rejected one.
+	if err := a.Cache().ClearAuth(); err != nil {
+		return err
+	}
+	c.Printf("  -> stored in %s (%d characters, ends ...%s)\n", a.Config.SecretsDir(), len(v), v[len(v)-4:])
+	return nil
+}
+
+// readCookieStdin reads a pasted cookie from stdin (non-interactive).
+func readCookieStdin(c *Ctx) (string, error) {
+	l, err := bufio.NewReader(c.Stdin).ReadString('\n')
+	if err != nil && l == "" {
+		return "", errors.New("no cookie on stdin")
+	}
+	return ExtractCookie(l)
+}
+
+// checkCookie makes one request to adventofcode.com that needs the cookie:
+// your input for day 1 of the previous event. It reports whether the
+// cookie works and whether it is the account of an input stored before.
+func checkCookie(c *Ctx, a *app.App, year int) error {
+	if a.BaseURL != "" {
+		c.Printf("  -> not checked: talking to a fake server\n")
+		return nil
+	}
+	gw, err := a.Gateway()
+	if err != nil {
+		return err
+	}
+	prev := year - 1
+	body, _, err := gw.Input(c, prev, 1)
+	if errors.Is(err, gateway.ErrAuth) {
+		return errors.New("adventofcode.com did not accept the cookie (logged out, or a different value?): copy it again and run `aoc cookie set`")
+	}
+	if err != nil {
+		return fmt.Errorf("the check could not reach adventofcode.com: %w", err)
+	}
+	cur, ok, _ := a.Inputs.Personal(prev, 1)
+	switch {
+	case ok && cur.ID == inputs.ID(body):
+		c.Printf("  -> the cookie works, and it is the account of the %d day 1 input you already have\n", prev)
+	case ok:
+		c.Printf("  -> the cookie works, but %d day 1 differs from the input you have: a different account?\n", prev)
+	default:
+		if _, err := a.Inputs.Add(prev, 1, body, inputs.Answers{Kind: inputs.KindInput, Personal: true}); err != nil {
+			return err
+		}
+		c.Printf("  -> the cookie works (your %d day 1 input was fetched and stored)\n", prev)
+	}
+	return nil
+}

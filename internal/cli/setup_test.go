@@ -131,16 +131,26 @@ func (h *harness) firstSample(day int) string {
 // cookie prompt is hidden and the cookie is never printed.
 func TestSetupInteractive(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
-	answers := []string{"me@example.invalid", "", "~/aoc", "node", "s3cr3t-cookie-value"}
+	// The first cookie paste is not a cookie: explained and asked again.
+	answers := []string{"me@example.invalid", "", "~/aoc", "node", "s3cr3t", "session=" + testCookie}
 	out, e, prompts, code := h.runAsk(answers, "setup")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, e)
 	}
-	if len(prompts) != 5 || !strings.HasPrefix(prompts[4], "(secret) Session cookie") {
+	if len(prompts) != 6 || !strings.HasPrefix(prompts[4], "(secret) Session cookie") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") {
 		t.Fatalf("prompts: %q", prompts)
 	}
-	if strings.Contains(out+e, "s3cr3t-cookie-value") {
+	if strings.Contains(out+e, testCookie[:16]) || strings.Contains(out+e, "s3cr3t") {
 		t.Fatal("cookie printed")
+	}
+	// Every answer says what it does; the cookie step explains itself.
+	for _, want := range []string{
+		"-> sent as the contact in the User-Agent", "-> aoc scaffolds each day", "(will be created)", "-> days are scaffolded from the node templates",
+		"Where to find it", "\"session\"", "not stored: a session cookie consists of 0-9 and a-f", "-> stored in", "ends ..." + testCookie[len(testCookie)-4:],
+	} {
+		if !strings.Contains(out+e, want) {
+			t.Errorf("setup output lacks %q:\n%s\n%s", want, out, e)
+		}
 	}
 	p := h.profile()
 	if p.Level != "managed" || p.Lang != "node" || p.Repo != "~/aoc" {
@@ -149,7 +159,7 @@ func TestSetupInteractive(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.env["HOME"], "aoc", "d01", "main.ts")); err != nil {
 		t.Fatal("day 1 not scaffolded before the event starts")
 	}
-	if b, _ := os.ReadFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "secrets", "aoc-session")); strings.TrimSpace(string(b)) != "s3cr3t-cookie-value" {
+	if b, _ := os.ReadFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "secrets", "aoc-session")); strings.TrimSpace(string(b)) != testCookie {
 		t.Fatal("cookie not stored")
 	}
 	// An invalid answer is asked again.

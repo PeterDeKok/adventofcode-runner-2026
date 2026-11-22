@@ -10,3 +10,7 @@
 input.txt
 answers.toml
 *.input
+
+# The runner is not a solutions repo: an aoc.toml here would be picked up by
+# the example repos' contract lookup (setup once scaffolded into this directory).
+/aoc.toml

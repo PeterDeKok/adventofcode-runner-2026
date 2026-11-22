@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"flag"
@@ -247,27 +246,72 @@ func init() {
 		Usage: "set|status|delete",
 		Sub: []*Command{
 			{
-				Name: "set", Summary: "read the session cookie from stdin and store it (0600)",
-				Usage: "< cookie.txt",
+				Name: "set", Summary: "store the session cookie (asks, with instructions; or reads stdin)",
+				Usage: "[-check] [< cookie.txt]",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					check := fs.Bool("check", false, "then check it with one request to adventofcode.com")
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						var v string
+						if c.Ask != nil {
+							if v, err = askCookie(c, a, "hidden; Enter cancels"); err != nil {
+								return err
+							}
+							if v == "" {
+								c.Printf("nothing changed\n")
+								return nil
+							}
+						} else if v, err = readCookieStdin(c); err != nil {
+							return err
+						}
+						if err := storeCookie(c, a, v); err != nil {
+							return err
+						}
+						if !*check && c.Ask != nil && a.BaseURL == "" {
+							year, err := c.Year()
+							if err != nil {
+								return err
+							}
+							ans, err := c.Ask(fmt.Sprintf("Check it now? One request to adventofcode.com, for your %d day 1 input [Y/n]: ", year-1), false)
+							if err != nil {
+								return err
+							}
+							a := strings.ToLower(strings.TrimSpace(ans))
+							*check = a == "" || a == "y" || a == "yes"
+							if !*check {
+								c.Printf("  -> not checked; `aoc cookie check` does it later\n")
+							}
+						}
+						if *check {
+							year, err := c.Year()
+							if err != nil {
+								return err
+							}
+							return checkCookie(c, a, year)
+						}
+						return nil
+					}
+				},
+			},
+			{
+				Name: "check", Summary: "check the stored cookie with one request to adventofcode.com (your previous event's day 1 input)",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					return func(args []string) error {
 						a, err := c.App()
 						if err != nil {
 							return err
 						}
-						v, err := readCookie(c)
+						if _, err := a.Secrets.Get(secrets.SessionCookie); err != nil {
+							return errors.New("no session cookie stored; run `aoc cookie set`")
+						}
+						year, err := c.Year()
 						if err != nil {
 							return err
 						}
-						if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
-							return err
-						}
-						// A new cookie resumes auto-fetch paused on a rejected one.
-						if err := a.Cache().ClearAuth(); err != nil {
-							return err
-						}
-						c.Printf("session cookie stored in %s\n", a.Config.SecretsDir())
-						return nil
+						return checkCookie(c, a, year)
 					}
 				},
 			},
@@ -473,23 +517,3 @@ func countdown(d time.Duration) string {
 
 // readCookie reads the session cookie: a hidden prompt when interactive,
 // else the first line of stdin. A "session=" prefix is accepted.
-func readCookie(c *Ctx) (string, error) {
-	var line string
-	if c.Ask != nil {
-		var err error
-		if line, err = c.Ask("paste the value of the `session` cookie (hidden), then Enter: ", true); err != nil {
-			return "", err
-		}
-	} else {
-		l, err := bufio.NewReader(c.Stdin).ReadString('\n')
-		if err != nil && l == "" {
-			return "", errors.New("no cookie on stdin")
-		}
-		line = l
-	}
-	v := strings.TrimPrefix(strings.TrimSpace(line), "session=")
-	if v == "" || strings.ContainsAny(v, " \t;") {
-		return "", errors.New("that does not look like a session cookie value")
-	}
-	return v, nil
-}

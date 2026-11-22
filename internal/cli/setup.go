@@ -123,6 +123,16 @@ type asker struct {
 	off bool
 }
 
+// askThen is ask, then (interactive only) a line saying what the answer
+// does.
+func (q asker) askThen(prompt, def string, valid func(string) error, says func(string) string) (string, error) {
+	v, err := q.ask(prompt, def, valid)
+	if err == nil && says != nil && !q.off && q.c.Ask != nil {
+		q.c.Printf("  -> %s\n", says(v))
+	}
+	return v, err
+}
+
 func (q asker) ask(prompt, def string, valid func(string) error) (string, error) {
 	if q.off || q.c.Ask == nil {
 		if valid != nil {
@@ -209,16 +219,34 @@ func setup(c *Ctx, o setupOpts) error {
 	}
 
 	// Who is asking: AoC wants automated tools to carry a contact address.
-	if p.Contact, err = q.ask("Contact address (sent to adventofcode.com in the User-Agent)",
-		first(o.contact, p.Contact), required("a contact address")); err != nil {
+	profile := a.Config.ProfilePath()
+	if p.Contact, err = q.askThen("Contact address (email or URL; adventofcode.com asks tools to identify themselves)",
+		first(o.contact, p.Contact), validContact, func(v string) string {
+			return "sent as the contact in the User-Agent of every request to adventofcode.com; stored in " + profile
+		}); err != nil {
 		return err
 	}
-	if p.Level, err = q.ask("Handholding: managed (scaffolded days) | assisted (your commands) | byo (existing contract)",
-		first(o.level, p.Level, config.LevelManaged), oneOf(config.LevelManaged, config.LevelAssisted, config.LevelBYO)); err != nil {
+	if p.Level, err = q.askThen("Handholding: managed (scaffolded days) | assisted (your commands) | byo (existing contract)",
+		first(o.level, p.Level, config.LevelManaged), oneOf(config.LevelManaged, config.LevelAssisted, config.LevelBYO), func(v string) string {
+			switch v {
+			case config.LevelManaged:
+				return "aoc scaffolds each day (a solve stub and a test) and owns the build and test commands"
+			case config.LevelAssisted:
+				return "you give the build, run and test commands; aoc writes them to the repo's aoc.toml"
+			}
+			return "your repo already has an aoc.toml or a Makefile; aoc only reads it"
+		}); err != nil {
 		return err
 	}
 	repoDef := first(o.repo, p.Repo, fmt.Sprintf("~/adventofcode-%d", year))
-	if p.Repo, err = q.ask("Solution repo directory", repoDef, required("a directory")); err != nil {
+	if p.Repo, err = q.askThen("Solution repo directory", repoDef, required("a directory"), func(v string) string {
+		abs, _ := filepath.Abs(a.Config.RepoDir(v, c.home()))
+		state := "will be created"
+		if st, err := os.Stat(abs); err == nil && st.IsDir() {
+			state = "exists"
+		}
+		return abs + " (" + state + "); only code goes there: inputs and puzzle text stay in " + a.DataDir()
+	}); err != nil {
 		return err
 	}
 	repo := a.Config.RepoDir(p.Repo, c.home())
@@ -229,7 +257,9 @@ func setup(c *Ctx, o setupOpts) error {
 	var created []string
 	switch p.Level {
 	case config.LevelManaged:
-		if p.Lang, err = q.ask("Language: go | node", first(o.lang, p.Lang, defaultLang()), oneOf(scaffold.Langs...)); err != nil {
+		if p.Lang, err = q.askThen("Language: go | node", first(o.lang, p.Lang, defaultLang()), oneOf(scaffold.Langs...), func(v string) string {
+			return "days are scaffolded from the " + v + " templates (aoc new DAY), in " + first(o.layout, p.Layout, config.DefaultLayout)
+		}); err != nil {
 			return err
 		}
 		if p.Layout = first(o.layout, p.Layout, config.DefaultLayout); scaffold.CheckLayout(p.Layout) != nil {
@@ -286,7 +316,7 @@ func setup(c *Ctx, o setupOpts) error {
 	}
 
 	// Session cookie: optional here; without it nothing is fetched yet.
-	cookie, err := setupCookie(c, a, o, q)
+	cookie, freshCookie, err := setupCookie(c, a, o, q)
 	if err != nil {
 		return err
 	}
@@ -298,6 +328,19 @@ func setup(c *Ctx, o setupOpts) error {
 		return err
 	}
 	a.Config.Profile = p // later steps (the gateway) use the new profile
+	if freshCookie && c.Ask != nil && !q.off && a.BaseURL == "" {
+		ans, err := c.Ask(fmt.Sprintf("Check the cookie now? One request to adventofcode.com, for your %d day 1 input [Y/n]: ", year-1), false)
+		if err != nil {
+			return err
+		}
+		if a := strings.ToLower(strings.TrimSpace(ans)); a == "" || a == "y" || a == "yes" {
+			if err := checkCookie(c, c.app, year); err != nil {
+				fmt.Fprintf(c.Stderr, "  -> %v\n", err)
+			}
+		} else {
+			c.Printf("  -> not checked; `aoc cookie check` does it later\n")
+		}
+	}
 	c.Printf("\nprofile: %s\n", a.Config.ProfilePath())
 	switch {
 	case len(created) > 0:
@@ -352,40 +395,53 @@ func setup(c *Ctx, o setupOpts) error {
 }
 
 // setupCookie stores a cookie from -cookie-file or a hidden prompt and
-// reports whether one is stored afterwards.
-func setupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (bool, error) {
-	_, err := a.Secrets.Get(secrets.SessionCookie)
-	stored := err == nil
+// reports whether one is stored afterwards, and whether it is new.
+func setupCookie(c *Ctx, a *app.App, o setupOpts, q asker) (stored, fresh bool, err error) {
+	_, gerr := a.Secrets.Get(secrets.SessionCookie)
+	stored = gerr == nil
 	var v string
 	switch {
 	case o.cookieFile != "":
 		b, err := os.ReadFile(o.cookieFile)
 		if err != nil {
-			return stored, err
+			return stored, false, err
 		}
-		v = strings.TrimPrefix(strings.TrimSpace(string(b)), "session=")
+		if v, err = ExtractCookie(string(b)); err != nil {
+			return stored, false, fmt.Errorf("%s: %w", o.cookieFile, err)
+		}
 	case c.Ask != nil && !q.off:
-		hint := "Enter to skip"
+		hint := "hidden; Enter skips: without it nothing is fetched yet"
 		if stored {
-			hint = "Enter keeps the stored one"
+			hint = "hidden; Enter keeps the one stored"
 		}
-		line, err := c.Ask("Session cookie from adventofcode.com (hidden; "+hint+"): ", true)
-		if err != nil {
-			return stored, err
+		if v, err = askCookie(c, a, hint); err != nil {
+			return stored, false, err
 		}
-		v = strings.TrimPrefix(line, "session=")
 	}
 	if v == "" {
-		return stored, nil
+		if stored && c.Ask != nil && !q.off {
+			c.Printf("  -> kept the stored cookie\n")
+		}
+		return stored, false, nil
 	}
-	if strings.ContainsAny(v, " \t;") {
-		return stored, errors.New("that does not look like a session cookie value")
+	if err := storeCookie(c, a, v); err != nil {
+		return stored, false, err
 	}
-	if err := a.Secrets.Set(secrets.SessionCookie, v); err != nil {
-		return stored, err
+	return true, true, nil
+}
+
+// validContact accepts an email address or a URL.
+func validContact(v string) error {
+	v = strings.TrimSpace(v)
+	switch {
+	case v == "":
+		return errors.New("a contact address is required: adventofcode.com asks automated tools for one")
+	case strings.Contains(v, "@") && !strings.ContainsAny(v, " \t"):
+		return nil
+	case strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://"):
+		return nil
 	}
-	c.Printf("cookie:  stored in %s\n", a.Config.SecretsDir())
-	return true, a.Cache().ClearAuth()
+	return errors.New("give an email address or a URL (https://...)")
 }
 
 func defaultLang() string {
