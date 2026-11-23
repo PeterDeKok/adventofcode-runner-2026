@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { YearOverviewPanel, YearStrip } from "./overview";
 import { parseDash, scope, type DashCtx } from "./dashcmd";
-import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
+import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar, CommandRef } from "./CommandBar";
-import { pad2, quote, unlockText, clock, elapsed } from "./format";
+import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { nextAnswer, splitRuns, watchToast } from "./watchfold";
 import { earlyBanner, showChecklist } from "./unlockplan";
+import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
 import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
@@ -438,14 +439,50 @@ export function App(props: { token: string }) {
     }
   }, [api, curSol, loadDay]);
 
+  // The preview of the answer in the submit box, for its warnings: the day
+  // view has the default answer's; any other (typed) is asked for shortly
+  // after the typing stops. An acknowledgement covers one answer and its
+  // warnings, and is dropped as soon as the answer changes.
+  const answerFrom = answerRun(partView, answer);
+  const pvKey = previewKey(curPart, answer, answerFrom);
+  const [typedPreview, setTypedPreview] = useState<{ key: string; pv: Preview } | null>(null);
+  const [acked, setAcked] = useState<string | null>(null);
+  const answerPreview: Preview | null = partView?.preview && answer === partView.default_answer
+    ? partView.preview
+    : typedPreview?.key === pvKey ? typedPreview.pv : null;
+  useEffect(() => { setAcked(null); }, [pvKey]);
+  useEffect(() => {
+    if (!view || view.locked || answerPreview || !answer.trim() || partView?.accepted) return;
+    const d = view.day;
+    const t = setTimeout(() => {
+      api.preview(d, curPart, answer.trim(), answerFrom).then((pv) => setTypedPreview({ key: pvKey, pv }), () => { /* the command still checks */ });
+    }, 150);
+    return () => clearTimeout(t);
+  }, [answer, answerFrom, answerPreview, api, curPart, partView?.accepted, pvKey, view]);
+
   // Whether the answer being submitted comes from code that changed since
   // (the confirmation says so).
   const staleSubmit = useRef(false);
-  const submit = useCallback(() => {
+  // s, enter and the button: with warnings, the first press acknowledges
+  // them ("⚠ submit anyway"); after that, and without warnings, it is
+  // today's submit with its confirmation.
+  const submit = useCallback(async () => {
     if (!view || !answer.trim()) return;
+    let pv = answerPreview;
+    if (!pv) {
+      try {
+        pv = await api.preview(view.day, curPart, answer.trim(), answerFrom);
+        setTypedPreview({ key: pvKey, pv });
+      } catch { /* no preview: the command asks about any warning itself */ }
+    }
+    if (pv && submitStep(pvKey, pv, acked) === "ack") {
+      // Shown just now (wait) or acknowledged by this press.
+      if (answerPreview) setAcked(ackKey(pvKey, pv));
+      return;
+    }
     staleSubmit.current = !!partView?.stale && answer === partView.default_answer;
-    void runCommand(`submit ${view.day} -p ${curPart} ${quote(answer.trim())}`);
-  }, [answer, curPart, partView, runCommand, view]);
+    void runCommand(submitLine(view.day, curPart, answer, answerFrom, pv));
+  }, [acked, answer, answerFrom, answerPreview, api, curPart, partView, pvKey, runCommand, view]);
 
   // w: the day's watcher on (this part and solution) or off.
   const toggleWatch = useCallback(async (samplesOnly?: boolean) => {
@@ -533,7 +570,7 @@ export function App(props: { token: string }) {
           setSolution(all[(all.indexOf(curSol) + 1) % all.length]);
           break;
         }
-        case "submit": if (!locked) submit(); break;
+        case "submit": if (!locked) void submit(); break;
         case "confirm": {
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
           if (s) {
@@ -625,7 +662,7 @@ export function App(props: { token: string }) {
               ) : (
                 <>
                   <DaySummary view={view} />
-                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={submit} busy={busy} now={now} />}
+                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={() => void submit()} busy={busy} now={now} preview={answerPreview} pvKey={pvKey} acked={acked} />}
                 </>
               )}
               <Keys locked={view.locked} />

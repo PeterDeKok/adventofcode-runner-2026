@@ -289,3 +289,71 @@ func TestExtractCookie(t *testing.T) {
 		}
 	}
 }
+
+// Submit warnings: one more question before the usual one, only when there
+// is a warning; -ack skips the question for warnings already acknowledged
+// (the dashboard's "submit anyway"), never for others.
+func TestSubmitWarningsAskFirst(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 2).Add(time.Minute))
+	repo, _ := filepath.Abs(filepath.Join("..", "..", "examples", "go-toml"))
+	if _, _, code := h.run("fetch", "2"); code != 0 {
+		t.Fatal("fetch")
+	}
+	if out, e, code := h.run("run", "2", "-repo", repo); code != 0 {
+		t.Fatalf("run: %s %s", out, e)
+	}
+	submit := func(answers func(string) bool, args ...string) (string, []string, int) {
+		var asked []string
+		var o bytes.Buffer
+		code := Run(context.Background(), Env{
+			Stdout: &o, Stderr: &o, Getenv: func(k string) string { return h.env[k] },
+			Confirm: func(p string) (bool, error) { asked = append(asked, p); return answers(p), nil },
+		}, append([]string{"submit"}, args...))
+		return o.String(), asked, code
+	}
+	no := func(string) bool { return false }
+
+	// The run's own answer, clean: exactly today's single question.
+	out, asked, code := submit(no, "2")
+	if code != 0 || len(asked) != 1 || !strings.HasPrefix(asked[0], "Submit ") || strings.Contains(out, "⚠") {
+		t.Fatalf("no warnings: %d %q\n%s", code, asked, out)
+	}
+	// Typed, and not what the code says: the warning is printed and asked
+	// about first; declining it ends there.
+	out, asked, code = submit(no, "2", "0")
+	if code != 0 || len(asked) != 1 || !strings.Contains(asked[0], "1 warning above: submit anyway?") ||
+		!strings.Contains(out, "⚠ typed by hand: run #") || !strings.Contains(out, "hint: the answer is 0") || !strings.Contains(out, "not submitted") {
+		t.Fatalf("typed: %d %q\n%s", code, asked, out)
+	}
+	// Acknowledged, then the usual question as it always was.
+	_, asked, _ = submit(func(p string) bool { return strings.HasPrefix(p, "⚠") }, "2", "0")
+	if len(asked) != 2 || asked[1] != `Submit "0" for 2026 day 2 part 1?` {
+		t.Fatalf("after the acknowledgement: %q", asked)
+	}
+	// Acknowledged elsewhere: only the usual question; another code does not count.
+	if _, asked, _ = submit(no, "2", "-ack", "typed_differs", "0"); len(asked) != 1 || !strings.HasPrefix(asked[0], "Submit ") {
+		t.Fatalf("-ack: %q", asked)
+	}
+	if _, asked, _ = submit(no, "2", "-ack", "sample_answer", "0"); len(asked) != 1 || !strings.HasPrefix(asked[0], "⚠") {
+		t.Fatalf("-ack of another warning: %q", asked)
+	}
+	// A negative answer after "--" (as the dashboard sends it): a hint.
+	if out, _, _ = submit(no, "2", "--", "-12"); !strings.Contains(out, "hint: the answer is negative") {
+		t.Fatalf("negative:\n%s", out)
+	}
+	// -run names the source: its answer, and no typed warning.
+	b, _ := os.ReadFile(filepath.Join(h.env["AOC_DATA_DIR"], "runs", "2026", "d02.jsonl"))
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	id := regexp.MustCompile(`"id":"([^"]+)"`).FindStringSubmatch(lines[len(lines)-1])[1]
+	if out, asked, _ = submit(no, "2", "-run", id); len(asked) != 1 || !strings.HasPrefix(asked[0], "Submit ") {
+		t.Fatalf("-run: %q\n%s", asked, out)
+	}
+	if _, e, code := h.run("submit", "2", "-run", "nosuchrun"); code != 1 || !strings.Contains(e, "no run") {
+		t.Fatalf("-run unknown: %d %s", code, e)
+	}
+	for _, q := range h.srv.Requests() {
+		if q.Method == "POST" {
+			t.Fatal("a declined submit reached the server")
+		}
+	}
+}

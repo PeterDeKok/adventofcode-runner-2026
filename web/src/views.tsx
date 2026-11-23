@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow } from "./unlockplan";
+import { submitButton } from "./submitflow";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
@@ -503,6 +504,8 @@ function PartLine({ p }: { p: Part }) {
 
 export function SubmitCard(props: {
   part: Part; answer: string; onAnswer: (a: string) => void; onSubmit: () => void; busy: boolean; now: number;
+  /** The answer's preview (null until it is in), what it is keyed by, and the acknowledgement given. */
+  preview: Preview | null; pvKey: string; acked: string | null;
 }) {
   const { part } = props;
   const pv = part.preview;
@@ -517,6 +520,11 @@ export function SubmitCard(props: {
     );
   }
   const wrong = pv?.wrong ?? [];
+  // The typed answer's warnings and hints; a refused one has none.
+  const cur = props.preview;
+  const warnings = cur && !cur.refusal ? cur.warnings ?? [] : [];
+  const hints = cur && !cur.refusal ? cur.hints ?? [] : [];
+  const btn = submitButton(props.pvKey, props.preview, props.acked);
   return (
     <section className="card">
       <div className="title"><span>-- submit part {part.part} --</span><kbd>s</kbd></div>
@@ -525,9 +533,15 @@ export function SubmitCard(props: {
         : props.answer.trim() !== "" && part.default_answer !== undefined && props.answer !== part.default_answer ? " (as typed)" : ""}</label>
       <form className="field" onSubmit={(e) => { e.preventDefault(); props.onSubmit(); }}>
         <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
-        <button className="primary" disabled={props.busy || props.answer.trim() === ""}>[Submit]</button>
+        <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={props.busy || props.answer.trim() === ""}>{btn.label}</button>
       </form>
-      <div className="hint">asks to confirm · {cooldown}</div>
+      {warnings.length > 0 && (
+        <ul className="submit-warnings" role="status" aria-label="warnings">
+          {warnings.map((w) => <li key={w.code} className="warn">⚠ {w.text}</li>)}
+        </ul>
+      )}
+      {hints.map((h) => <div key={h.code} className="hint">hint: {h.text}</div>)}
+      <div className="hint">{btn.note} · {cooldown}</div>
       {wrong.length > 0 && <div className="hint">wrong before: {wrong.map((w) => w.answer + (w.hint ? ` (${w.hint === "someone_else" ? "right for someone else" : w.hint.replace("_", " ")})` : "")).join(", ")}</div>}
       {pv?.bounds && <div className="hint">AoC said: answer {pv.bounds}</div>}
     </section>

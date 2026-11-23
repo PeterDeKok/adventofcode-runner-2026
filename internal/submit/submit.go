@@ -16,6 +16,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
@@ -25,6 +26,11 @@ type Submitter struct {
 	Submissions submissions.Log
 	Inputs      inputs.Store
 	Clock       clock.Clock
+	// Runs and CodeHash feed the warnings: where an answer came from, and
+	// whether the code changed since. Without them those warnings are not
+	// given (the refusals do not need them).
+	Runs     runs.Log
+	CodeHash func(year, day int) string // the day's code as it is now ("" unknown)
 	// AfterAccept, if set, runs after an accepted answer was recorded (the
 	// watcher re-fetches the story so part 2 appears).
 	AfterAccept func(ctx context.Context, year, day, part int)
@@ -41,16 +47,49 @@ type Preview struct {
 	Bounds        string               `json:"bounds,omitempty"` // e.g. "> 120 and < 300", from AoC's too high/low hints
 	// Refusal is set when the tool will not submit; the reason is shown.
 	Refusal string `json:"refusal,omitempty"`
+	// RunID is the run the answer came from ("": typed by hand, or a run
+	// that printed something else). RunSeq is its #N within the day.
+	RunID  string `json:"run_id,omitempty"`
+	RunSeq int    `json:"run_seq,omitempty"`
+	// Warnings need one more acknowledgement before the usual confirmation;
+	// hints are only shown. Neither is given for a refused answer.
+	Warnings []Warning `json:"warnings,omitempty"`
+	Hints    []Warning `json:"hints,omitempty"`
 }
 
 // CanSubmit reports whether Submit would send the answer.
 func (p Preview) CanSubmit() bool { return p.Refusal == "" }
 
-// Preview checks an answer against everything known locally.
-func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error) {
+// Preview checks an answer against everything known locally. runID is the
+// run the answer was taken from, "" when it was typed: the warnings differ.
+func (s *Submitter) Preview(year, day, part int, answer, runID string) (Preview, error) {
 	p := Preview{Year: year, Day: day, Part: part, Answer: strings.TrimSpace(answer)}
 	if part != 1 && part != 2 {
 		return p, errors.New("part must be 1 or 2")
+	}
+	var all []runs.Record
+	if s.Runs.Root != "" {
+		all, _, _ = s.Runs.Read(year, day)
+	}
+	var src source
+	if runID != "" {
+		found := false
+		for i := range all {
+			if all[i].ID != runID {
+				continue
+			}
+			found = true
+			// A run counts as the source only of what it printed, for this
+			// part, on your input; anything else was typed.
+			if r := all[i]; r.Personal && r.Part == part && r.Answer == p.Answer {
+				src = source{run: &all[i], seq: i + 1}
+				p.RunID, p.RunSeq = r.ID, i+1
+			}
+			break
+		}
+		if !found {
+			return p, fmt.Errorf("no run %q for %d day %d", runID, year, day)
+		}
 	}
 	recs, _, err := s.Submissions.Read(year)
 	if err != nil {
@@ -89,6 +128,9 @@ func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error)
 		p.Refusal = fmt.Sprintf("%q is known to be wrong: AoC said the answer is %s", p.Answer, p.Bounds)
 	case !p.CooldownUntil.IsZero():
 		p.Refusal = fmt.Sprintf("wrong-answer cooldown: wait %s (until %s)", p.CooldownUntil.Sub(now).Round(time.Second), p.CooldownUntil.Local().Format("15:04:05"))
+	}
+	if p.Refusal == "" {
+		s.warn(&p, recs, all, src)
 	}
 	return p, nil
 }
@@ -163,15 +205,23 @@ func (k Known) Refuses(answer string) string {
 // ErrRefused wraps a preview refusal.
 var ErrRefused = errors.New("submission refused")
 
-// Submit sends a previewed answer. The caller must have shown the preview and
-// obtained the user's confirmation; the checks are repeated here.
+// ErrNewWarning: a warning appeared after the user acknowledged the
+// preview's (the code was saved while the question was open, say).
+var ErrNewWarning = errors.New("a new warning since the preview")
+
+// Submit sends a previewed answer. The caller must have shown the preview,
+// had its warnings acknowledged, and obtained the user's confirmation; the
+// checks are repeated here, and a warning the preview did not have stops it.
 func (s *Submitter) Submit(ctx context.Context, confirmed Preview) (submissions.Record, error) {
-	p, err := s.Preview(confirmed.Year, confirmed.Day, confirmed.Part, confirmed.Answer)
+	p, err := s.Preview(confirmed.Year, confirmed.Day, confirmed.Part, confirmed.Answer, confirmed.RunID)
 	if err != nil {
 		return submissions.Record{}, err
 	}
 	if !p.CanSubmit() {
 		return submissions.Record{}, fmt.Errorf("%w: %s", ErrRefused, p.Refusal)
+	}
+	if fresh := unacknowledged(p.Warnings, confirmed.Warnings); len(fresh) > 0 {
+		return submissions.Record{}, fmt.Errorf("%w: %s; nothing was sent", ErrNewWarning, fresh[0].Text)
 	}
 	resp, err := s.Gateway.Submit(ctx, p.Year, p.Day, p.Part, p.Answer)
 	if err != nil {

@@ -78,13 +78,18 @@ export interface Submission {
   outcome: "accepted" | "wrong" | "too_soon" | "wrong_level" | "unknown";
   hint?: string; wait_secs?: number; at: string; response?: string;
 }
+/** A reason to doubt an answer (internal/submit Warning): warnings need one
+ * acknowledgement before the usual confirmation, hints are only shown. */
+export interface Warning { code: string; text: string }
 export interface Preview {
   year: number; day: number; part: number; answer: string; cooldown_until: string;
   wrong: Submission[] | null; bounds?: string; refusal?: string;
+  run_id?: string; run_seq?: number; // the run the answer came from (absent: typed)
+  warnings?: Warning[]; hints?: Warning[];
 }
 export interface Part {
   part: number; accepted?: string; best_wall_ns?: number; latest?: Run;
-  default_answer?: string; from_run?: number; preview?: Preview; wrong_count: number;
+  default_answer?: string; from_run?: number; from_run_id?: string; preview?: Preview; wrong_count: number;
   from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, number>;
 }
@@ -235,6 +240,13 @@ export class Api {
   state(): Promise<State> { return this.call(`/api/state${this.q()}`); }
   yearOverview(): Promise<YearOverview> { return this.call(`/api/year${this.q()}`); }
   day(day: number): Promise<DayView> { return this.call(`/api/day/${day}${this.q()}`); }
+  /** The submit box's preview of an answer; run: the run it was taken from (absent: typed). */
+  preview(day: number, part: number, answer: string, run?: string): Promise<Preview> {
+    const q = new URLSearchParams({ part: String(part), answer });
+    if (run) q.set("run", run);
+    if (this.year) q.set("year", String(this.year));
+    return this.call(`/api/day/${day}/preview?${q}`);
+  }
   runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
   }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 	"io"
@@ -300,6 +301,9 @@ type partView struct {
 	Latest        *runView `json:"latest,omitempty"`
 	DefaultAnswer string   `json:"default_answer,omitempty"`
 	FromRun       int      `json:"from_run,omitempty"`
+	// FromRunID is that run's id: the submit box passes it to the preview
+	// and to `aoc submit -run`, so the warnings know the answer's source.
+	FromRunID string `json:"from_run_id,omitempty"`
 	// FromWatch: the default answer comes from a watch run. Stale: from
 	// code that changed since (no run of the current code has an answer:
 	// it fails, or has not run yet).
@@ -468,7 +472,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if from := defaultAnswer(views, p, v.CodeHash); from != nil {
-			pv.DefaultAnswer, pv.FromRun, pv.FromWatch = from.Answer, from.Seq, from.Trigger == runs.TriggerWatch
+			pv.DefaultAnswer, pv.FromRun, pv.FromRunID, pv.FromWatch = from.Answer, from.Seq, from.ID, from.Trigger == runs.TriggerWatch
 			pv.Stale = v.CodeHash != "" && from.Code != "" && from.Code != v.CodeHash
 		}
 		for _, sr := range v.Submissions {
@@ -477,13 +481,47 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if sub != nil {
-			if prev, err := sub.Preview(year, day, p, pv.DefaultAnswer); err == nil {
+			if prev, err := sub.Preview(year, day, p, pv.DefaultAnswer, pv.FromRunID); err == nil {
 				pv.Preview = &prev
 			}
 		}
 		v.Parts = append(v.Parts, pv)
 	}
 	writeJSON(w, v)
+}
+
+// handlePreview is the submit box's preview of an answer it was not given
+// with the day view (typed, or another run's): refusal, warnings, hints.
+// GET ?part=P&answer=A[&run=ID]; run is the id of the run the answer was
+// taken from, absent when typed.
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	a := s.App
+	year := s.year(r)
+	day, err := strconv.Atoi(r.PathValue("day"))
+	if err == nil {
+		err = a.Calendar.Check(year, day)
+	}
+	if err != nil {
+		apiError(w, http.StatusNotFound, err)
+		return
+	}
+	if !calendar.Unlocked(year, day, a.Clock.Now()) {
+		apiError(w, http.StatusConflict, fmt.Errorf("day %d is not unlocked", day))
+		return
+	}
+	q := r.URL.Query()
+	part, _ := strconv.Atoi(q.Get("part"))
+	sub, err := a.Submitter()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	pv, err := sub.Preview(year, day, part, q.Get("answer"), q.Get("run"))
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, pv)
 }
 
 // defaultAnswer is the run the submit box takes its answer from: the

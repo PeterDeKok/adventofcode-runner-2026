@@ -132,11 +132,13 @@ func TestDaemonRunsCLICommands(t *testing.T) {
 	}
 
 	// A forwarded submit asks here while the daemon waits; no submits nothing.
+	// The typed answer differs from the run's, so the warning's question
+	// comes first (answered yes), then the usual one.
 	var out bytes.Buffer
-	asked := ""
+	var asked []string
 	code := cli.Run(context.Background(), cli.Env{Stdout: &out, Stderr: &out, Getenv: func(k string) string { return cliEnv[k] },
-		Confirm: func(p string) (bool, error) { asked = p; return false, nil }}, []string{"submit", "2", "-p", "1", "777"})
-	if code != 0 || !strings.Contains(asked, `Submit "777"`) || !strings.Contains(out.String(), "not submitted") {
+		Confirm: func(p string) (bool, error) { asked = append(asked, p); return strings.HasPrefix(p, "⚠"), nil }}, []string{"submit", "2", "-p", "1", "777"})
+	if code != 0 || len(asked) != 2 || !strings.Contains(asked[0], "submit anyway") || !strings.Contains(asked[1], `Submit "777"`) || !strings.Contains(out.String(), "not submitted") {
 		t.Fatalf("forwarded submit: %d asked %q: %s", code, asked, out.String())
 	}
 	for _, q := range fake.Requests() {

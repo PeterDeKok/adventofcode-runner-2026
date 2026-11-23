@@ -17,10 +17,12 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runner"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
@@ -250,6 +252,7 @@ func (a *App) Submitter() (*submit.Submitter, error) {
 	}
 	return &submit.Submitter{
 		Gateway: gw, Submissions: a.Submissions, Inputs: a.Inputs, Clock: a.Clock,
+		Runs: a.Runs, CodeHash: a.DayCodeHash,
 		AfterAccept: func(ctx context.Context, year, day, part int) {
 			w, err := a.Watcher(year)
 			if err != nil {
@@ -260,6 +263,24 @@ func (a *App) Submitter() (*submit.Submitter, error) {
 			}
 		},
 	}, nil
+}
+
+// DayCodeHash is the hash of a day's code as it is now in the year's
+// configured repo, as the dashboard's day view computes it: "" without a
+// contract, or (managed profiles) before the day's directory exists. The
+// submit warnings compare the run an answer came from with it.
+func (a *App) DayCodeHash(year, day int) string {
+	home, _ := os.UserHomeDir()
+	c, err := contract.Find(a.Config.RepoFor(year, "", home))
+	if err != nil {
+		return ""
+	}
+	if p := a.Config.Profile; p.Level == "" || p.Level == config.LevelManaged {
+		if _, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(p.DayDir(day)))); err != nil {
+			return ""
+		}
+	}
+	return repofiles.ContractDayHash(c, day)
 }
 
 // Watcher builds the unlock watcher for a year.

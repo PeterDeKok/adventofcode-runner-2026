@@ -20,6 +20,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 )
 
 type rig struct {
@@ -420,5 +421,43 @@ func TestOnDemandFetchAndGatewayStatus(t *testing.T) {
 	r.api("GET", "/api/gateway", nil, &gs)
 	if gs.Status.LastRequest.IsZero() || gs.FetchQueue != 0 {
 		t.Fatalf("gateway: %+v", gs)
+	}
+}
+
+// The submit box's preview: the day view's default answer carries the id of
+// the run it came from, and GET /api/day/N/preview judges any other answer
+// (typed, or another run's) with the same warnings and hints as the CLI.
+func TestSubmitPreviewWarnings(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 2).Add(time.Hour))
+	for _, line := range []string{"fetch 2", "run 2 -p 1"} {
+		var resp commandResponse
+		r.api("POST", "/api/command", map[string]string{"line": line}, &resp)
+		if resp.Code != 0 {
+			t.Fatalf("%s: %+v", line, resp)
+		}
+	}
+	var dv dayView
+	r.api("GET", "/api/day/2", nil, &dv)
+	pv := dv.Parts[0]
+	if pv.FromRunID == "" || pv.Preview == nil || pv.Preview.RunID != pv.FromRunID || len(pv.Preview.Warnings) != 0 {
+		t.Fatalf("default answer: %+v %+v", pv, pv.Preview)
+	}
+	var p submit.Preview
+	r.api("GET", "/api/day/2/preview?part=1&answer="+pv.DefaultAnswer+"&run="+pv.FromRunID, nil, &p)
+	if p.RunID != pv.FromRunID || len(p.Warnings) != 0 || !p.CanSubmit() {
+		t.Fatalf("from the run: %+v", p)
+	}
+	r.api("GET", "/api/day/2/preview?part=1&answer=0", nil, &p)
+	if len(p.Warnings) != 1 || p.Warnings[0].Code != submit.WarnTyped || len(p.Hints) != 1 || p.Hints[0].Code != submit.HintZero {
+		t.Fatalf("typed: %+v", p)
+	}
+	for path, want := range map[string]int{
+		"/api/day/2/preview?part=1&answer=1&run=nosuchrun": http.StatusBadRequest,
+		"/api/day/2/preview?part=3&answer=1":               http.StatusBadRequest,
+		"/api/day/9/preview?part=1&answer=1":               http.StatusConflict,
+	} {
+		if w := r.do("GET", path, "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, nil); w.Code != want {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
 	}
 }

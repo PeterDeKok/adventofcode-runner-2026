@@ -54,7 +54,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) submit(t *testing.T, answer string) (submissions.Record, error) {
 	t.Helper()
-	p, err := r.s.Preview(2026, 2, 1, answer)
+	p, err := r.s.Preview(2026, 2, 1, answer, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestSubmissionRoundTrip(t *testing.T) {
 	r.clk.Advance(61 * time.Second)
 	// The same wrong answer, or one below a "too low" answer, is refused.
 	for _, a := range []string{"1", "0"} {
-		p, _ := r.s.Preview(2026, 2, 1, a)
+		p, _ := r.s.Preview(2026, 2, 1, a, "")
 		if p.CanSubmit() {
 			t.Fatalf("%s should be refused: %+v", a, p)
 		}
@@ -85,7 +85,7 @@ func TestSubmissionRoundTrip(t *testing.T) {
 	if len(r.srv.Requests()) != before {
 		t.Fatal("refused submissions reached the server")
 	}
-	p, _ := r.s.Preview(2026, 2, 1, r.right)
+	p, _ := r.s.Preview(2026, 2, 1, r.right, "")
 	if !p.CanSubmit() || len(p.Wrong) != 1 || p.Bounds != "> 1" {
 		t.Fatalf("preview %+v", p)
 	}
@@ -101,7 +101,7 @@ func TestSubmissionRoundTrip(t *testing.T) {
 	if puzzle.Parse(page.BodyBytes).Parts() != 2 {
 		t.Fatal("part 2 story not fetched after acceptance")
 	}
-	if p, _ := r.s.Preview(2026, 2, 1, "5"); p.CanSubmit() || !strings.Contains(p.Refusal, "already solved") {
+	if p, _ := r.s.Preview(2026, 2, 1, "5", ""); p.CanSubmit() || !strings.Contains(p.Refusal, "already solved") {
 		t.Fatalf("resubmitting a solved part: %+v", p)
 	}
 }

@@ -150,6 +150,8 @@ table.runs tr.details td { color: var(--muted); font-size: 13px; border-top: non
 }
 .primary { background: none; color: var(--green); border: 1px solid var(--green); padding: 10px 14px; min-height: 44px; }
 .primary:disabled { color: var(--dim); border-color: var(--line-2); cursor: not-allowed; }
+.primary.warn-btn { color: var(--amber); border-color: var(--amber); }
+.submit-warnings { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; display: grid; gap: 4px; }
 .hint { margin-top: 10px; font-size: 13px; color: var(--muted); }
 
 /* locked */

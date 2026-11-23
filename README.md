@@ -162,7 +162,7 @@ aoc new 3                # scaffold day 3 from the templates (managed; never ove
 aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc runs 3               # run history with verdicts and metrics
-aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first
+aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
 aoc update               # install the latest release now (release binaries)
 aoc version
 ```
@@ -351,6 +351,43 @@ in amber, and the confirmation says so. An answer you typed is never
 replaced. Runs whose answer AoC already ruled out are marked in the run
 list: "known wrong" (submitted before) or "out of bounds" (outside its too
 high / too low hints).
+
+### Before submitting: refusals, warnings, hints
+
+`aoc submit` and the submit box check an answer against what is known
+locally before anything is sent. **Refusals** stop it: the part is already
+solved, the answer is empty or spans lines, it was submitted before and was
+wrong, it is outside AoC's too high / too low bounds, or the wrong-answer
+cooldown is running. **Warnings** do not stop it, but ask for one more press
+first:
+
+- `same_as_part1`: a part 2 answer equals your accepted part 1 answer;
+- `sample_answer`: it equals one of the day's sample answers for the part
+  (the expected one, or what a run printed for a sample);
+- `code_changed`: the run it came from ran code that changed since;
+- `unclean_run`: that run failed or timed out, or the samples of its code
+  (same code hash, same solution) were wrong, failing or not run;
+- `typed_differs`: you typed it, and the latest run of the current code
+  printed something else.
+
+**Hints** are only shown: the answer is 0 or negative, or it is text where
+this year's other accepted answers are numbers (or the reverse).
+
+Where the answer came from matters: `aoc submit 3` takes your latest run's
+answer and knows that run; `aoc submit 3 -run ID` names a run (and takes its
+answer if none is given); an answer on the command line without `-run` is
+typed. With warnings, `aoc submit` prints them and asks `⚠ N warnings above:
+submit anyway?` before its usual `Submit "…"?` question, which is unchanged.
+
+On the dashboard the submit box lists the warnings and hints for whatever it
+holds (the default answer's come with the day, a typed one's are asked for as
+you stop typing). With warnings the button reads **⚠ submit anyway**: the
+first press (`s`, enter or a click) acknowledges them, the next one is
+today's submit with its usual confirmation. Changing the answer drops the
+acknowledgement. The dashboard passes the acknowledged warnings on
+(`aoc submit -ack CODES`); one that appears in between, say because you
+saved the code, is asked about again, and one that appears after the last
+question stops the submission without sending anything.
 
 ## Benchmark-grade runs in VMs
 
@@ -556,7 +593,7 @@ skip without it; never commit real pages.
 | `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
 | `internal/watch` | re-run on save: inotify or polling, debounce, cancelling stale runs, idle stop |
 | `internal/repofiles` | which files are code (what a VM gets) and the per-day code hash runs record |
-| `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal |
+| `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal, warnings and hints |
 | `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |
 | `internal/cli` | the command grammar, shared with the dashboard's command bar |

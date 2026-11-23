@@ -142,14 +142,16 @@ func init() {
 	register(&Command{
 		Name:    "submit",
 		Daemon:  true,
-		Summary: "submit an answer (default: your latest run's) after showing cooldown and known-wrong answers",
-		Usage:   "[-year Y] [-part P] [-s NAME] DAY [ANSWER]",
+		Summary: "submit an answer (default: your latest run's) after showing cooldown, known-wrong answers and warnings",
+		Usage:   "[-year Y] [-part P] [-s NAME] [-run ID] DAY [ANSWER]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
 			fs.IntVar(part, "p", 0, "short for -part")
 			sol := fs.String("solution", "", "take the answer from this solution's latest run (default: any solution's)")
 			fs.StringVar(sol, "s", "", "short for -solution")
+			runID := fs.String("run", "", "the run (id) the answer comes from; without ANSWER, that run's answer")
+			ack := fs.String("ack", "", "warning codes already acknowledged elsewhere, comma-separated (the dashboard's \"submit anyway\")")
 			return func(args []string) error {
 				year, d, rest, err := c.dayArg(*day, args)
 				if err != nil {
@@ -160,9 +162,17 @@ func init() {
 				if err != nil {
 					return err
 				}
-				answer := strings.Join(rest, " ")
-				if answer == "" {
-					if answer, err = latestAnswer(a.Runs, year, d, p, *sol); err != nil {
+				// Where the answer came from decides the warnings: a run's
+				// (its code may have changed since, its samples may have
+				// failed) or typed (the current code may say otherwise).
+				answer, from := strings.Join(rest, " "), *runID
+				switch {
+				case answer == "" && from != "":
+					if answer, err = runAnswer(a.Runs, year, d, from); err != nil {
+						return err
+					}
+				case answer == "":
+					if answer, from, err = latestAnswer(a.Runs, year, d, p, *sol); err != nil {
 						return err
 					}
 				}
@@ -171,13 +181,28 @@ func init() {
 				if err != nil {
 					return err
 				}
-				pv, err := s.Preview(year, d, p, answer)
+				pv, err := s.Preview(year, d, p, answer, from)
 				if err != nil {
 					return err
 				}
 				printPreview(c, pv)
 				if !pv.CanSubmit() {
 					return fmt.Errorf("%w: %s", submit.ErrRefused, pv.Refusal)
+				}
+				// Warnings add one question before the usual one, which
+				// stays as it is.
+				if open := pv.Unacknowledged(splitList(*ack)); len(open) > 0 {
+					if c.Confirm == nil {
+						return errors.New("submitting needs confirmation from a terminal")
+					}
+					ok, err := c.Confirm(fmt.Sprintf("⚠ %d warning%s above: submit anyway?", len(open), plural(len(open))))
+					if err != nil {
+						return err
+					}
+					if !ok {
+						c.Printf("not submitted\n")
+						return nil
+					}
 				}
 				if c.Confirm == nil {
 					return errors.New("submitting needs confirmation from a terminal")
@@ -227,10 +252,12 @@ func (c *Ctx) defaultPart(year, day, part int) (int, error) {
 	return 1, nil
 }
 
-func latestAnswer(l runs.Log, year, day, part int, solution string) (string, error) {
+// latestAnswer is the answer `aoc submit` takes when given none, and the
+// id of the run it comes from.
+func latestAnswer(l runs.Log, year, day, part int, solution string) (string, string, error) {
 	recs, _, err := l.Read(year, day)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if solution == contract.Main {
 		solution = "" // records store main as ""
@@ -241,13 +268,40 @@ func latestAnswer(l runs.Log, year, day, part int, solution string) (string, err
 			continue
 		}
 		if r.Personal && r.Part == part && r.Answer != "" && (r.Verdict == runs.Unverified || r.Verdict == runs.Correct) {
-			return r.Answer, nil
+			return r.Answer, r.ID, nil
 		}
 	}
 	if solution != "" {
-		return "", fmt.Errorf("no run of your input by solution %s for part %d; run `aoc run %d -s %s` or pass the answer", solution, part, day, solution)
+		return "", "", fmt.Errorf("no run of your input by solution %s for part %d; run `aoc run %d -s %s` or pass the answer", solution, part, day, solution)
 	}
-	return "", fmt.Errorf("no run of your input for part %d to take an answer from; run `aoc run %d` or pass the answer", part, day)
+	return "", "", fmt.Errorf("no run of your input for part %d to take an answer from; run `aoc run %d` or pass the answer", part, day)
+}
+
+// runAnswer is what run id printed (`aoc submit -run ID` without ANSWER).
+func runAnswer(l runs.Log, year, day int, id string) (string, error) {
+	recs, _, err := l.Read(year, day)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range recs {
+		if r.ID == id {
+			if r.Answer == "" {
+				return "", fmt.Errorf("run %s printed no answer", id)
+			}
+			return r.Answer, nil
+		}
+	}
+	return "", fmt.Errorf("no run %q for %d day %d", id, year, day)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // warnDisagreement says when the latest answers of the day's solutions on
@@ -293,6 +347,12 @@ func printPreview(c *Ctx, p submit.Preview) {
 	}
 	if !p.CooldownUntil.IsZero() {
 		c.Printf("  cooldown until %s\n", p.CooldownUntil.Local().Format("15:04:05"))
+	}
+	for _, w := range p.Warnings {
+		c.Printf("  ⚠ %s\n", w.Text)
+	}
+	for _, h := range p.Hints {
+		c.Printf("  hint: %s\n", h.Text)
 	}
 }
 
