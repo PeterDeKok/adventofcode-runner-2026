@@ -24,6 +24,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 	"github.com/PeterDeKok/adventofcode-runner-2026/web"
 )
 
@@ -440,6 +441,10 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	return nil
 }
 
+// reExecGrace is how long the dev VMs get to shut down cleanly before a
+// restart kills them (a run in progress holds its VM until it ends).
+const reExecGrace = 10 * time.Second
+
 // reExec restarts the daemon in place with the current executable, handing
 // over the cookie and the dashboard's token.
 func reExec(s *Server, token string) error {
@@ -468,9 +473,13 @@ func reExec(s *Server, token string) error {
 		}
 		args = append(args, os.Args[i])
 	}
+	// No VM may outlive this image: the new one does not know them, so
+	// each would stay a defunct child once it exits (see vm.StopAll).
+	allowVMs := vm.StopAll(s.App.Close, reExecGrace)
 	os.Remove(controlSocket(s.App))
 	err = syscall.Exec(exe, args, env)
 	// Only reached when the exec failed; until then keep held the pipe open.
+	allowVMs()
 	if keep != nil {
 		keep.Close()
 	}

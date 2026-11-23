@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
@@ -46,6 +45,7 @@ type SessionOptions struct {
 type Session struct {
 	Hello   agent.Hello
 	cmd     *exec.Cmd
+	p       *proc // the QEMU process; nil until it started
 	conn    *agent.Conn
 	sock    net.Conn
 	dir     string
@@ -85,9 +85,12 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{dir: dir, exited: make(chan struct{}), console: filepath.Join(dir, "console.log")}
+	s := &Session{dir: dir, console: filepath.Join(dir, "console.log")}
 	fail := func(err error) (*Session, error) {
-		s.kill()
+		if s.p != nil {
+			s.p.kill()
+			<-s.exited // reaped: a failed boot leaves nothing behind
+		}
 		os.RemoveAll(dir)
 		return nil, err
 	}
@@ -140,10 +143,11 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	s.cmd = exec.Command(bin, args...)
 	s.cmd.Stdout, s.cmd.Stderr = io.Discard, &s.stderr
 	s.cmd.SysProcAttr = procAttr()
-	if err := s.cmd.Start(); err != nil {
+	p, err := procs.start(s.cmd)
+	if err != nil {
 		return fail(fmt.Errorf("starting %s: %w", QEMU, err))
 	}
-	go func() { s.cmd.Wait(); close(s.exited) }()
+	s.p, s.exited = p, p.exited
 
 	accepted := make(chan net.Conn, 1)
 	go func() {
@@ -350,8 +354,4 @@ func (s *Session) Close() error {
 	return nil
 }
 
-func (s *Session) kill() {
-	if s.cmd != nil && s.cmd.Process != nil {
-		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
-	}
-}
+func (s *Session) kill() { s.p.kill() }

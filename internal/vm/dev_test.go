@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -109,4 +110,19 @@ func TestDevVM(t *testing.T) {
 	if len(d.Running()) != 1 {
 		t.Fatal("a second VM was booted")
 	}
+
+	// QEMU dying by itself: the next run boots a new VM, and the dead one
+	// is reaped, not left defunct; so is the new one after Close.
+	dead := d.vms[devKey("go")].sess.p
+	syscall.Kill(dead.cmd.Process.Pid, syscall.SIGKILL)
+	reaped(t, dead)
+	if r := phase("run", "true", ""); r.ExitCode != 0 {
+		t.Fatalf("after QEMU died: %+v", r)
+	}
+	again := d.vms[devKey("go")].sess.p
+	if again == dead {
+		t.Fatal("the dead VM was not replaced")
+	}
+	d.Close()
+	reaped(t, again)
 }

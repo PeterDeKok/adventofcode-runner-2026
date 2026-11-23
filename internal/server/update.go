@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"syscall"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
@@ -152,15 +150,4 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 			s.App.Log.Error("restart failed", "err", err)
 		}
 	}()
-}
-
-// ReExec replaces the process with a fresh copy of the (updated) binary,
-// passing the session token on so the dashboard stays authorised.
-func ReExec(token string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	env := append(os.Environ(), "AOC_SERVE_TOKEN="+token)
-	return syscall.Exec(exe, os.Args, env)
 }
