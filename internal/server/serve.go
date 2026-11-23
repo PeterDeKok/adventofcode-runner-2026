@@ -366,6 +366,10 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	cli.DaemonBenchWait = s.waitBench
 	go s.sched.loop(ctx, 30*time.Second)
 	go s.prewarm(ctx, year)
+	if earlyCodeOn(a.Config.Profile) {
+		s.daycode = s.newCreator(year)
+		go s.daycode.Run(ctx)
+	}
 	go cli.AutoUpdate(ctx, c, a, func() bool {
 		gw, err := a.Gateway()
 		return s.Running() != nil || (err == nil && gw.Busy())

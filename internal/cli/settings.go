@@ -313,6 +313,16 @@ func Fields() []Field {
 			Set:     func(d *Draft, v string) error { d.P.ReadmeStats = v == "yes"; return nil },
 		},
 		{
+			Key: "early_code", CLIOnly: true, Section: "Solutions", Title: "Code before unlock", Kind: KindBool,
+			Help: "Create the day's code before unlock: the daemon does what `aoc new DAY` does 5 minutes before each day's unlock " +
+				"(missing files only, the year's repo too if needed), announced 30 s ahead so the dashboard can skip it. " +
+				"Only on the day itself; nothing is opened. The templates hold nothing from the puzzle.",
+			Show:    func(d *Draft) bool { return d.P.Level == "" || d.P.Level == config.LevelManaged },
+			Options: boolOptions("the day's code is there when the story is", "you start each day yourself (n, aoc new)"),
+			Get:     func(d *Draft) string { return yesNo(d.P.EarlyCode) },
+			Set:     func(d *Draft, v string) error { d.P.EarlyCode = v == "yes"; return nil },
+		},
+		{
 			Key: "store", Section: "Session cookie", Title: "Cookie store", Kind: KindChoice, First: true,
 			Help: "Where aoc keeps your adventofcode.com session cookie.",
 			Options: func(d *Draft) []tui.Option {
@@ -775,8 +785,8 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 				ok("the running daemon read the cookie again")
 			}
 		}
-		if before.Team != p.Team || before.Bench != p.Bench || !reflect.DeepEqual(before.Update, p.Update) {
-			info("restart the daemon to apply team, benchmark or update settings: aoc daemon restart")
+		if before.Team != p.Team || before.Bench != p.Bench || !reflect.DeepEqual(before.Update, p.Update) || before.EarlyCode != p.EarlyCode {
+			info("restart the daemon to apply team, benchmark, update or code-before-unlock settings: aoc daemon restart")
 		}
 	}
 

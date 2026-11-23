@@ -43,7 +43,7 @@ move, `enter` to change, `s` to save, `c` to check the cookie, `q` to quit (it
 asks first if you have unsaved changes). The dashboard has the same list under
 `[Settings]`, except for settings that change which code runs or where your
 credentials go, or write to your repo: the repo, handholding, the language, the build/run/test commands, the stats
-repo, scheduled benchmarks and start-at-login. Those stay `aoc setup` only.
+repo, scheduled benchmarks, code before unlock and start-at-login. Those stay `aoc setup` only.
 
 Every question is also a flag: `aoc setup -h`. Use `-yes` for no questions.
 Without a terminal (a pipe), or with `AOC_PLAIN=1`, setup asks the same
@@ -101,7 +101,7 @@ cookie: it fetches each day's story and input a moment after unlock (how far you
 clock runs ahead of adventofcode.com, measured from its responses, plus 1 s; the
 day shows the progress), syncs
 the team's stats repo, runs the jobs your profile asks for (leaderboard poller,
-benchmarks), checks for updates, and serves the dashboard on
+benchmarks, the day's code before unlock), checks for updates, and serves the dashboard on
 http://127.0.0.1:8026/. It is the only process that holds the cookie.
 
 ```sh
@@ -126,6 +126,27 @@ daemon keeps it in memory only, never hands it out over its API, cannot be
 core-dumped or attached to by your other processes, and on `restart` passes it
 to its own new executable through an inherited descriptor.
 
+### Code before unlock
+
+With `early_code` on (`aoc setup -early-code yes`, managed repos; a change
+applies after `aoc daemon restart`), the daemon does what `aoc new DAY`
+does 5 minutes before each day's unlock: the day's files from the
+templates, only those that are missing (it never overwrites), and the
+year's repo first if it has none (with `git init`). The templates hold
+nothing from the puzzle, so this reveals nothing. Nothing is opened, and
+the dashboard stays on the day you are on.
+
+- **Only on the day itself:** from 5 minutes before a day's unlock to the
+  end of that calendar day (US Eastern: until the next unlock). A daemon
+  that starts inside that window acts then. A day it missed, another
+  year, or a day you open weeks later is left to you (`n`, `aoc new`).
+- **30 s to skip:** each creation is announced 30 s ahead; the dashboard
+  shows `creating d02/ in 30 s · [skip]`. Skip cancels it for that day
+  only. If nobody is looking, it goes ahead.
+- **Recorded:** what happened (created, already there, skipped, failed)
+  and when, in `daycode/<year>/dDD.json` in the data dir, so a restarted
+  daemon leaves the day alone.
+
 ## Use
 
 ```sh
@@ -137,7 +158,7 @@ aoc samples confirm -day 3 ID [-part P -answer X]
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
 aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
-aoc new 3                # scaffold day 3 from the templates (managed; never overwrites)
+aoc new 3                # scaffold day 3 from the templates (managed; never overwrites; the daemon can do it before unlock)
 aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc runs 3               # run history with verdicts and metrics
@@ -502,6 +523,7 @@ skip without it; never commit real pages.
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/tui` | the terminal UI `aoc setup` uses: raw mode, keys, styles, select/input/list widgets (standard library + x/sys) |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
+| `internal/daycode` | the day's code before unlock: the game-day window, the 30 s announcement and skip, the per-day record |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |
 | `internal/version` | version stamped by `make build`/`make dist`; `aoc version` |

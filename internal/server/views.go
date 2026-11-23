@@ -42,6 +42,9 @@ type stateView struct {
 	Days       []dayTile   `json:"days"`
 	Ready      readyView   `json:"ready"`
 	Running    *runningCmd `json:"running,omitempty"` // command in progress
+	// EarlyCode is an announced creation of a day's code (code before
+	// unlock), for the banner that offers to skip it.
+	EarlyCode *earlyPending `json:"early_code,omitempty"`
 	// Years are every event so far, oldest first (left to right, like ] moving on); Default is the one the
 	// dashboard opens with (profile year, else the current/upcoming event).
 	Years   []yearRef `json:"years"`
@@ -122,6 +125,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Ready = s.ready()
 	v.Running = s.Running()
+	v.EarlyCode = s.earlyPending()
 	v.Default = s.Year
 	v.Years = s.years(year, v.Stars)
 	writeJSON(w, v)
@@ -235,6 +239,11 @@ type dayView struct {
 	// AutoFetch is the unlock watcher's progress for the day, while it has
 	// something to do: waiting (until At), story, then input.
 	AutoFetch *autoFetchView `json:"auto_fetch,omitempty"`
+	// EarlyCode is the day's code before unlock: planned, announced, or
+	// what happened (nil: nothing to say).
+	EarlyCode *earlyCodeView `json:"early_code,omitempty"`
+	// Fetched is when the story and input came in.
+	Fetched fetchedView `json:"fetched"`
 }
 
 type autoFetchView struct {
@@ -329,6 +338,8 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Input = hasInput
 	v.AutoFetch = s.autoFetch(year, day, a.Clock.Now(), len(v.Articles) > 0, hasInput)
 	v.Fetch = s.fetchStatus(year, day)
+	v.EarlyCode = s.earlyCode(year, day, now, v.Locked)
+	v.Fetched = fetched(a.Cache(), year, day)
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()
 	v.Repo = a.Config.RepoFor(year, "", home)

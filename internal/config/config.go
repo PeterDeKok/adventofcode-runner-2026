@@ -42,6 +42,7 @@ type Profile struct {
 	Solution    *contract.File `toml:"solution,omitempty" doc:"command templates in aoc.toml form (assisted); aoc setup writes them to the repo's aoc.toml"`
 	GitHub      string         `toml:"github,omitempty" doc:"your GitHub account: new repos get the Go module path github.com/<account>/<repo name> (managed)"`
 	ReadmeStats bool           `toml:"readme_stats,omitempty" doc:"keep a stars and benchmark table in each year's README (between aoc:stats markers), updated after an accepted submit and after your benchmarks"`
+	EarlyCode   bool           `toml:"early_code,omitempty" doc:"the daemon creates the day's code (as aoc new DAY) 5 minutes before the day's own unlock, announced 30 s ahead so the dashboard can skip it; the game day only (managed)"`
 
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`

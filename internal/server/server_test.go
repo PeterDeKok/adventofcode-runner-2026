@@ -212,6 +212,10 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 	if dv.Locked || len(dv.Articles) != 1 || !dv.Input || len(dv.Samples) != 1 || dv.Samples[0].Provenance != "suggested" {
 		t.Fatalf("unlocked day: %+v", dv)
 	}
+	// When they came in, for the checklist and the day summary.
+	if f := dv.Fetched; f.Story.Before(calendar.Unlock(2026, 2)) || f.Input.Before(f.Story) || f.StoryError != "" {
+		t.Fatalf("fetched: %+v", f)
+	}
 	// Lists the dashboard maps over are never null (a day without benchmarks
 	// once rendered a blank page).
 	{

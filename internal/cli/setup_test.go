@@ -396,3 +396,27 @@ func TestSetupSecretStores(t *testing.T) {
 		t.Fatalf("cookie set with none: %d %s", code, e)
 	}
 }
+
+// Code before unlock is a managed-repo setting, a flag like -readme.
+func TestSetupEarlyCode(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-early-code", "yes"); code != 0 {
+		t.Fatal(e)
+	}
+	if !h.profile().EarlyCode {
+		t.Fatal("early_code not written")
+	}
+	if _, e, code := h.run("setup", "-yes", "-early-code", "no"); code != 0 || h.profile().EarlyCode {
+		t.Fatalf("not turned off: %s", e)
+	}
+	for _, f := range Fields() {
+		if f.Key == "early_code" {
+			d := &Draft{P: config.Profile{Level: config.LevelAssisted}}
+			if !f.CLIOnly || f.Shown(d) {
+				t.Fatal("early_code: CLI only, managed only")
+			}
+			return
+		}
+	}
+	t.Fatal("no early_code field")
+}

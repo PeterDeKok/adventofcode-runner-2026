@@ -28,6 +28,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/daycode"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 )
 
@@ -55,9 +56,10 @@ type Server struct {
 	// runs code cancels them first.
 	watchRuns map[*watchRun]struct{}
 	watches   watchers
-	answers   answerStore     // confirmations streamed commands wait on
-	files     *filesOrigin    // where runs' AOC_OUT files are served (nil: not started)
-	watcher   *unlock.Watcher // the unlock watcher, while auto-fetch runs
+	answers   answerStore      // confirmations streamed commands wait on
+	files     *filesOrigin     // where runs' AOC_OUT files are served (nil: not started)
+	watcher   *unlock.Watcher  // the unlock watcher, while auto-fetch runs
+	daycode   *daycode.Creator // code before unlock, when the profile asks for it
 	events    broker
 	team      teamSyncer
 	bench     benchRunner
@@ -95,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/file", s.handleRunFile)
 	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
+	api.HandleFunc("POST /api/day/{day}/code/skip", s.handleSkipCode)
 	api.HandleFunc("GET /api/gateway", s.handleGateway)
 	api.HandleFunc("POST /api/command", s.handleCommand)
 	api.HandleFunc("POST /api/command/answer", s.handleAnswer)
