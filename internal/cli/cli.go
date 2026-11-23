@@ -166,6 +166,9 @@ func Run(ctx context.Context, env Env, args []string) int {
 		printCommandHelp(env.Stderr, cmd, path)
 		return 2
 	}
+	if cmd.Name == "run" && env.App == nil {
+		runReminder(c, cmd, rest)
+	}
 	if (cmd.Daemon || cmd.Runs) && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" && !(cmd.Runs && (hasFlag(rest, "native") || hasFlag(rest, "watch"))) {
 		fargs, timeout := args, 10*time.Minute
 		if cmd.Runs {

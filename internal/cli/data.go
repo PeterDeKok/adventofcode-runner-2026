@@ -424,6 +424,7 @@ func status(c *Ctx) error {
 		return fmt.Errorf("no puzzle days configured for %d", year)
 	}
 	printDaemonLine(c)
+	printUpcoming(c, a)
 	now := a.Clock.Now()
 	subs, issues, err := a.Submissions.Read(year)
 	if err != nil {

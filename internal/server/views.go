@@ -16,12 +16,12 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/readiness"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
@@ -51,6 +51,9 @@ type stateView struct {
 	// dashboard opens with (profile year, else the current/upcoming event).
 	Years   []yearRef `json:"years"`
 	Default int       `json:"default_year"`
+	// Upcoming is the pre-unlock check of the current event's next day,
+	// whatever year is shown (nil: no window open; internal/readiness).
+	Upcoming *readiness.Upcoming `json:"upcoming,omitempty"`
 }
 
 type yearRef struct {
@@ -126,6 +129,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		v.Days = append(v.Days, t)
 	}
 	v.Ready = s.ready()
+	v.Upcoming = s.upcoming(v.Ready)
 	v.Running = s.Running()
 	v.EarlyCode = s.earlyPending()
 	v.Default = s.Year
@@ -360,16 +364,12 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()
 	v.Repo = a.Config.RepoFor(year, "", home)
-	if c, err := contract.Find(v.Repo); err == nil {
+	if c, code := s.dayCode(year, day); c != nil {
 		if all, err := c.Solutions(day); err == nil {
 			v.Solutions = all
 		}
 		v.Bench, _ = c.BenchSolution(day)
-		v.Code = true
-		if p := a.Config.Profile; p.Level == "" || p.Level == config.LevelManaged {
-			_, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(p.DayDir(day))))
-			v.Code = err == nil
-		}
+		v.Code = code
 		if v.Code {
 			v.CodeHash = repofiles.ContractDayHash(c, day)
 		}

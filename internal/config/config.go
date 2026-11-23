@@ -43,6 +43,9 @@ type Profile struct {
 	GitHub      string         `toml:"github,omitempty" doc:"your GitHub account: new repos get the Go module path github.com/<account>/<repo name> (managed)"`
 	ReadmeStats bool           `toml:"readme_stats,omitempty" doc:"keep a stars and benchmark table in each year's README (between aoc:stats markers), updated after an accepted submit and after your benchmarks"`
 	EarlyCode   bool           `toml:"early_code,omitempty" doc:"the daemon creates the day's code (as aoc new DAY) 5 minutes before the day's own unlock, announced 30 s ahead so the dashboard can skip it; the game day only (managed)"`
+	// NotifyUnlock is an opt-in because a notification is an interruption:
+	// the dashboard's strip counts down either way.
+	NotifyUnlock bool `toml:"notify_unlock,omitempty" doc:"the dashboard sends one desktop notification 10 minutes before each game day's unlock (with the browser's permission)"`
 
 	Update UpdateConfig `toml:"update,omitempty" doc:"self-update of release binaries"`
 	Team   TeamConfig   `toml:"team,omitempty" doc:"the team's stats repo (Team view)"`

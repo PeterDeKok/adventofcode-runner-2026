@@ -147,10 +147,34 @@ the dashboard stays on the day you are on.
   and when, in `daycode/<year>/dDD.json` in the data dir, so a restarted
   daemon leaves the day alone.
 
+### Getting ready for an unlock
+
+From 10 minutes before each day's unlock (the event's own days, never
+another year's), aoc checks what would get in the way of starting the day
+the moment it is out, and says how to fix it:
+
+| In the way | Fix |
+| --- | --- |
+| the session cookie is locked (or missing, or rejected) | `aoc daemon unlock` (`aoc cookie set`) |
+| the dev VM is not warm by 2 minutes before unlock, or its images are missing | `aoc vm warm` (`aoc vm build`); not with `run_mode = "native"` |
+| no daemon runs | `aoc daemon start` |
+| the day has no code, and code before unlock will not create it | `aoc new -year Y DAY` |
+| the clock's lead over adventofcode.com is not measured (the fetch waits 3 s) | nothing: a note |
+| a watcher (re-run on save) runs for another day | `aoc run -watch DAY` |
+
+`aoc status` shows it as one line until the day's story is in:
+
+```
+day 2 unlocks in 9:41 · ready: session cookie locked (aoc daemon unlock)
+```
+
+and `aoc run` for another day meanwhile starts with `note: day 2 unlocks in
+7:30`. The dashboard shows the same check at the top of every view (below).
+
 ## Use
 
 ```sh
-aoc status               # every day: locked/countdown, story, input, samples, stars, solve times
+aoc status               # every day: locked/countdown, story, input, samples, stars, solve times; near an unlock, what is in the way
 aoc fetch 3              # fetch day 3 now (refuses before unlock; cached forever)
 aoc story 3              # print the story from the local cache
 aoc samples 3            # list scraped sample suggestions
@@ -452,6 +476,7 @@ VM per input instead of the warm dev VM:
 
 ```sh
 aoc vm status            # assets, KVM/QEMU, benchmark gate
+aoc vm warm [DAY]        # the daemon boots the dev VM now (it does so 2 minutes before each unlock)
 aoc vm fetch             # release binaries: download this release's kernel + images (signed)
 make vm                  # from source: build them with Docker
 make test-vm             # the VM tests against those assets
@@ -625,6 +650,7 @@ skip without it; never commit real pages.
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
 | `internal/solvetime` | solve times: the day's recorded start (first action after unlock wins; the daemon's watch for a day's first edit), official and own times per star, `h:mm:ss` / `>24h` |
 | `internal/daycode` | the day's code before unlock: the game-day window, the 30 s announcement and skip, the per-day record |
+| `internal/readiness` | the pre-unlock check: its 10-minute window, what is in the way and each fix, `aoc status`'s line |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |
 | `internal/version` | version stamped by `make build`/`make dist`; `aoc version` |

@@ -323,6 +323,14 @@ func Fields() []Field {
 			Set:     func(d *Draft, v string) error { d.P.EarlyCode = v == "yes"; return nil },
 		},
 		{
+			Key: "notify_unlock", Section: "Dashboard", Title: "Notify before unlock", Kind: KindBool,
+			Help: "One desktop notification 10 minutes before each day's unlock (December, the event's own days), from an open dashboard tab: " +
+				"the browser asks for permission once. The strip at the top of the dashboard counts down either way.",
+			Options: boolOptions("\"Day N unlocks in 10 min\", once per day, however many tabs are open", "no notification before unlock"),
+			Get:     func(d *Draft) string { return yesNo(d.P.NotifyUnlock) },
+			Set:     func(d *Draft, v string) error { d.P.NotifyUnlock = v == "yes"; return nil },
+		},
+		{
 			Key: "store", Section: "Session cookie", Title: "Cookie store", Kind: KindChoice, First: true,
 			Help: "Where aoc keeps your adventofcode.com session cookie.",
 			Options: func(d *Draft) []tui.Option {

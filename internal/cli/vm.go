@@ -144,6 +144,45 @@ func init() {
 				},
 			},
 			{
+				Name: "warm", Daemon: true, Summary: "boot the daemon's dev VM for a day now (it does so 2 minutes before each unlock)",
+				Usage: "[-year Y] [DAY]",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						// Only the daemon keeps a VM warm: one booted here
+						// would stop when this command ends.
+						if c.Env.App == nil {
+							return errors.New("no daemon to keep it warm: aoc daemon start (it warms the VM 2 minutes before each unlock)")
+						}
+						year, err := c.Year()
+						if err != nil {
+							return err
+						}
+						day := 0
+						if len(args) > 0 {
+							if day, err = parseDay(args[0]); err != nil {
+								return err
+							}
+						} else if d, _, ok := a.Calendar.NextUnlock(year, a.Clock.Now()); ok {
+							day = d
+						} else {
+							day = a.Calendar.DaysIn(year)
+						}
+						if err := a.Calendar.Check(year, day); err != nil {
+							return err
+						}
+						if err := a.WarmDev(c, year, day); err != nil {
+							return err
+						}
+						c.Printf("dev VM warm for day %d\n", day)
+						return nil
+					}
+				},
+			},
+			{
 				Name: "status", Summary: "show the VM assets and whether this machine can run VMs",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					return func(args []string) error {

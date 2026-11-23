@@ -61,10 +61,25 @@ func (g *Gateway) noteDate(h http.Header, arrived time.Time) {
 // lead of this clock over adventofcode.com plus DelayMargin (at least the
 // margin, at most 30 s), else DelayUnmeasured.
 func (g Cache) FetchDelay(now time.Time) time.Duration {
-	var c ClockSkew
-	b, err := os.ReadFile(g.clockPath())
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Schema != ClockSchema || now.Sub(c.At) > skewFresh {
+	c, ok := g.skew(now)
+	if !ok {
 		return DelayUnmeasured
 	}
 	return min(maxDelay, DelayMargin+max(0, time.Duration(c.AheadNS)))
+}
+
+// ClockMeasured reports whether FetchDelay has a recent measurement to go
+// by (else it waits DelayUnmeasured; the pre-unlock check says so).
+func (g Cache) ClockMeasured(now time.Time) bool {
+	_, ok := g.skew(now)
+	return ok
+}
+
+func (g Cache) skew(now time.Time) (ClockSkew, bool) {
+	var c ClockSkew
+	b, err := os.ReadFile(g.clockPath())
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Schema != ClockSchema || now.Sub(c.At) > skewFresh {
+		return ClockSkew{}, false
+	}
+	return c, true
 }

@@ -3,12 +3,9 @@ package server
 import (
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
 // PrewarmLead is how long before an unlock the dev VM is booted, so the
@@ -32,7 +29,7 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 			case <-a.Clock.After(wait):
 			}
 		}
-		if err := s.warmFor(ctx, year, d); errors.Is(err, errNoDevVM) {
+		if err := s.warmFor(ctx, year, d); errors.Is(err, app.ErrNoDevVM) {
 			// nothing to say
 		} else if err != nil {
 			a.Log.Info("dev VM not pre-warmed", "day", d, "why", err)
@@ -48,23 +45,12 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 	}
 }
 
-// errNoDevVM: runs are native here; nothing to warm.
-var errNoDevVM = errors.New("runs are native here")
-
 // warmFor boots the dev VM a day's main solution would run in.
 func (s *Server) warmFor(ctx context.Context, year, day int) error {
-	a := s.App
-	if a.RunMode() != app.RunDev || vm.Platform() != nil {
-		return errNoDevVM
-	}
-	home, _ := os.UserHomeDir()
-	c, err := contract.Find(a.Config.RepoFor(year, "", home))
-	if err != nil {
-		return err
-	}
-	plan, err := c.Resolve(day, 1, contract.Main, vm.GuestInput)
-	if err != nil && plan.Executor == "" {
-		return err
-	}
-	return a.Dev().Warm(ctx, plan.Executor, c.Dir)
+	return s.App.WarmDev(ctx, year, day)
 }
+
+// warmBy is when the daemon's prewarm has booted the dev VM for an unlock,
+// give or take the boot: before it, a cold VM is expected (the ready check
+// says nothing); after it, a cold one is worth fixing.
+func warmBy(unlock time.Time) time.Time { return unlock.Add(-PrewarmLead + 30*time.Second) }

@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -217,6 +218,44 @@ const DevIdle = 30 * time.Minute
 func (a *App) Dev() *vm.Dev {
 	a.devOnce.Do(func() { a.dev = &vm.Dev{Assets: a.VMAssets(), Idle: DevIdle} })
 	return a.dev
+}
+
+// DayCode is the year's contract and whether the day has its code there:
+// in a managed repo the day's directory, otherwise any contract (its
+// commands decide what a day is). Nil: the year has no repo yet.
+func (a *App) DayCode(year, day int) (*contract.Contract, bool) {
+	c, err := contract.Find(a.Config.RepoFor(year, "", a.home))
+	if err != nil {
+		return nil, false
+	}
+	if p := a.Config.Profile; p.Level == "" || p.Level == config.LevelManaged {
+		_, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(p.DayDir(day))))
+		return c, err == nil
+	}
+	return c, true
+}
+
+// ErrNoDevVM: runs are native here (or the dev VM cannot run on this
+// machine); there is no dev VM to warm.
+var ErrNoDevVM = errors.New("runs are native here")
+
+// WarmDev boots the dev VM a day's main solution would run in: the year's
+// repo and the executor its main solution declares. The daemon does it
+// before each unlock (and on request, aoc vm warm); the VM then stops after
+// DevIdle unused, like any other.
+func (a *App) WarmDev(ctx context.Context, year, day int) error {
+	if a.RunMode() != RunDev || vm.Platform() != nil {
+		return ErrNoDevVM
+	}
+	c, err := contract.Find(a.Config.RepoFor(year, "", a.home))
+	if err != nil {
+		return err
+	}
+	plan, err := c.Resolve(day, 1, contract.Main, vm.GuestInput)
+	if err != nil && plan.Executor == "" {
+		return err
+	}
+	return a.Dev().Warm(ctx, plan.Executor, c.Dir)
 }
 
 // Close shuts down what this app started (dev VMs).

@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
 	api.HandleFunc("POST /api/restart", s.handleRestart)
 	api.HandleFunc("GET /api/daemon", s.handleDaemon)
+	api.HandleFunc("GET /api/upcoming", s.handleUpcoming)
 	api.HandleFunc("POST /api/daemon/unlock", s.handleDaemonUnlock)
 	api.HandleFunc("POST /api/daemon/stop", s.handleDaemonStop)
 	api.HandleFunc("POST /api/daemon/restart", s.handleDaemonRestart)
