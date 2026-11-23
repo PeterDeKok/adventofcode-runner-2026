@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -321,4 +322,77 @@ func TestControlSocketIsPrivate(t *testing.T) {
 		t.Fatalf("second listener: %v", err)
 	}
 	_ = strconv.Itoa
+}
+
+// A daemon that starts before the SSH agent (at login) unlocks once the
+// agent's socket answers, with one request; a refused approval is not
+// asked again.
+func TestUnlockWhenTheAgentComesUp(t *testing.T) {
+	for _, refuse := range []bool{false, true} {
+		ag := agenttest.New(t)
+		fp := secrets.Fingerprint(ag.Blob())
+		late := filepath.Join(t.TempDir(), "late-agent.sock") // nothing listens yet
+		env := testDaemonEnv(t, nil)
+		prof := filepath.Join(env["AOC_CONFIG_DIR"], "profile.toml")
+		b, _ := os.ReadFile(prof)
+		os.WriteFile(prof, append(b, []byte("[secrets]\nstore = \"agent\"\nagent_key = \""+fp+"\"\nagent_socket = \""+late+"\"\n")...), 0o600)
+		vault := &secrets.AgentStore{Dir: filepath.Join(env["AOC_CONFIG_DIR"], "secrets"), KeyID: fp, Socket: ag.Sock}
+		if err := vault.Set(secrets.SessionCookie, "53616c7465645f5f"); err != nil {
+			t.Fatal(err)
+		}
+		a, err := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(a, 2026, static)
+		if st := s.Unlock(); st != CookieLocked {
+			t.Fatalf("agent not up: %s", st)
+		}
+		signsBefore := ag.Signs.Load()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { s.unlockWhenAgentUp(ctx, 20*time.Millisecond, 5*time.Second); close(done) }()
+		time.Sleep(100 * time.Millisecond)
+		// The agent comes up: a relay at the profile's socket path.
+		ln, err := net.Listen("unix", late)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var requests atomic.Int32
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				requests.Add(1)
+				go func() {
+					defer c.Close()
+					up, err := net.Dial("unix", ag.Sock)
+					if err != nil {
+						return
+					}
+					defer up.Close()
+					go io.Copy(up, c)
+					io.Copy(c, up)
+				}()
+			}
+		}()
+		ag.Refuse.Store(refuse)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waiting after the agent came up")
+		}
+		cancel()
+		ln.Close()
+		state, _, _, _ := s.keeper.snapshot()
+		if want := map[bool]string{false: CookieUnlocked, true: CookieLocked}[refuse]; state != want {
+			t.Errorf("refuse=%v: %s, want %s", refuse, state, want)
+		}
+		if n := ag.Signs.Load() - signsBefore; n != 1 {
+			t.Errorf("refuse=%v: %d signature requests (approvals asked), want 1", refuse, n)
+		}
+		_ = requests.Load()
+	}
 }

@@ -350,7 +350,10 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 		if a.Config.SecretStore() == secrets.KindAgent && a.BaseURL == "" && o.notifyFD == 0 {
 			c.Printf("unlocking the session cookie: approve the request in your SSH agent\n")
 		}
-		s.Unlock()
+		if s.Unlock() == CookieLocked {
+			// At login the agent may not be up yet: try again when it is.
+			go s.unlockWhenAgentUp(ctx, 3*time.Second, 10*time.Minute)
+		}
 	}
 	a.Secrets = &s.keeper // from here on, only the daemon's keeper holds the cookie
 	s.ReExec = func(token string) error { return reExec(s, token) }

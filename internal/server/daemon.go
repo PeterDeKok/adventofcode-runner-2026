@@ -297,3 +297,46 @@ func ownedByUs(st os.FileInfo) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)
 	return ok && int(sys.Uid) == os.Getuid()
 }
+
+// unlockWhenAgentUp covers a daemon that starts before the SSH agent (at
+// login, before Bitwarden has opened its socket): while the cookie is
+// locked and the agent's socket refuses connections, it checks again every
+// few seconds (no request, nothing to approve), and once the socket
+// answers it unlocks once, which asks for one approval. A refused approval
+// is not retried: [unlock] / aoc daemon unlock do that.
+func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Duration) {
+	a := s.App
+	if a.Config.SecretStore() != secrets.KindAgent {
+		return
+	}
+	sock := a.Config.Profile.Secret.AgentSocket
+	if sock == "" && a.Getenv != nil {
+		sock = a.Getenv("SSH_AUTH_SOCK")
+	}
+	if sock == "" {
+		return
+	}
+	deadline := time.Now().Add(giveUp)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked {
+			return // unlocked by hand meanwhile
+		}
+		c, err := net.DialTimeout("unix", sock, time.Second)
+		if err != nil {
+			continue // the agent is not up yet
+		}
+		c.Close()
+		if s.Unlock() == CookieUnlocked {
+			a.Log.Info("session cookie unlocked once the SSH agent came up")
+		}
+		s.Notify(0)
+		return
+	}
+}
