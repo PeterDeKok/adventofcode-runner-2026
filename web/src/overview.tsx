@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { BoxStats, PartTime, Solve, YearOverview } from "./api";
 import { solveCell } from "./solvetime";
 import { duration } from "./format";
+import { timeMark } from "./determinism";
 
 // Validated dark categorical slots (dataviz reference palette): part 1, part 2.
 const PART = ["#3987e5", "#d95926"];
@@ -52,7 +53,7 @@ export function YearOverviewPanel(props: { v: YearOverview; onPick: (day: number
   }
   const cell = (t?: PartTime) => !t ? <td className="num muted">–</td>
     : t.ns === 0 ? <td className="num muted" title="solved, but no correct run or benchmark here">solved, no run</td>
-    : <td className="num">{duration(t.ns)} <span className="muted" title={t.source === "bench" ? (t.canonical ? "benchmark median" : "benchmark median (gate failed: not comparable)") : "fastest correct run"}>{t.source === "bench" ? (t.canonical ? "b" : "b≈") : "r"}</span></td>;
+    : <td className="num">{duration(t.ns)} <span className={t.nondeterministic ? "warn" : "muted"} title={timeMark(t).title}>{timeMark(t).mark}</span></td>;
   const solveTd = (s?: Solve) => {
     if (!s) return <td className="num muted">–</td>;
     const c = solveCell(s);
@@ -79,7 +80,7 @@ export function YearOverviewPanel(props: { v: YearOverview; onPick: (day: number
       <div className="note">
         solve time: unlock to star · yours: from when you started the day (— not recorded){solves.some((s) => s.rank) ? " · #: your place on the private leaderboard" : ""}
         {v.rank_why && <span title={v.rank_why}> · no leaderboard rank: {v.rank_why}</span>}
-        <br />b: your benchmark median (≈: gate failed, not comparable) · r: fastest correct run · main solution, your input
+        <br />b: your benchmark median (≈: gate failed, not comparable{v.times.some((t) => t.nondeterministic) ? "; !: unreliable, its runs printed different answers" : ""}) · r: fastest correct run · main solution, your input
       </div>
     </div>
   );
@@ -133,7 +134,7 @@ function RuntimeChart(props: { v: YearOverview; onPick: (day: number) => void })
       </svg>
       <div className="tip">
         {hover
-          ? <>day {hover.day} part {hover.part}: <b>{duration(hover.ns)}</b> · {hover.source === "bench" ? "benchmark median" : "fastest correct run"} (click to open the day)</>
+          ? <>day {hover.day} part {hover.part}: <b>{duration(hover.ns)}</b> · {timeMark(hover).title} (click to open the day)</>
           : <span className="muted">box: middle half · line: median · whiskers: fastest to slowest · log scale · hover a dot for its day</span>}
       </div>
       <div className="kv year-kv">

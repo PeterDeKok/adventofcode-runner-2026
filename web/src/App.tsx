@@ -6,6 +6,7 @@ import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { nextAnswer, splitRuns, watchToast } from "./watchfold";
+import { runAgainLine } from "./determinism";
 import { earlyBanner, showChecklist } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
@@ -505,6 +506,8 @@ export function App(props: { token: string }) {
   // after the typing stops. An acknowledgement covers one answer and its
   // warnings, and is dropped as soon as the answer changes.
   const answerFrom = answerRun(partView, answer);
+  // [run again]: the answer's code once more, only when the person asks.
+  const runAgain = view && !view.locked ? runAgainLine(view.day, partView, answer, view.runs) : null;
   const pvKey = previewKey(curPart, answer, answerFrom);
   const [typedPreview, setTypedPreview] = useState<{ key: string; pv: Preview } | null>(null);
   const [acked, setAcked] = useState<string | null>(null);
@@ -777,7 +780,8 @@ export function App(props: { token: string }) {
               ) : (
                 <>
                   <DaySummary view={view} />
-                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={() => void submit()} busy={busy} now={now} preview={answerPreview} pvKey={pvKey} acked={acked} />}
+                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={() => void submit()} busy={busy} now={now} preview={answerPreview} pvKey={pvKey} acked={acked}
+                    onRunAgain={runAgain && !running ? () => void runCommand(runAgain) : undefined} />}
                 </>
               )}
               <Keys locked={view.locked} />

@@ -263,7 +263,8 @@ Above the calendar, a line sums the year up: stars, total and median
 runtime, the slowest part, how many parts are benchmarked. `o` opens the
 overview: box plots of the runtimes per part (log scale; every part a dot,
 click to open its day) and a table per day. A part's runtime is your
-benchmark median where there is one (marked b), else its fastest correct run
+benchmark median where there is one (marked b; b! when its runs gave
+different answers, so the time is unreliable), else its fastest correct run
 (r); main solution, your input. The same table lists each star's solve
 times (see [Solve times](#solve-times)).
 
@@ -436,7 +437,10 @@ first:
 - `unclean_run`: that run failed or timed out, or the samples of its code
   (same code hash, same solution) were wrong, failing or not run;
 - `typed_differs`: you typed it, and the latest run of the current code
-  printed something else.
+  printed something else;
+- `nondeterministic`: the code it came from (a typed answer: the current
+  code) gave different answers on your input, in runs or in a
+  benchmark's runs (see below).
 
 **Hints** are only shown: the answer is 0 or negative, or it is text where
 this year's other accepted answers are numbers (or the reverse).
@@ -457,7 +461,30 @@ acknowledgement. The dashboard passes the acknowledged warnings on
 saved the code, is asked about again, and one that appears after the last
 question stops the submission without sending anything.
 
-## Benchmark-grade runs in VMs
+### Same code, different answers
+
+Code that does not always print the same answer (map iteration order, a
+data race, uninitialised memory) makes AoC's verdict a matter of luck. aoc
+checks for it passively: it compares the answers that runs and benchmarks
+printed anyway, per code hash, input, part and solution, and says so when
+they differ. It never runs anything by itself to find out.
+
+- **The run list** marks each run of that code on that input
+  (samples too): `⚠ same code, different answers: #4 #6 8305 · #8 8306`
+  (`bench×10`: that many of a benchmark's runs). Folded watch rows carry the
+  mark of any run they fold.
+- **The submit box and `aoc submit`** give the `nondeterministic` warning:
+  `this code gave different answers on your input (#4 7291, #6 7290)`. It
+  is a warning, not a refusal: one more press, `-ack` as usual.
+- **`[run again]`** in the submit box, while it holds a run's answer of
+  the current code, runs that code once more the normal way (`aoc run DAY
+  -p P`, samples first). Its answer joins the comparison like any run's.
+  Nothing is ever re-run without you asking.
+- Only differences are reported. The same answer twice proves nothing, so
+  there is no "deterministic" mark anywhere.
+- Runs from before code hashes, and failed or timed-out runs (no answer),
+  are never compared.
+
 
 `aoc run 3 -vm` runs the same contract the way team benchmarks do: a fresh
 VM per input instead of the warm dev VM:
@@ -508,6 +535,16 @@ and the day shows the history under its runs.
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you
   can compare versions. The same code is not measured twice (`-force` does).
+  Each result also keeps what every run printed and the day's code hash
+  (the one runs record), and never sends either to the team.
+- **Nondeterministic:** when a benchmark's runs printed different answers,
+  its times are unreliable: the code did different work between runs.
+  `aoc bench` and `bench stats` mark them `!` and print the answers under
+  the row (`⚠ nondeterministic: … (8305 ×10 · 8306 ×3)`); the dashboard's
+  history and the year overview (`b!`) mark them too. The answers also
+  count in [the check above](#same-code-different-answers): a run list mark,
+  and the submit warning for that code. With a proven answer the first
+  different answer is wrong and ends the benchmark, as before.
 - **Shared with the team** when one is set up, the repo's `origin` is a
   member's `repo` in `team.toml`, the tree is clean and HEAD is pushed: the
   result also goes to the stats repo under that member, labelled with this
@@ -684,6 +721,7 @@ skip without it; never commit real pages.
 | `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
 | `internal/watch` | re-run on save: inotify or polling, debounce, cancelling stale runs, idle stop |
 | `internal/repofiles` | which files are code (what a VM gets) and the per-day code hash runs record |
+| `internal/runs` | the run log, verdicts, and the determinism check (the same code's different answers, from runs and benchmarks) |
 | `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal, warnings and hints |
 | `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |

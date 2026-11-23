@@ -67,6 +67,7 @@ export interface Run {
   code?: string; // hash of the day's code the run saw (DayView.code_hash: the code now)
   trigger?: "watch"; // absent: a run someone asked for (aoc run, r, t)
   refused?: "known wrong" | "out of bounds"; // submitting this answer would be refused
+  differs?: string; // runs or benchmarks of this code on this input gave different answers: "#4 7291 · #6 7290"
 }
 /** One watch run after a save (internal/watch Result). */
 export interface WatchResult {
@@ -130,7 +131,10 @@ export interface DayView {
   start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
-export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }
+export interface PartTime {
+  day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean;
+  nondeterministic?: boolean; // the benchmark's runs gave different answers: its time is unreliable
+}
 export interface BoxStats { n: number; min: number; q1: number; median: number; q3: number; max: number; total: number }
 /** GET /api/year: stars and runtime statistics for a year. */
 export interface YearOverview {
@@ -144,6 +148,7 @@ export interface BenchVersion {
   solution: string; part: number; code: string; commit?: string; dirty?: boolean;
   median_ns?: number; lo_ns?: number; hi_ns?: number; runs: number;
   verdict: string; reason?: string; canonical: boolean; team?: boolean; personal: boolean; at: string;
+  nondeterministic?: boolean; differs?: string; // its runs printed different answers ("7291 ×8 · 7290 ×5"): times unreliable
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;

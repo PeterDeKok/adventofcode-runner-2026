@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
+import { benchUnreliable, differsLabel, foldDiffers } from "./determinism";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
@@ -338,7 +339,8 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () 
       <td>{r.label}</td>
       <td>{r.part}</td>
       <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
-      <td className="answer">{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}</td>
+      <td className="answer">{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
+        {r.differs && <span className="differs" title="runs (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one">{differsLabel(r)}</span>}</td>
       <td className="num">{duration(r.metrics.wall_ns)}</td>
       <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
       <td className="num">{bytes(r.metrics.peak_rss)}</td>
@@ -386,6 +388,7 @@ export function Runs(props: {
           r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
           r.code && `code: ${r.code}`,
           r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
+          r.differs && differsLabel(r),
           `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
           `input: ${r.input.slice(0, 16)}…`,
         ].filter(Boolean).join("\n")}
@@ -444,7 +447,8 @@ export function Runs(props: {
                         {props.solutions && <td>{f.solution}</td>}
                         <td>{f.label}</td>
                         <td>{f.part}</td>
-                        <td className={verdictClass(f.verdict)}>{foldText(f)}{f.runs[0].refused && <span className="refused">{f.runs[0].refused}</span>}</td>
+                        <td className={verdictClass(f.verdict)}>{foldText(f)}{f.runs[0].refused && <span className="refused">{f.runs[0].refused}</span>}
+                          {foldDiffers(f) && <span className="differs">{foldDiffers(f)}</span>}</td>
                       </tr>,
                       foldOpen === key && (
                         <tr key={key + "-d"} className="details">
@@ -513,6 +517,8 @@ export function SubmitCard(props: {
   part: Part; answer: string; onAnswer: (a: string) => void; onSubmit: () => void; busy: boolean; now: number;
   /** The answer's preview (null until it is in), what it is keyed by, and the acknowledgement given. */
   preview: Preview | null; pvKey: string; acked: string | null;
+  /** Runs the answer's code again (determinism.ts runAgainLine); absent: not offered. */
+  onRunAgain?: () => void;
 }) {
   const { part } = props;
   const pv = part.preview;
@@ -548,7 +554,10 @@ export function SubmitCard(props: {
         </ul>
       )}
       {hints.map((h) => <div key={h.code} className="hint">hint: {h.text}</div>)}
-      <div className="hint">{btn.note} · {cooldown}</div>
+      <div className="hint">
+        {props.onRunAgain && <><button type="button" className="link-btn" disabled={props.busy} onClick={props.onRunAgain} title="run this code once more (samples, then your input): if it prints another answer, the run list and this box say so">[run again]</button> · </>}
+        {btn.note} · {cooldown}
+      </div>
       {wrong.length > 0 && <div className="hint">wrong before: {wrong.map((w) => w.answer + (w.hint ? ` (${w.hint === "someone_else" ? "right for someone else" : w.hint.replace("_", " ")})` : "")).join(", ")}</div>}
       {pv?.bounds && <div className="hint">AoC said: answer {pv.bounds}</div>}
     </section>
@@ -721,22 +730,25 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
               <tr>{many && <th>solution</th>}<th>part</th><th>code</th><th className="num">median</th><th className="num">range</th><th>verdict</th><th>when</th></tr>
             </thead>
             <tbody>
-              {benchmarks.map((b, i) => (
-                <tr key={i} title={b.reason ?? ""}>
+              {benchmarks.map((b, i) => {
+                const odd = benchUnreliable(b);
+                return (
+                <tr key={i} title={[b.reason, odd].filter(Boolean).join(" · ")}>
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
                   <td><code>{b.code}</code></td>
-                  <td className="num">{b.runs ? duration(b.median_ns) : "–"}</td>
-                  <td className="num muted">{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}</td>
-                  <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}</td>
+                  <td className={`num${odd ? " unreliable" : ""}`}>{b.runs ? duration(b.median_ns) : "–"}{odd && b.runs ? " !" : ""}</td>
+                  <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
+                  <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
                   <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }
