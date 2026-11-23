@@ -136,6 +136,7 @@ aoc samples 3            # list scraped sample suggestions
 aoc samples confirm -day 3 ID [-part P -answer X]
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
+aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
 aoc new 3                # scaffold day 3 from the templates (managed; never overwrites)
 aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
@@ -274,6 +275,49 @@ path only the dashboard learns. A page can load files it wrote next to
 itself, but nothing from the internet, and it cannot send anything
 anywhere.
 
+### Re-run on save
+
+`aoc run 3 -watch [-p P] [-s NAME] [-samples]` (or `w` on the dashboard, or
+its runs section's `[watch]`) runs the part's samples, then your input
+when they pass, every time you save the day's code: the day's directory
+and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
+`go.mod` and `package.json`. It runs once when it starts.
+
+- **What counts as a save:** saves within 300 ms are one; a save that
+  changes no code file's content (the same bytes again, a touched file,
+  editor swap files, ignored build output) runs nothing.
+- **A newer save wins:** it cancels a run still in progress, which is not
+  recorded. `-samples` (the dashboard's `[samples only]`) skips your input,
+  for slow solutions.
+- **Recorded like any run** (dev VM, or native with `run_mode = "native"`),
+  with their output, and marked as watch runs. Nothing is ever submitted
+  or benchmarked automatically.
+- **One watcher per repo and day, in the daemon:** it survives a closed
+  tab, and `aoc run -watch` and the dashboard see the same one. Without a
+  daemon (or with `-native`), `aoc run -watch` watches in its own process.
+  A command that runs code (`r`, `t`, `aoc run`) takes precedence: it
+  cancels a watch run in progress, and the watcher waits for it.
+- **When it stops:** when the dashboard turns it off, after 30 minutes
+  without saves, or when nothing holds it any more: ctrl-c in the last
+  `aoc run -watch` attached to it stops it, unless the dashboard turned it
+  on (then it keeps running).
+
+The CLI prints one line per run (`14:02:03  ✓ samples 2/2 · ✓ 42 · 1.3ms`);
+on a terminal, a repeat of the same outcome rewrites that line with a
+count instead (`✓ 42 ×7 · 3 versions · 1.2ms–1.5ms`). The dashboard shows
+the watcher's status by the runs header, a toast only when the result
+changes, the newest two watch runs (marked `w`) among your other runs, and
+the older ones folded the same way in a collapsed section under them.
+
+Every run records a hash of the day's code it saw (`code` in the run log).
+The submit box takes the latest answer from the code as it is now ("from
+watch run #14 · current code"); when the current code has none (it fails
+or has not run yet) it keeps the older answer, marked "code changed since"
+in amber, and the confirmation says so. An answer you typed is never
+replaced. Runs whose answer AoC already ruled out are marked in the run
+list: "known wrong" (submitted before) or "out of bounds" (outside its too
+high / too low hints).
+
 ## Benchmark-grade runs in VMs
 
 `aoc run 3 -vm` runs the same contract the way team benchmarks do: a fresh
@@ -341,7 +385,7 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
-`s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
+`w` watch (re-run on save), `s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
 Settings), `?` help, `:` command bar (the same grammar as the CLI, no shell).
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
@@ -467,6 +511,8 @@ skip without it; never commit real pages.
 | `internal/contract` | `aoc.toml` / Makefile contract, layering |
 | `internal/executor` | native executor (VM executor later) |
 | `internal/runner` | `aoc run`: build, sample gate, verdicts, repo lint |
+| `internal/watch` | re-run on save: inotify or polling, debounce, cancelling stale runs, idle stop |
+| `internal/repofiles` | which files are code (what a VM gets) and the per-day code hash runs record |
 | `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal |
 | `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |
