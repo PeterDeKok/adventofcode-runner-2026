@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
-import { completeDash, dashCommands, type DashCtx } from "./dashcmd";
+import { completeDash, dashCommands, scope, scopePrefixes, type DashCtx } from "./dashcmd";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -46,9 +46,14 @@ export function CommandBar(props: {
     const t = setTimeout(() => {
       // Every match, CLI and dashboard commands in one sorted list (the
       // list scrolls; an empty line shows all commands).
-      const dash = props.dash ? completeDash(line, props.dash) : [];
-      const merge = (c: Completion[]) => [...dash, ...c].sort((a, b) => a.text.localeCompare(b.text));
-      props.api.complete(line, props.day)
+      // "aoc …" / "dashboard …" narrow the suggestions to one kind.
+      const sc = scope(line);
+      const pre = (c: Completion[]) => c.map((x) => ({ ...x, text: sc.prefix + x.text }));
+      const dash = sc.only !== "aoc" && props.dash ? pre(completeDash(sc.rest, props.dash)) : [];
+      const prefixes = sc.only === null && !line.includes(" ") ? scopePrefixes.filter((p) => p.text.startsWith(line.trimStart())) : [];
+      const merge = (c: Completion[]) => [...prefixes, ...dash, ...pre(c)].sort((a, b) => a.text.localeCompare(b.text));
+      if (sc.only === "dashboard") { setItems(merge([])); setSel(0); return; }
+      props.api.complete(sc.rest, props.day)
         .then((c) => { if (live) { setItems(merge(c)); setSel(0); } })
         .catch(() => { if (live) { setItems(merge([])); setSel(0); } });
     }, 60);
@@ -148,7 +153,7 @@ export function CommandRef(props: { api: Api; onPick: (line: string) => void }) 
   );
   return (
     <div className="cmd-ref">
-      <div className="muted" style={{ margin: "16px 0 8px" }}>-- commands -- <span>(<kbd>:</kbd> opens the command bar; <kbd>tab</kbd> completes)</span></div>
+      <div className="muted" style={{ margin: "16px 0 8px" }}>-- commands -- <span>(<kbd>:</kbd> opens the command bar; <kbd>tab</kbd> completes; start with <code>aoc</code> or <code>dashboard</code> to narrow to one kind)</span></div>
       <div className="cmd-group">{(cli ?? []).map((c) => row(c, false))}</div>
       <div className="muted" style={{ margin: "12px 0 8px" }}><span className="tag">dashboard</span>only here, never sent to the CLI</div>
       <div className="cmd-group">{dashCommands.map((c) => row(c, true))}</div>

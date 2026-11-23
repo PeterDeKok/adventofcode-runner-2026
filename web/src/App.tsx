@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { YearOverviewPanel, YearStrip } from "./overview";
-import { parseDash, type DashCtx } from "./dashcmd";
+import { parseDash, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
@@ -346,8 +346,16 @@ export function App(props: { token: string }) {
     }
   }, [api, dashCtx, goTo, loadState, pickDay, pickYear, toggleOverview]);
 
-  const runCommand = useCallback(async (input: string): Promise<CommandResult | null> => {
-    const dash = runDash(input);
+  const runCommand = useCallback(async (raw: string): Promise<CommandResult | null> => {
+    // "aoc …" runs only as a CLI command, "dashboard …" only as a dashboard one.
+    const sc = scope(raw);
+    const input = sc.rest;
+    const dash = sc.only === "aoc" ? null : runDash(input);
+    if (sc.only === "dashboard" && !dash) {
+      const r: CommandResult = { code: 1, stdout: "", stderr: `not a dashboard command: ${input.trim().split(/\s+/)[0] || "(none)"} (see ?)\n`, args: [raw], took_ns: 0, changed: false };
+      setLast(r);
+      return r;
+    }
     if (dash) {
       setLast(dash);
       if (cmd === null || dash.code !== 0) setToast(toastFor(dash));

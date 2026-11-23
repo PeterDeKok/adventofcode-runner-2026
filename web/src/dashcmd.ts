@@ -124,3 +124,17 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   if (ws[0] === "solution" && ws.length === 1) for (const s of ctx.solutions) offer(s);
   return out;
 }
+
+/** A command-bar line's scope: "aoc …" only the CLI, "dashboard …" only the
+ * dashboard's commands, else both. rest is the line without the prefix. */
+export function scope(line: string): { only: "aoc" | "dashboard" | null; prefix: string; rest: string } {
+  const m = /^\s*(aoc|dashboard)\s+/.exec(line);
+  if (!m) return { only: null, prefix: "", rest: line };
+  return { only: m[1] as "aoc" | "dashboard", prefix: m[1] + " ", rest: line.slice(m[0].length) };
+}
+
+/** The two prefixes, offered for the first word. */
+export const scopePrefixes: Completion[] = [
+  { text: "aoc ", help: "only the aoc CLI's commands (the same as in a terminal)" },
+  { text: "dashboard ", help: "only the dashboard's own commands (goto, view, …)" },
+];

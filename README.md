@@ -167,7 +167,8 @@ part 2`, `year 2015`, `day 5`, `part 2`), `view mine|team|settings`,
 `solution NAME`, `overview`, `keys`, `unlock`. Completion suggests what comes
 next (the verbose `go to …` step by step); ↑ walks the suggestions back to
 the first, then history. An empty bar lists every command, and `?` lists them all
-with what they do (click one to type it).
+with what they do (click one to type it). `aoc …` and `dashboard …` narrow a line (and its
+suggestions) to the CLI's or the dashboard's commands.
 
 Above the calendar, a line sums the year up: stars, total and median
 runtime, the slowest part, how many parts are benchmarked. `o` opens the

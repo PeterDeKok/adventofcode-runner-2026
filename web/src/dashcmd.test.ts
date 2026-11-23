@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeDash, parseDash, type DashCtx } from "./dashcmd";
+import { completeDash, parseDash, scope, type DashCtx } from "./dashcmd";
 
 const ctx: DashCtx = {
   years: [{ year: 2015, days: 25, stars: 2, data: true }, { year: 2025, days: 12, stars: 15, data: true }, { year: 2026, days: 12, stars: 0, data: false }],
@@ -46,5 +46,14 @@ describe("completeDash", () => {
     expect(texts("go to year 2025 day 1")).toEqual(["go to year 2025 day 1 ", "go to year 2025 day 10 ", "go to year 2025 day 11 ", "go to year 2025 day 12 "]);
     expect(texts("go to year 2015 day 1 part ")).toEqual(["go to year 2015 day 1 part 1 ", "go to year 2015 day 1 part 2 "]);
     expect(texts("view ")).toEqual(["view mine ", "view team ", "view settings "]);
+  });
+});
+
+describe("scope", () => {
+  it("reads the prefixes", () => {
+    expect(scope("aoc run 3")).toEqual({ only: "aoc", prefix: "aoc ", rest: "run 3" });
+    expect(scope("dashboard goto 5")).toEqual({ only: "dashboard", prefix: "dashboard ", rest: "goto 5" });
+    expect(scope("goto 5")).toEqual({ only: null, prefix: "", rest: "goto 5" });
+    expect(scope("aocx")).toEqual({ only: null, prefix: "", rest: "aocx" });
   });
 });
