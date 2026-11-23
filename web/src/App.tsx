@@ -8,6 +8,7 @@ import { flushPending, handleKey, type KeyState } from "./keys";
 import { nextAnswer, splitRuns, watchToast } from "./watchfold";
 import { earlyBanner, showChecklist } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
+import { START_DWELL_MS, wantsStart } from "./solvetime";
 import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
@@ -318,6 +319,27 @@ export function App(props: { token: string }) {
     const t = setTimeout(() => { void fetchDay(view.day); }, 700);
     return () => clearTimeout(t);
   }, [cookieOK, fetchDay, picked, tab, view]);
+  // Solve times: an unlocked day that stays on screen (a moment, in a
+  // visible tab) is started, once; the server keeps the first start of all
+  // (a run or a command may have been first).
+  const startSent = useRef(new Set<string>());
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const f = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+  const startKey = wantsStart(view, { shown: tab === "mine" && view?.day === day, visible, sent: startSent.current });
+  useEffect(() => {
+    if (!startKey || !view) return;
+    const d = view.day;
+    const t = setTimeout(() => {
+      startSent.current.add(startKey);
+      api.start(d).catch(() => { startSent.current.delete(startKey); });
+    }, START_DWELL_MS);
+    return () => clearTimeout(t);
+  }, [api, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The answer box follows the default answer (the latest from the current
   // code) but never replaces what the person typed.
   const lastDefault = useRef("");

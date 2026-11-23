@@ -92,7 +92,14 @@ export interface Part {
   default_answer?: string; from_run?: number; from_run_id?: string; preview?: Preview; wrong_count: number;
   from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, number>;
+  star?: Star; // solve times (absent: no accepted submission here)
 }
+/** An accepted part's solve times, in seconds: from unlock, and from your start (absent: none recorded). */
+export interface Star { at: string; official_s: number; yours_s?: number; rank?: number }
+/** A year-overview star; rank: your place on the private leaderboard (team snapshot). */
+export interface Solve extends Star { day: number; part: number }
+/** When you started a day (starts/<year>/dDD.json). */
+export interface DayStart { at: string; trigger: "dashboard" | "new" | "run" | "command"; command?: string; action_at?: string }
 export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
@@ -103,6 +110,7 @@ export interface DayView {
   auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
   code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
   early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
+  start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }
@@ -112,6 +120,7 @@ export interface YearOverview {
   year: number; days: number; stars: number; stars_max: number;
   times: PartTime[]; untimed: PartTime[]; benchmarked: number;
   part1: BoxStats | null; part2: BoxStats | null; all: BoxStats | null; slowest: PartTime | null;
+  solves: Solve[]; rank_why?: string; // solve times per star; why there is no leaderboard rank
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {
@@ -324,6 +333,10 @@ export class Api {
     return this.call(`/api/watch${this.q()}`, {
       method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, on }),
     });
+  }
+  /** Reports that the dashboard shows an unlocked day: its first look starts it (solve times; first one wins). */
+  start(day: number): Promise<{ recorded: boolean; start?: DayStart }> {
+    return this.call(`/api/day/${day}/start${this.q()}`, { method: "POST" });
   }
   /** Cancels the daemon's code before unlock for a day (that day only). */
   skipCode(day: number): Promise<{ skipped: boolean }> {

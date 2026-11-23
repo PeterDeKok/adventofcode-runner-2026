@@ -186,6 +186,15 @@ unlock (that is not you). The first start is kept, in
 starts were recorded has none, and shows `—`: file times are never taken
 as a guess. `aoc status` lists both per star (`TIME`, `YOURS`).
 
+The dashboard counts a day as opened once it has stayed on screen for 2
+seconds in a visible tab, so paging through days with `h`/`l` starts none.
+A solved part's row on the day's card reads `★ 0:12:34 · yours 0:08:10`
+(the star's date and time on hover), and the year overview's table has
+both per star, with your place on the private leaderboard (`#2`) where the
+team's synced snapshot has it: nothing extra is fetched for it, and you are
+the `team.toml` member whose `repo` is your year's repo's `origin`. Without
+that, the overview says why there is no rank.
+
 
 One repo per year. The profile's `repo` is its own year's (the year in its
 name, e.g. `adventofcode-2026`); another year's repo sits next to it, named
@@ -215,7 +224,8 @@ runtime, the slowest part, how many parts are benchmarked. `o` opens the
 overview: box plots of the runtimes per part (log scale; every part a dot,
 click to open its day) and a table per day. A part's runtime is your
 benchmark median where there is one (marked b), else its fastest correct run
-(r); main solution, your input.
+(r); main solution, your input. The same table lists each star's solve
+times (see [Solve times](#solve-times)).
 
 ### A stars and times table in your README
 

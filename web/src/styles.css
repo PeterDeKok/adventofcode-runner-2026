@@ -141,6 +141,7 @@ table.runs tr.details td { color: var(--muted); font-size: 13px; border-top: non
 .kv { display: flex; flex-direction: column; gap: 10px; }
 .kv > div { display: flex; justify-content: space-between; gap: 12px; }
 .kv > div > span:last-child { text-align: right; overflow-wrap: anywhere; }
+.kv .solve-time { display: block; white-space: nowrap; font-size: 13px; }
 .keygrid { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; }
 .field-label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
 .field { display: flex; gap: 8px; }

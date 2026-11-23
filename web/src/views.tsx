@@ -5,6 +5,7 @@ import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow } from "./unlockplan";
+import { starLine } from "./solvetime";
 import { submitButton } from "./submitflow";
 
 type Tab = "mine" | "team" | "settings";
@@ -494,7 +495,12 @@ export function DaySummary(props: { view: DayView }) {
 
 function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
-    return <div><span>part {p.part} <span className="gold">*</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}</span></div>;
+    const st = p.star && starLine(p.star);
+    return (
+      <div><span className="nowrap">part {p.part} <span className="gold">*</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}
+        {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}
+      </span></div>
+    );
   }
   if (p.latest) {
     return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(p.latest.metrics.wall_ns)}</span></div>;
