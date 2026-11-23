@@ -381,7 +381,10 @@ export function App(props: { token: string }) {
   const lastDefault = useRef("");
   useEffect(() => {
     const def = partView?.default_answer ?? "";
-    setAnswer((cur) => nextAnswer(cur, lastDefault.current, def));
+    // The previous default is read now: the updater may run later, after
+    // the ref already holds the new one, and would then keep the old answer.
+    const prev = lastDefault.current;
+    setAnswer((cur) => nextAnswer(cur, prev, def));
     lastDefault.current = def;
   }, [partView?.default_answer]);
   useEffect(() => { const def = partView?.default_answer ?? ""; setAnswer(def); lastDefault.current = def; }, [day, curPart]); // eslint-disable-line react-hooks/exhaustive-deps
