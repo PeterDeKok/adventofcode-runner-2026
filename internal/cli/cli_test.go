@@ -225,6 +225,9 @@ func TestSplitAndComplete(t *testing.T) {
 			t.Errorf("complete %q: %q, want %q", line, got, want)
 		}
 	}
+	if got := texts(Complete("asdf ", none)); got != "" {
+		t.Errorf("after an unknown word: %q", got)
+	}
 	if got := texts(Complete("run ", none)); got != "" {
 		t.Errorf("no day in view: %q", got)
 	}

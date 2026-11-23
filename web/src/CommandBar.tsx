@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
+import { completeDash, type DashCtx } from "./dashcmd";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -25,6 +26,7 @@ export function CommandBar(props: {
   api: Api; initial: string; onClose: () => void; onRun: (line: string) => Promise<CommandResult | null>;
   last: CommandResult | null;
   day?: number; // the day in view: suggested where a command takes a DAY
+  dash?: DashCtx; // for the dashboard-only commands (goto, view, ...)
 }) {
   const [line, setLine] = useState(props.initial);
   const [items, setItems] = useState<Completion[]>([]);
@@ -38,10 +40,13 @@ export function CommandBar(props: {
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      props.api.complete(line, props.day).then((c) => { if (live) { setItems(c.slice(0, 8)); setSel(0); } }).catch(() => setItems([]));
+      const dash = props.dash ? completeDash(line, props.dash) : [];
+      props.api.complete(line, props.day)
+        .then((c) => { if (live) { setItems([...dash, ...c].slice(0, 8)); setSel(0); } })
+        .catch(() => { if (live) { setItems(dash.slice(0, 8)); setSel(0); } });
     }, 60);
     return () => { live = false; clearTimeout(t); };
-  }, [line, props.api, props.day]);
+  }, [line, props.api, props.day, props.dash]);
 
   async function run() {
     const l = line.trim();
@@ -68,10 +73,12 @@ export function CommandBar(props: {
         return;
       case "ArrowDown":
         e.preventDefault();
-        if (items.length) setSel((sel + 1) % items.length);
+        if (items.length) setSel(Math.min(sel + 1, items.length - 1));
         return;
       case "ArrowUp": {
         e.preventDefault();
+        // Up walks the suggestions back to the first; from there, history.
+        if (items.length && sel > 0) { setSel(sel - 1); return; }
         if (!hist.length) return;
         const p = hpos === -1 ? hist.length - 1 : Math.max(0, hpos - 1);
         setHpos(p);

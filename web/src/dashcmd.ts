@@ -1,0 +1,126 @@
+// Dashboard-only commands: navigation and view actions handled by the page,
+// never sent to the CLI. They are tried before a line goes to the service.
+
+import type { Completion, YearRef } from "./api";
+
+export type DashAction =
+  | { kind: "goto"; year?: number; day?: number; part?: number }
+  | { kind: "view"; tab: "mine" | "team" | "settings" }
+  | { kind: "solution"; name: string }
+  | { kind: "overview" } | { kind: "keys" } | { kind: "unlock" };
+
+export interface DashCtx {
+  years: YearRef[]; // the years the dashboard knows, with their day counts
+  year: number;     // the year shown
+  solutions: string[];
+}
+
+export const dashCommands: Completion[] = [
+  { text: "goto ", help: "dashboard: go to a year, day or part (goto y2015d1p2, goto 5, go to year 2015 day 1)" },
+  { text: "year ", help: "dashboard: show another year" },
+  { text: "day ", help: "dashboard: go to a day" },
+  { text: "part ", help: "dashboard: select part 1 or 2" },
+  { text: "view ", help: "dashboard: mine, team or settings" },
+  { text: "solution ", help: "dashboard: select one of the day's solutions" },
+  { text: "overview ", help: "dashboard: show or hide the year overview" },
+  { text: "keys ", help: "dashboard: the keyboard shortcuts" },
+  { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)" },
+];
+
+const words = (line: string) => line.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Reads a goto target: y2015d1p2 (any of the three), or year/day/part
+ * words with numbers, or bare numbers (a four-digit year, then day, part). */
+function target(ws: string[]): { year?: number; day?: number; part?: number } | null {
+  const t: { year?: number; day?: number; part?: number } = {};
+  const compact = /^(?:y(\d{4}))?(?:d(\d{1,2}))?(?:p([12]))?$/;
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i];
+    const c = compact.exec(w);
+    if (c && (c[1] || c[2] || c[3])) {
+      if (c[1]) t.year = Number(c[1]);
+      if (c[2]) t.day = Number(c[2]);
+      if (c[3]) t.part = Number(c[3]);
+      continue;
+    }
+    if ((w === "year" || w === "day" || w === "part") && /^\d+$/.test(ws[i + 1] ?? "")) {
+      t[w] = Number(ws[++i]);
+      continue;
+    }
+    if (/^\d{4}$/.test(w) && t.year === undefined) { t.year = Number(w); continue; }
+    if (/^\d{1,2}$/.test(w)) {
+      if (t.day === undefined) { t.day = Number(w); continue; }
+      if (t.part === undefined) { t.part = Number(w); continue; }
+    }
+    if (/^\d+\/\d+$/.test(w)) { const [y, d] = w.split("/").map(Number); t.year = y; t.day = d; continue; }
+    return null;
+  }
+  return t.year || t.day || t.part ? t : null;
+}
+
+/** The dashboard action a line asks for, or null for a CLI command. */
+export function parseDash(line: string, ctx: DashCtx): DashAction | { error: string } | null {
+  let ws = words(line);
+  if (ws.length === 0) return null;
+  if (ws[0] === "go" && ws[1] === "to") ws = ["goto", ...ws.slice(2)];
+  else if (ws[0] === "go") ws = ["goto", ...ws.slice(1)];
+  const [cmd, ...rest] = ws;
+  switch (cmd) {
+    case "goto": case "year": case "day": case "part": {
+      const t = target(cmd === "goto" ? rest : [cmd, ...rest]);
+      if (!t) return { error: `${cmd}: say where, e.g. goto y2015d1p2, goto 5, go to year 2015 day 1 part 2` };
+      if (t.year !== undefined && !ctx.years.some((y) => y.year === t.year)) return { error: `no event in ${t.year}` };
+      const days = ctx.years.find((y) => y.year === (t.year ?? ctx.year))?.days ?? 25;
+      if (t.day !== undefined && (t.day < 1 || t.day > days)) return { error: `${t.year ?? ctx.year} has days 1 to ${days}` };
+      if (t.part !== undefined && t.part !== 1 && t.part !== 2) return { error: "part 1 or 2" };
+      return { kind: "goto", ...t };
+    }
+    case "view":
+      if (rest[0] === "mine" || rest[0] === "team" || rest[0] === "settings") return { kind: "view", tab: rest[0] };
+      return { error: "view mine, view team or view settings" };
+    case "solution":
+      if (rest.length === 1 && ctx.solutions.includes(rest[0])) return { kind: "solution", name: rest[0] };
+      return { error: `solution: one of ${ctx.solutions.join(", ")}` };
+    case "overview": return rest.length ? null : { kind: "overview" };
+    case "keys": return rest.length ? null : { kind: "keys" };
+    case "unlock": return rest.length ? null : { kind: "unlock" };
+  }
+  return null;
+}
+
+/** Completions for dashboard commands, the verbose goto step by step. */
+export function completeDash(line: string, ctx: DashCtx): Completion[] {
+  const trailing = line.endsWith(" ") || line === "";
+  const ws = words(line);
+  const word = trailing ? "" : (ws.pop() ?? "");
+  const head = ws.join(" ");
+  const pre = head ? head + " " : "";
+  const out: Completion[] = [];
+  const offer = (text: string, help = "") => { if (text.startsWith(word)) out.push({ text: pre + text + " ", help }); };
+  if (ws.length === 0) {
+    for (const c of dashCommands) if (c.text.startsWith(word)) out.push(c);
+    if ("go to ".startsWith(word) && word) out.push({ text: "go to ", help: "dashboard: go to year Y day D part P" });
+    return out;
+  }
+  // go to year Y day D part P (also after goto, year, day)
+  const verbose = head === "go to" || head.startsWith("go to ") || head === "goto" || head.startsWith("goto ");
+  if (verbose || ws[0] === "year" || ws[0] === "day" || ws[0] === "part") {
+    const last = ws[ws.length - 1];
+    const has = (k: string) => ws.includes(k);
+    const yearGiven = ws[ws.indexOf("year") + 1];
+    const year = has("year") && /^\d{4}$/.test(yearGiven ?? "") ? Number(yearGiven) : ctx.year;
+    const days = ctx.years.find((y) => y.year === year)?.days ?? 25;
+    if (last === "year") for (const y of [...ctx.years].reverse()) offer(String(y.year), y.stars ? `${y.stars}★` : "");
+    else if (last === "day") for (let d = 1; d <= days; d++) offer(String(d), `${year} day ${d}`);
+    else if (last === "part") { offer("1"); offer("2"); }
+    else if (verbose) {
+      if (!has("year")) offer("year", "then the year");
+      if (!has("day")) offer("day", "then the day");
+      if (!has("part")) offer("part", "then 1 or 2");
+    }
+    return out;
+  }
+  if (ws[0] === "view" && ws.length === 1) for (const t of ["mine", "team", "settings"]) offer(t);
+  if (ws[0] === "solution" && ws.length === 1) for (const s of ctx.solutions) offer(s);
+  return out;
+}

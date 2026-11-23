@@ -101,8 +101,9 @@ func Complete(line string, cc CompleteCtx) []Completion {
 	var out []Completion
 	add := func(text, help string) { out = append(out, Completion{Text: prefix + text, Help: help}) }
 
-	// Subcommands: right after a command that has them.
-	if cur == nil || (len(cur.Sub) > 0 && len(rest) == 0) {
+	// Commands for the first word; subcommands right after a command that
+	// has them. After a word that is no command: nothing.
+	if (cur == nil && len(args) == 0) || (cur != nil && len(cur.Sub) > 0 && len(rest) == 0) {
 		for _, c := range cmds {
 			if !c.Hidden && strings.HasPrefix(c.Name, word) {
 				add(c.Name+" ", c.Summary)

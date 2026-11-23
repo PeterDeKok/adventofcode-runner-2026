@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { YearOverviewPanel, YearStrip } from "./overview";
+import { parseDash, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
@@ -306,7 +307,43 @@ export function App(props: { token: string }) {
     void loadState();
   }, [api, loadState]);
 
+  // Dashboard-only commands (goto, view, ...): handled here, never sent.
+  const dashCtx = useMemo<DashCtx | undefined>(() => state ? { years: state.years, year: state.year, solutions: view?.solutions ?? ["main"] } : undefined, [state, view?.solutions]);
+  const runDash = useCallback((input: string): CommandResult | null => {
+    if (!dashCtx) return null;
+    const a = parseDash(input, dashCtx);
+    if (!a) return null;
+    const res = (ok: boolean, text: string): CommandResult =>
+      ({ code: ok ? 0 : 1, stdout: ok ? text + "\n" : "", stderr: ok ? "" : text + "\n", args: [input], took_ns: 0, changed: false });
+    if ("error" in a) return res(false, a.error);
+    switch (a.kind) {
+      case "goto": {
+        const y = a.year ?? dashCtx.year;
+        if (y !== dashCtx.year) {
+          if (a.day) goTo(y, a.day); else pickYear(y);
+        } else if (a.day) {
+          setTab("mine");
+          pickDay(a.day);
+        }
+        if (a.part) setPart(a.part);
+        setCmd(null);
+        return res(true, `${y}${a.day ? ` day ${a.day}` : ""}${a.part ? ` part ${a.part}` : ""}`);
+      }
+      case "view": setTab(a.tab); setCmd(null); return res(true, `view ${a.tab}`);
+      case "solution": setSolution(a.name); return res(true, `solution ${a.name}`);
+      case "overview": toggleOverview(); setCmd(null); return res(true, "overview");
+      case "keys": setHelp(true); setCmd(null); return res(true, "keys");
+      case "unlock": void api.daemonUnlock().then(loadState, loadState); return res(true, "unlocking: approve the request in your SSH agent");
+    }
+  }, [api, dashCtx, goTo, loadState, pickDay, pickYear, toggleOverview]);
+
   const runCommand = useCallback(async (input: string): Promise<CommandResult | null> => {
+    const dash = runDash(input);
+    if (dash) {
+      setLast(dash);
+      if (cmd === null || dash.code !== 0) setToast(toastFor(dash));
+      return dash;
+    }
     setBusy(true);
     const line = withYear(input, year, state?.default_year);
     setLast(null);
@@ -333,7 +370,7 @@ export function App(props: { token: string }) {
     } finally {
       setBusy(false);
     }
-  }, [api, cmd, day, loadDay, loadState, state?.default_year, year]);
+  }, [api, cmd, day, loadDay, loadState, runDash, state?.default_year, year]);
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
 
@@ -513,7 +550,7 @@ export function App(props: { token: string }) {
           </div>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+          <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
         )}
       </div>
       {toast && (

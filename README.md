@@ -159,6 +159,13 @@ aoc run -year 2015 1
 In the dashboard, `[` / `]` change the year; a day without code shows
 `[start]` (or `n`), which does the same as `aoc new`.
 
+The command bar (`:`) also takes dashboard commands, which never reach the
+CLI: `goto y2015d1p2` (or `goto 2015 1 2`, `goto 5`, `go to year 2015 day 1
+part 2`, `year 2015`, `day 5`, `part 2`), `view mine|team|settings`,
+`solution NAME`, `overview`, `keys`, `unlock`. Completion suggests what comes
+next (the verbose `go to …` step by step); ↑ walks the suggestions back to
+the first, then history.
+
 Above the calendar, a line sums the year up: stars, total and median
 runtime, the slowest part, how many parts are benchmarked. `o` opens the
 overview: box plots of the runtimes per part (log scale; every part a dot,
