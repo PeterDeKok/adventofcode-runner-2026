@@ -20,6 +20,9 @@ type Agent struct {
 	Priv   ed25519.PrivateKey
 	Signs  atomic.Int32
 	Refuse atomic.Bool
+	// Hide leaves the key out of the key list, as an agent whose vault is
+	// locked does.
+	Hide atomic.Bool
 }
 
 func sshString(b []byte) []byte {
@@ -80,11 +83,17 @@ func (a *Agent) serve(c net.Conn) {
 	switch body[0] {
 	case 11: // request identities
 		rsa := append(sshString([]byte("ssh-rsa")), sshString([]byte{1, 2, 3})...)
-		p := binary.BigEndian.AppendUint32(nil, 2)
+		n := uint32(2)
+		if a.Hide.Load() {
+			n = 1
+		}
+		p := binary.BigEndian.AppendUint32(nil, n)
 		p = append(p, sshString(rsa)...)
 		p = append(p, sshString([]byte("rsa key"))...)
-		p = append(p, sshString(a.Blob())...)
-		p = append(p, sshString([]byte("aoc secrets"))...)
+		if !a.Hide.Load() {
+			p = append(p, sshString(a.Blob())...)
+			p = append(p, sshString([]byte("aoc secrets"))...)
+		}
 		reply(12, p)
 	case 13: // sign
 		a.Signs.Add(1)

@@ -298,22 +298,20 @@ func ownedByUs(st os.FileInfo) bool {
 	return ok && int(sys.Uid) == os.Getuid()
 }
 
-// unlockWhenAgentUp covers a daemon that starts before the SSH agent (at
-// login, before Bitwarden has opened its socket): while the cookie is
-// locked and the agent's socket refuses connections, it checks again every
-// few seconds (no request, nothing to approve), and once the socket
-// answers it unlocks once, which asks for one approval. A refused approval
-// is not retried: [unlock] / aoc daemon unlock do that.
+// unlockWhenAgentUp covers a daemon that starts before the SSH agent can
+// open the cookie: at login Bitwarden may not have opened its socket yet,
+// and its vault is usually locked, so the agent lists no keys. While the
+// cookie is locked it asks the agent for its key list every few seconds
+// (nothing to approve), and once the vault's key is listed it unlocks once,
+// which asks for one approval. A refused approval is not retried:
+// [unlock] / aoc daemon unlock do that.
 func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Duration) {
 	a := s.App
 	if a.Config.SecretStore() != secrets.KindAgent {
 		return
 	}
-	sock := a.Config.Profile.Secret.AgentSocket
-	if sock == "" && a.Getenv != nil {
-		sock = a.Getenv("SSH_AUTH_SOCK")
-	}
-	if sock == "" {
+	st, ok := app.OpenSecrets(a.Config, a.Getenv).(*secrets.AgentStore)
+	if !ok {
 		return
 	}
 	deadline := time.Now().Add(giveUp)
@@ -328,13 +326,11 @@ func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Durat
 		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked {
 			return // unlocked by hand meanwhile
 		}
-		c, err := net.DialTimeout("unix", sock, time.Second)
-		if err != nil {
-			continue // the agent is not up yet
+		if offered, err := st.Offered(); err != nil || !offered {
+			continue // the agent is not up, or its vault is still locked
 		}
-		c.Close()
 		if s.Unlock() == CookieUnlocked {
-			a.Log.Info("session cookie unlocked once the SSH agent came up")
+			a.Log.Info("session cookie unlocked once the SSH agent offered the key")
 		}
 		s.Notify(0)
 		return

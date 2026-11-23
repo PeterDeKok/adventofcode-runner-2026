@@ -325,8 +325,8 @@ func TestControlSocketIsPrivate(t *testing.T) {
 }
 
 // A daemon that starts before the SSH agent (at login) unlocks once the
-// agent's socket answers, with one request; a refused approval is not
-// asked again.
+// agent is up and its vault unlocked (the key listed), with one request; a
+// refused approval is not asked again.
 func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 	for _, refuse := range []bool{false, true} {
 		ag := agenttest.New(t)
@@ -378,7 +378,14 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 				}()
 			}
 		}()
+		// Up, but the vault is locked: the key is not listed; nothing is asked.
+		ag.Hide.Store(true)
+		time.Sleep(200 * time.Millisecond)
+		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked || ag.Signs.Load() != signsBefore {
+			t.Fatalf("vault locked: %s, %d signature requests", state, ag.Signs.Load()-signsBefore)
+		}
 		ag.Refuse.Store(refuse)
+		ag.Hide.Store(false) // the vault is unlocked
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):

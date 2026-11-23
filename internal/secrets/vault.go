@@ -107,6 +107,21 @@ func (s *AgentStore) load() (vaultFile, error) {
 }
 
 // derive gets the key from the agent (once per process).
+// Offered reports whether the agent lists the vault's key: a key list,
+// nothing to approve. An error means the agent is not reachable.
+func (s *AgentStore) Offered() (bool, error) {
+	keys, err := AgentKeys(s.socket())
+	if err != nil {
+		return false, err
+	}
+	for i := range keys {
+		if keys[i].Fingerprint() == s.KeyID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *AgentStore) derive() ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

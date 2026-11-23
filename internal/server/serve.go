@@ -352,7 +352,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 		}
 		if s.Unlock() == CookieLocked {
 			// At login the agent may not be up yet: try again when it is.
-			go s.unlockWhenAgentUp(ctx, 3*time.Second, 10*time.Minute)
+			go s.unlockWhenAgentUp(ctx, 10*time.Second, 30*time.Minute)
 		}
 	}
 	a.Secrets = &s.keeper // from here on, only the daemon's keeper holds the cookie
