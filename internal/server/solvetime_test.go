@@ -18,13 +18,14 @@ type startResponse struct {
 	Start    *solvetime.Record `json:"start"`
 }
 
-// The dashboard showing an unlocked day starts it (once); the day view and
-// the year overview carry the stars' official and own times.
+// The dashboard reporting an interaction with an unlocked day starts it
+// (once); the day view and the year overview carry the stars' official and
+// own times.
 func TestSolveTimesAPI(t *testing.T) {
 	u2 := calendar.Unlock(2026, 2)
 	r := newRig(t, u2.Add(time.Minute))
 
-	// A locked day is not started by looking at it.
+	// A locked day is not started by anything done on it.
 	var sr startResponse
 	r.api("POST", "/api/day/3/start", nil, &sr)
 	if sr.Recorded || sr.Start != nil {
@@ -32,12 +33,12 @@ func TestSolveTimesAPI(t *testing.T) {
 	}
 	r.api("POST", "/api/day/2/start", nil, &sr)
 	if !sr.Recorded || sr.Start == nil || sr.Start.Trigger != solvetime.Dashboard || !sr.Start.At.Equal(u2.Add(time.Minute)) {
-		t.Fatalf("first look: %+v", sr)
+		t.Fatalf("first interaction: %+v", sr)
 	}
 	r.clk.Advance(time.Hour)
 	r.api("POST", "/api/day/2/start", nil, &sr)
 	if sr.Recorded || sr.Start == nil || !sr.Start.At.Equal(u2.Add(time.Minute)) {
-		t.Fatalf("second look: %+v", sr)
+		t.Fatalf("second interaction: %+v", sr)
 	}
 	if w := r.do("POST", "/api/day/99/start", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, nil); w.Code != 404 {
 		t.Fatalf("day 99: %d", w.Code)
@@ -103,5 +104,22 @@ func TestSolveRankFromTheTeamSnapshot(t *testing.T) {
 	r.api("GET", "/api/year", nil, &yv)
 	if len(yv.Solves) != 1 || yv.Solves[0].Rank != 2 || yv.RankWhy != "" {
 		t.Fatalf("ranked: %+v %q", yv.Solves, yv.RankWhy)
+	}
+}
+
+// Adding a sample from the dashboard starts the day, once it is unlocked.
+func TestDashboardSampleStartsTheDay(t *testing.T) {
+	u2 := calendar.Unlock(2026, 2)
+	r := newRig(t, u2.Add(5*time.Minute))
+	var out map[string]string
+	r.api("POST", "/api/day/2/samples", map[string]any{"part": 1, "input": "1\n2", "answer": "3"}, &out)
+	got, ok, err := solvetime.Read(r.s.App.DataDir(), 2026, 2)
+	if err != nil || !ok || got.Trigger != solvetime.Sample || !got.At.Equal(u2.Add(5*time.Minute)) {
+		t.Fatalf("sample: %+v %v %v", got, ok, err)
+	}
+	// Refused (locked): no start.
+	r.do("POST", "/api/day/3/samples", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]any{"part": 1, "input": "1", "answer": "1"})
+	if _, ok, _ := solvetime.Read(r.s.App.DataDir(), 2026, 3); ok {
+		t.Fatal("a refused sample for a locked day started it")
 	}
 }

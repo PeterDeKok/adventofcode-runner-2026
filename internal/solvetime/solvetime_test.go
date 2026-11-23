@@ -40,11 +40,11 @@ func TestFirstStartWins(t *testing.T) {
 	dir := t.TempDir()
 	clk := clock.NewFake(unlock2.Add(7 * time.Minute))
 	r, wrote, err := Start(dir, 2026, 2, Dashboard, "", clk.Now())
-	if err != nil || !wrote || !r.At.Equal(clk.Now()) || r.Trigger != Dashboard || r.ActionAt != nil {
+	if err != nil || !wrote || !r.At.Equal(clk.Now()) || r.Trigger != Dashboard {
 		t.Fatalf("first start: %+v %v %v", r, wrote, err)
 	}
 	clk.Advance(time.Hour)
-	for _, tr := range []string{New, Run, Command, Dashboard} {
+	for _, tr := range allTriggers {
 		again, wrote, err := Start(dir, 2026, 2, tr, "story", clk.Now())
 		if err != nil || wrote || !again.At.Equal(r.At) || again.Trigger != Dashboard {
 			t.Fatalf("%s after the first: %+v %v %v", tr, again, wrote, err)
@@ -60,43 +60,68 @@ func TestFirstStartWins(t *testing.T) {
 	}
 }
 
-func TestEachTriggerStartsTheDay(t *testing.T) {
-	now := unlock2.Add(3 * time.Minute)
-	for _, tr := range []string{Dashboard, New, Run, Command} {
-		dir := t.TempDir()
-		r, wrote, err := Start(dir, 2026, 2, tr, "samples confirm", now)
-		if err != nil || !wrote || r.Trigger != tr || !r.At.Equal(now) {
-			t.Fatalf("%s: %+v %v %v", tr, r, wrote, err)
+var allTriggers = []string{Dashboard, New, Run, Submit, Sample, Edit, Command}
+
+// Every trigger counts from the unlock on, at the moment given; nothing
+// before the unlock counts at all, not even as the unlock: there is nothing
+// to work on yet. The command that did it is kept.
+func TestEachTriggerBeforeAtAfterUnlock(t *testing.T) {
+	for _, tr := range allTriggers {
+		for _, c := range []struct {
+			name  string
+			at    time.Time
+			wrote bool
+		}{
+			{"before", unlock2.Add(-4 * time.Minute), false},
+			{"a nanosecond before", unlock2.Add(-1), false},
+			{"at", unlock2, true},
+			{"after", unlock2.Add(3 * time.Minute), true},
+		} {
+			dir := t.TempDir()
+			r, wrote, err := Start(dir, 2026, 2, tr, "samples confirm", c.at)
+			if err != nil || wrote != c.wrote {
+				t.Fatalf("%s %s unlock: %+v %v %v", tr, c.name, r, wrote, err)
+			}
+			_, ok, _ := Read(dir, 2026, 2)
+			if !c.wrote {
+				if ok || !r.At.IsZero() {
+					t.Fatalf("%s %s unlock recorded %+v", tr, c.name, r)
+				}
+				continue
+			}
+			if !ok || r.Trigger != tr || !r.At.Equal(c.at) || r.Command != "samples confirm" {
+				t.Fatalf("%s %s unlock: %+v %v", tr, c.name, r, ok)
+			}
 		}
-		if (tr == Command) != (r.Command == "samples confirm") {
-			t.Errorf("%s: command %q", tr, r.Command)
-		}
+	}
+	// No command, none recorded (the dashboard, an edit).
+	dir := t.TempDir()
+	if r, _, _ := Start(dir, 2026, 2, Edit, "", unlock2); r.Command != "" {
+		t.Fatalf("edit: %+v", r)
 	}
 }
 
-// Code made or run before unlock starts the day at the unlock; looking at a
-// locked day does not start it at all.
-func TestStartBeforeUnlock(t *testing.T) {
-	early := unlock2.Add(-4 * time.Minute)
-	for _, tr := range []string{New, Run} {
-		dir := t.TempDir()
-		r, wrote, err := Start(dir, 2026, 2, tr, "", early)
-		if err != nil || !wrote || !r.At.Equal(unlock2) || r.ActionAt == nil || !r.ActionAt.Equal(early) {
-			t.Fatalf("%s before unlock: %+v %v %v", tr, r, wrote, err)
-		}
+// A start before unlock that was ignored leaves the day to the first
+// action after it.
+func TestIgnoredEarlyThenStarted(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(unlock2.Add(-time.Minute))
+	if _, wrote, _ := Start(dir, 2026, 2, New, "new", clk.Now()); wrote {
+		t.Fatal("aoc new before unlock started the day")
 	}
-	for _, tr := range []string{Dashboard, Command} {
-		dir := t.TempDir()
-		if r, wrote, err := Start(dir, 2026, 2, tr, "story", early); err != nil || wrote || !r.At.IsZero() {
-			t.Fatalf("%s before unlock: %+v %v %v", tr, r, wrote, err)
-		}
-		if _, ok, _ := Read(dir, 2026, 2); ok {
-			t.Fatalf("%s before unlock wrote a start", tr)
-		}
-		// The same action after unlock does.
-		if _, wrote, _ := Start(dir, 2026, 2, tr, "story", unlock2); !wrote {
-			t.Fatalf("%s at unlock", tr)
-		}
+	if Waiting(dir, 2026, 2, clk.Now()) {
+		t.Fatal("a locked day is not waiting for a start")
+	}
+	clk.Advance(time.Minute + 30*time.Second)
+	if !Waiting(dir, 2026, 2, clk.Now()) {
+		t.Fatal("unlocked without a start: waiting")
+	}
+	r, wrote, _ := Start(dir, 2026, 2, Run, "", clk.Now())
+	if !wrote || !r.At.Equal(unlock2.Add(30*time.Second)) || r.Trigger != Run {
+		t.Fatalf("after unlock: %+v %v", r, wrote)
+	}
+	if Waiting(dir, 2026, 2, clk.Now()) {
+		t.Fatal("started: not waiting")
 	}
 }
 
@@ -114,6 +139,9 @@ func TestNoStartForADaySolvedBefore(t *testing.T) {
 	log.Append(submissions.Record{Year: 2026, Day: 2, Part: 1, Answer: "x", Outcome: submissions.Accepted, At: unlock2.Add(time.Minute)})
 	if r, wrote, err := Start(dir, 2026, 2, Dashboard, "", unlock2.Add(48*time.Hour)); err != nil || wrote || !r.At.IsZero() {
 		t.Fatalf("solved before: %+v %v %v", r, wrote, err)
+	}
+	if Waiting(dir, 2026, 2, unlock2.Add(48*time.Hour)) {
+		t.Fatal("a solved day is not waiting")
 	}
 }
 

@@ -176,18 +176,32 @@ Every star gets two times, both `h:mm:ss`, or `>24h` from a full day on
   response came in);
 - **yours:** from when you started the day to the accepted answer.
 
-You start a day with the first thing you do about it once it is unlocked:
-the dashboard showing it, `aoc new` or `n`, a run of it (`aoc run`, `r`,
-`t`, watch), or any other `aoc` command that names the day. Making or
-running the code before unlock counts as starting at the unlock; looking at
-a locked day does not count, and neither does the daemon's code before
-unlock (that is not you). The first start is kept, in
-`starts/<year>/dDD.json` (`aoc formats`). A day you had solved before
-starts were recorded has none, and shows `—`: file times are never taken
-as a guess. `aoc status` lists both per star (`TIME`, `YOURS`).
+You start a day with the first sign of you working on it once it is
+unlocked:
 
-The dashboard counts a day as opened once it has stayed on screen for 2
-seconds in a visible tab, so paging through days with `h`/`l` starts none.
+- a run of it (`aoc run`, `r`, `t`, watch);
+- `aoc new` or `n`, a submit (`aoc submit`, the submit box), a sample added
+  or confirmed (`aoc samples add|confirm`, the dashboard), or any other
+  `aoc` command that names the day;
+- a key press, click or scroll in the dashboard while it shows the day
+  (moving the mouse, or leaving the tab open, is not working on it; a key
+  or click that takes you to another day does not count for either);
+- the day's code changing from the untouched template: the daemon watches
+  the solutions repo of each year it serves (its own, and any the dashboard
+  shows) for days still waiting for a start, and records the moment it
+  notices the change, within a second or so of the save. Writing the
+  template (`aoc new`, `n`, the daemon's code before unlock), a save that
+  leaves the template as it was, and files outside the day's directories
+  (shared code, other days) are not edits. Without the daemon this one is
+  not noticed; runs and commands still count.
+
+Nothing before the unlock counts, not even as the unlock: making or running
+the code early is preparing, and the clock starts with your first action
+after it. The first start is kept, in `starts/<year>/dDD.json` (`aoc
+formats`). A day you had solved before starts were recorded has none, and
+shows `—`: file times are never taken as a guess, not even for an edit.
+`aoc status` lists both per star (`TIME`, `YOURS`).
+
 A solved part's row on the day's card reads `★ 0:12:34 · yours 0:08:10`
 (the star's date and time on hover), and the year overview's table has
 both per star, with your place on the private leaderboard (`#2`) where the
@@ -609,7 +623,7 @@ skip without it; never commit real pages.
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/tui` | the terminal UI `aoc setup` uses: raw mode, keys, styles, select/input/list widgets (standard library + x/sys) |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
-| `internal/solvetime` | solve times: the day's recorded start (first action wins), official and own times per star, `h:mm:ss` / `>24h` |
+| `internal/solvetime` | solve times: the day's recorded start (first action after unlock wins; the daemon's watch for a day's first edit), official and own times per star, `h:mm:ss` / `>24h` |
 | `internal/daycode` | the day's code before unlock: the game-day window, the 30 s announcement and skip, the per-day record |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |

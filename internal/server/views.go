@@ -333,6 +333,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, err)
 		return
 	}
+	s.watchEdits(year) // a year the dashboard shows is one the daemon serves
 	now := a.Clock.Now()
 	v := dayView{Year: year, Day: day, Unlock: calendar.Unlock(year, day), Locked: !calendar.Unlocked(year, day, now),
 		Articles: []string{}, Samples: []sampleView{}, Runs: []runView{}, Submissions: []submissions.Record{}}

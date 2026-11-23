@@ -322,8 +322,9 @@ func (c *Ctx) dayArg(flagDay int, args []string) (year, day int, rest []string, 
 // started records that the day started (solve times): a command naming a
 // day is about it. Every such command passes through dayArg, which makes
 // this the one cheap hook for all of them, here and in the daemon (a
-// forwarded command parses its day there). aoc new and aoc run are making
-// and running the code, which counts before unlock too, as the unlock.
+// forwarded command parses its day there, and the dashboard's submit box
+// and sample buttons run commands). The trigger says which kind of work it
+// was; solvetime.Start ignores anything before the day's unlock.
 func (c *Ctx) started(year, day int) {
 	a, err := c.App()
 	if err != nil {
@@ -335,6 +336,10 @@ func (c *Ctx) started(year, day int) {
 		trigger = solvetime.New
 	case "run":
 		trigger = solvetime.Run
+	case "submit":
+		trigger = solvetime.Submit
+	case "samples add", "samples confirm":
+		trigger = solvetime.Sample
 	}
 	if _, _, err := solvetime.Start(a.DataDir(), year, day, trigger, c.path, a.Clock.Now()); err != nil {
 		a.Log.Debug("recording the day's start", "day", day, "err", err)

@@ -99,7 +99,7 @@ export interface Star { at: string; official_s: number; yours_s?: number; rank?:
 /** A year-overview star; rank: your place on the private leaderboard (team snapshot). */
 export interface Solve extends Star { day: number; part: number }
 /** When you started a day (starts/<year>/dDD.json). */
-export interface DayStart { at: string; trigger: "dashboard" | "new" | "run" | "command"; command?: string; action_at?: string }
+export interface DayStart { at: string; trigger: "dashboard" | "new" | "run" | "submit" | "sample" | "edit" | "command"; command?: string }
 export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
@@ -334,7 +334,7 @@ export class Api {
       method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, on }),
     });
   }
-  /** Reports that the dashboard shows an unlocked day: its first look starts it (solve times; first one wins). */
+  /** Reports a key press, click or scroll on an unlocked day: it starts the day (solve times; the first start wins). */
   start(day: number): Promise<{ recorded: boolean; start?: DayStart }> {
     return this.call(`/api/day/${day}/start${this.q()}`, { method: "POST" });
   }

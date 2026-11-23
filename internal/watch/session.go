@@ -285,9 +285,9 @@ func (s *Session) codeSums(only map[string]bool) map[string]string {
 	return out
 }
 
-// noise is a file name editors and tools write next to code: never a save
+// Noise is a file name editors and tools write next to code: never a save
 // of the code itself, even in a repo whose .gitignore misses it.
-func noise(name string) bool {
+func Noise(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || name == "4913" ||
 		strings.HasPrefix(name, "#") || strings.HasSuffix(name, ".swp") || strings.HasSuffix(name, ".tmp")
 }
@@ -304,7 +304,7 @@ func (s *Session) relevant(paths []string) bool {
 		switch {
 		case p == Overflow:
 			full = true
-		case !noise(path.Base(p)):
+		case !Noise(path.Base(p)):
 			if only == nil {
 				only = map[string]bool{}
 			}

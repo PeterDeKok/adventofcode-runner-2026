@@ -6,12 +6,15 @@
 //     which is the honest number for anyone who does not sit up at
 //     midnight US Eastern.
 //
-// The start is recorded, never guessed. The first thing you do about a day
-// (open it in the dashboard, aoc new or n, a run, a CLI command about the
-// day) writes starts/<year>/dDD.json, once. File times are no evidence: a
-// checkout, an editor or the daemon's code before unlock touch them without
-// you starting anything, so a day from before the record existed simply has
-// no "yours".
+// The start is recorded, never guessed, and only from signs that a person
+// is working on the unlocked day: a run, a command naming the day, a
+// submit, a sample added or confirmed, a key press, click or scroll on the
+// day in the dashboard, or the day's code changed from the untouched
+// template (noticed by the daemon, see Edits). The first of these writes
+// starts/<year>/dDD.json, once. Nothing before the unlock counts: there is
+// nothing to solve yet. File times are no evidence: a checkout, an editor
+// or the daemon's code before unlock touch them without you starting
+// anything, so a day from before the record existed simply has no "yours".
 package solvetime
 
 import (
@@ -31,18 +34,14 @@ import (
 
 // Triggers: what started a day.
 const (
-	Dashboard = "dashboard" // the dashboard showed the unlocked day
+	Dashboard = "dashboard" // a key press, click or scroll on the unlocked day in the dashboard
 	New       = "new"       // aoc new, or n in the dashboard
 	Run       = "run"       // a run of the day: aoc run, r, t, watch
-	Command   = "command"   // another aoc command about the day (story, samples, submit, ...)
+	Submit    = "submit"    // aoc submit, or the dashboard's submit box (which runs it)
+	Sample    = "sample"    // a sample added or confirmed (aoc samples add|confirm, the dashboard)
+	Edit      = "edit"      // the day's code changed from the untouched template (the daemon noticed)
+	Command   = "command"   // another aoc command about the day (story, samples, input, ...)
 )
-
-// clamps says which triggers count before the day's unlock, as the unlock
-// itself. Making the code or running it is preparing to solve, so the
-// start is the moment there is something to solve. Looking (the dashboard,
-// a command) before unlock is not starting: a locked day is browsed, its
-// countdown watched, without the clock running.
-func clamps(trigger string) bool { return trigger == New || trigger == Run }
 
 // Schema is the current Record schema.
 const Schema = 1
@@ -52,23 +51,20 @@ type Record struct {
 	Schema  int       `json:"schema" doc:"format version"`
 	Year    int       `json:"year" doc:"event year"`
 	Day     int       `json:"day" doc:"puzzle day"`
-	At      time.Time `json:"at" doc:"the start: when the first action happened, or the day's unlock if that was later"`
-	Trigger string    `json:"trigger" doc:"dashboard | new | run | command: what the first action was"`
-	Command string    `json:"command,omitempty" doc:"command: which aoc command (e.g. story, samples confirm)"`
-	// ActionAt keeps the truth when At was clamped, so the record never
-	// claims something happened at a moment it did not.
-	ActionAt *time.Time `json:"action_at,omitempty" doc:"when the action happened, if that was before unlock (new or run; at is then the unlock)"`
+	At      time.Time `json:"at" doc:"the start: when the first action happened (or was noticed, for edit), never before the unlock"`
+	Trigger string    `json:"trigger" doc:"dashboard | new | run | submit | sample | edit | command: what the first action was"`
+	Command string    `json:"command,omitempty" doc:"the aoc command that started it, when one did (e.g. story, samples confirm)"`
 }
 
 func init() {
 	formats.Register(formats.Format{
 		Name: "day-start", Path: "starts/<year>/d<DD>.json", Encoding: "JSON", Schema: Schema,
 		Doc: "When you started a day, for the \"yours\" solve time (from here to each accepted star; the official time runs from " +
-			"the unlock). Written once, by the first action about the day at or after its unlock: the dashboard showing it, " +
-			"aoc new / n, a run of the day, or another aoc command naming it. Making or running the code before unlock " +
-			"counts as starting at the unlock; looking before unlock does not count. The daemon's code before unlock is " +
-			"not you starting. No file for a day that already had an accepted answer when this was first recorded: its " +
-			"start is unknown, and never guessed from file times.",
+			"the unlock). Written once, by the first sign of you working on the day at or after its unlock: a run of the day, " +
+			"aoc new / n, a submit, a sample added or confirmed, another aoc command naming it, a key press, click or scroll " +
+			"on the day in the dashboard, or the daemon noticing the day's code changed from the untouched template (at the " +
+			"moment it noticed, never from file times). Anything before the unlock is ignored. No file for a day that " +
+			"already had an accepted answer when this was first recorded: its start is unknown, and never guessed.",
 		Example: Record{},
 	})
 }
@@ -98,24 +94,20 @@ func Read(dataDir string, year, day int) (Record, bool, error) {
 	return r, true, nil
 }
 
-// Start records that the day started now, by trigger (command: which aoc
-// command, for Command), unless it has a start already: the first one wins,
-// across every process (the CLI and the daemon both call it), under a lock.
-// It returns the day's start and whether this call wrote it; false and no
-// record when it does not count (looking before unlock) or the day has an
-// accepted answer already (its start is unknown).
+// Start records that the day started now, by trigger (command: the aoc
+// command, when one did it), unless it has a start already: the first one
+// wins, across every process (the CLI and the daemon both call it), under a
+// lock. It returns the day's start and whether this call wrote it; false
+// and no record when it does not count (before the day's unlock: there is
+// nothing to work on, and preparing early is not solving) or the day has
+// an accepted answer already (its start is unknown).
 func Start(dataDir string, year, day int, trigger, command string, now time.Time) (Record, bool, error) {
 	if r, ok, err := Read(dataDir, year, day); ok || err != nil {
 		return r, false, err
 	}
 	at := now.UTC()
-	var actionAt *time.Time
-	if unlock := calendar.Unlock(year, day); at.Before(unlock) {
-		if !clamps(trigger) {
-			return Record{}, false, nil
-		}
-		action := at
-		actionAt, at = &action, unlock
+	if at.Before(calendar.Unlock(year, day)) {
+		return Record{}, false, nil
 	}
 	p := Path(dataDir, year, day)
 	lock, err := store.LockFile(p)
@@ -128,19 +120,10 @@ func Start(dataDir string, year, day int, trigger, command string, now time.Time
 	}
 	// A day solved before starts were recorded (this tool's older
 	// versions): starting it now would make "yours" negative or nonsense.
-	subs, _, err := submissions.Log{Root: dataDir}.Read(year)
-	if err != nil {
+	if solved, err := solved(dataDir, year, day); solved || err != nil {
 		return Record{}, false, err
 	}
-	for part := 1; part <= 2; part++ {
-		if _, ok := submissions.AcceptedAt(subs, day, part); ok {
-			return Record{}, false, nil
-		}
-	}
-	r := Record{Schema: Schema, Year: year, Day: day, At: at, Trigger: trigger, ActionAt: actionAt}
-	if trigger == Command {
-		r.Command = command
-	}
+	r := Record{Schema: Schema, Year: year, Day: day, At: at, Trigger: trigger, Command: command}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return Record{}, false, err
@@ -149,6 +132,35 @@ func Start(dataDir string, year, day int, trigger, command string, now time.Time
 		return Record{}, false, err
 	}
 	return r, true, nil
+}
+
+// solved reports whether the day has an accepted answer in the
+// submissions log.
+func solved(dataDir string, year, day int) (bool, error) {
+	subs, _, err := submissions.Log{Root: dataDir}.Read(year)
+	if err != nil {
+		return false, err
+	}
+	for part := 1; part <= 2; part++ {
+		if _, ok := submissions.AcceptedAt(subs, day, part); ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Waiting reports whether Start would still record a start for the day
+// now: it is unlocked, has none, and no accepted answer. Watching for a
+// day's first edit is worth something only while it is waiting.
+func Waiting(dataDir string, year, day int, now time.Time) bool {
+	if !calendar.Unlocked(year, day, now) {
+		return false
+	}
+	if _, ok, err := Read(dataDir, year, day); ok || err != nil {
+		return false
+	}
+	s, err := solved(dataDir, year, day)
+	return err == nil && !s
 }
 
 // Star is one accepted part and how long it took.

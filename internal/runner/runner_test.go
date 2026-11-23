@@ -316,27 +316,32 @@ func TestRunsRecordCodeAndTrigger(t *testing.T) {
 	}
 }
 
-// Any run of a day starts it (solve times), whatever triggered it; one before
-// unlock starts it at the unlock.
+// Any run of a day starts it (solve times), whatever triggered it, at the
+// run; one before unlock does not start it at all.
 func TestARunStartsTheDay(t *testing.T) {
 	repo := examples(t)["go-toml"]
 	if repo == "" {
 		t.Skip("go not available")
 	}
 	unlock := calendar.Unlock(year, day)
-	for _, at := range []time.Time{unlock.Add(5 * time.Minute), unlock.Add(-time.Minute)} {
+	for _, at := range []time.Time{unlock.Add(5 * time.Minute), unlock, unlock.Add(-time.Minute)} {
 		f := newFixture(t)
 		f.r.Clock = clock.NewFake(at)
 		if _, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: repo, SamplesOnly: true, Trigger: runs.TriggerWatch}); err != nil {
 			t.Fatal(err)
 		}
 		rec, ok, err := solvetime.Read(f.r.DataDir, year, day)
-		want := at
-		if at.Before(unlock) {
-			want = unlock
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || !ok || rec.Trigger != solvetime.Run || !rec.At.Equal(want) {
-			t.Fatalf("run at %v: %+v %v %v", at, rec, ok, err)
+		if at.Before(unlock) {
+			if ok {
+				t.Fatalf("run before unlock started the day: %+v", rec)
+			}
+			continue
+		}
+		if !ok || rec.Trigger != solvetime.Run || !rec.At.Equal(at) {
+			t.Fatalf("run at %v: %+v %v", at, rec, ok)
 		}
 	}
 }

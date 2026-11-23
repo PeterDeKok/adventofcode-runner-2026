@@ -11,6 +11,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 )
 
 type addSampleRequest struct {
@@ -68,6 +69,11 @@ func (s *Server) handleAddSample(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
+	}
+	// Adding a sample is working on the day (solve times), as aoc samples
+	// add is through its command.
+	if _, _, err := solvetime.Start(a.DataDir(), year, day, solvetime.Sample, "", a.Clock.Now()); err != nil {
+		a.Log.Debug("recording the day's start", "day", day, "err", err)
 	}
 	s.Notify(day)
 	writeJSON(w, map[string]string{"id": e.ID, "short": e.Short()})

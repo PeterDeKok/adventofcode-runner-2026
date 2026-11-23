@@ -40,9 +40,10 @@ func newStarView(st solvetime.Star) *starView {
 	return v
 }
 
-// handleStart is the dashboard telling that it shows an unlocked day: the
-// first look at a day starts its clock (first write wins; nothing before
-// unlock). It answers with the day's start, if it has one.
+// handleStart is the dashboard telling that you pressed a key, clicked or
+// scrolled while it showed an unlocked day: working on it, not just
+// looking (the dashboard decides, solvetime.ts). The first start wins;
+// nothing before unlock counts. It answers with the day's start, if any.
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	a := s.App
 	year := s.year(r)
@@ -67,6 +68,44 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		resp.Start = &rec
 	}
 	writeJSON(w, resp)
+}
+
+// editWatchers are the years whose solutions repo the daemon watches for
+// a day's first edit (solvetime.Edits): the daemon's year from the start,
+// and each other year once the dashboard shows it, for the daemon's
+// lifetime. One repo is watched for one year only: a repo that serves
+// several years cannot tell from a path which year's day was edited.
+type editWatchers struct {
+	mu    sync.Mutex
+	years map[int]bool
+	repos map[string]bool
+}
+
+// watchEdits starts watching the year's repo for first edits, once (daemon
+// only: tests and the CLI have no serve context).
+func (s *Server) watchEdits(year int) {
+	a := s.App
+	if s.ctx == nil || a.Calendar.DaysIn(year) == 0 {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	repo := a.Config.RepoFor(year, "", home)
+	s.edits.mu.Lock()
+	defer s.edits.mu.Unlock()
+	if s.edits.years[year] || s.edits.repos[repo] {
+		return
+	}
+	if s.edits.years == nil {
+		s.edits.years, s.edits.repos = map[int]bool{}, map[string]bool{}
+	}
+	s.edits.years[year], s.edits.repos[repo] = true, true
+	e := &solvetime.Edits{
+		DataDir: a.DataDir(), Year: year, Calendar: a.Calendar, Clock: a.Clock, Log: a.Log,
+		Repo:     func() string { return a.Config.RepoFor(year, "", home) },
+		Template: func(day int) string { return a.TemplateDayHash(year, day, "", home) },
+		Started:  s.Notify,
+	}
+	go e.Run(s.ctx)
 }
 
 // dayStart is a day's start (nil: none, or unreadable).

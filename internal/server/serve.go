@@ -371,6 +371,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 		s.daycode = s.newCreator(year)
 		go s.daycode.Run(ctx)
 	}
+	s.watchEdits(year)
 	go cli.AutoUpdate(ctx, c, a, func() bool {
 		gw, err := a.Gateway()
 		return s.Running() != nil || (err == nil && gw.Busy())

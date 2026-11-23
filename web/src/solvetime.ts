@@ -41,17 +41,61 @@ export function solveCell(s: Solve, timeZone?: string): { official: string; your
   };
 }
 
-/** How long a day must stay on screen before the dashboard calls it started: paging through days with h/l starts none. */
-export const START_DWELL_MS = 2000;
+/**
+ * The page events that can count as working on the day on screen: a key
+ * press, a click, a scroll (the wheel, or a scroll event). Mouse movement
+ * never does: a pointer crossing the window is no sign of anyone working.
+ */
+export const START_EVENTS = ["keydown", "click", "wheel", "scroll"] as const;
+
+/** What startOnInteraction needs of an event. */
+export interface Interaction {
+  type: string;
+  /** keydown: the key ("Shift" alone is not a key press of any meaning). */
+  key?: string;
+  /**
+   * scroll: whether the page has had a person's input just now
+   * (navigator.userActivation.isActive; absent where unsupported, then
+   * true). The page scrolls itself too (back to the top on a new day, the
+   * command bar into view, scroll anchoring when the story arrives), and
+   * that is not you.
+   */
+  userActive?: boolean;
+}
+
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "OS"]);
+
+/** Whether an event is a person working: a key press, a click or a scroll; never mouse movement. */
+export function isInteraction(ev: Interaction): boolean {
+  switch (ev.type) {
+    case "keydown": return !MODIFIERS.has(ev.key ?? "");
+    case "click": case "wheel": return true;
+    case "scroll": return ev.userActive !== false;
+    default: return false;
+  }
+}
 
 /**
- * The day the dashboard should report as started ("year/day"), or null: an
- * unlocked day, shown in Mine, in a visible tab, not started yet, without a
- * star (solved before starts were recorded: the server keeps no start),
- * and not reported already in this page.
+ * The day to report as started after an interaction ("year/day"), or null.
+ * before is wantsStart's key when the event happened, after the same once
+ * the page has handled it: an event that took you to another day (h/l, a
+ * click in the calendar, another tab) was leaving the day, not working on
+ * it, so it starts neither. Each day is reported at most once per page
+ * load (sent), however many keys follow.
  */
-export function wantsStart(view: DayView | null, o: { shown: boolean; visible: boolean; sent: ReadonlySet<string> }): string | null {
-  if (!view || view.locked || !o.shown || !o.visible || view.start) return null;
+export function startOnInteraction(ev: Interaction, before: string | null, after: string | null, sent: ReadonlySet<string>): string | null {
+  if (!before || before !== after || !isInteraction(ev) || sent.has(before)) return null;
+  return before;
+}
+
+/**
+ * The day an interaction would start ("year/day"), or null: an unlocked
+ * day, shown in Mine, not started yet, without a star (solved before
+ * starts were recorded: the server keeps no start), and not reported
+ * already in this page.
+ */
+export function wantsStart(view: DayView | null, o: { shown: boolean; sent: ReadonlySet<string> }): string | null {
+  if (!view || view.locked || !o.shown || view.start) return null;
   if (view.parts.some((p) => p.star)) return null;
   const key = `${view.year}/${view.day}`;
   return o.sent.has(key) ? null : key;

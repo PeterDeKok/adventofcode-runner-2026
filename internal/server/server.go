@@ -60,6 +60,7 @@ type Server struct {
 	files     *filesOrigin     // where runs' AOC_OUT files are served (nil: not started)
 	watcher   *unlock.Watcher  // the unlock watcher, while auto-fetch runs
 	daycode   *daycode.Creator // code before unlock, when the profile asks for it
+	edits     editWatchers     // each served year's repo, for a day's first edit (solve times)
 	events    broker
 	team      teamSyncer
 	bench     benchRunner
