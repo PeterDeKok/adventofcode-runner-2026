@@ -24,14 +24,15 @@ type Warning struct {
 // back as `aoc submit -ack`, so a warning that appears between the preview
 // and the submission is asked about again instead of slipping through.
 const (
-	WarnSamePart1   = "same_as_part1" // a part 2 answer equals the accepted part 1 answer
-	WarnSample      = "sample_answer" // equals a sample's answer, expected or printed
-	WarnCodeChanged = "code_changed"  // the run that produced it ran code that changed since
-	WarnUnclean     = "unclean_run"   // that run failed, or its code's samples did not all pass
-	WarnTyped       = "typed_differs" // typed by hand; the current code printed something else
-	HintZero        = "zero"          // the answer is 0
-	HintNegative    = "negative"      // the answer is below 0
-	HintKind        = "unusual_kind"  // text where the year's answers are numbers, or the reverse
+	WarnSamePart1        = "same_as_part1"    // a part 2 answer equals the accepted part 1 answer
+	WarnSample           = "sample_answer"    // equals a sample's answer, expected or printed
+	WarnCodeChanged      = "code_changed"     // the run that produced it ran code that changed since
+	WarnUnclean          = "unclean_run"      // that run failed, or its code's samples did not all pass
+	WarnTyped            = "typed_differs"    // typed by hand; the current code printed something else
+	WarnNondeterministic = "nondeterministic" // the same code gave different answers on your input
+	HintZero             = "zero"             // the answer is 0
+	HintNegative         = "negative"         // the answer is below 0
+	HintKind             = "unusual_kind"     // text where the year's answers are numbers, or the reverse
 )
 
 var numberRe = regexp.MustCompile(`^-?[0-9]+$`)
@@ -99,6 +100,10 @@ func (s *Submitter) warn(p *Preview, recs []submissions.Record, all []runs.Recor
 		}
 	}
 
+	if w := s.nondeterministic(year, day, part, code, all, src); w != "" {
+		p.Warnings = append(p.Warnings, Warning{WarnNondeterministic, w})
+	}
+
 	if numberRe.MatchString(answer) {
 		switch strings.TrimLeft(strings.TrimPrefix(answer, "-"), "0") {
 		case "":
@@ -112,6 +117,59 @@ func (s *Submitter) warn(p *Preview, recs []submissions.Record, all []runs.Recor
 	if h := s.kindHint(recs, year, day, part, answer); h != "" {
 		p.Hints = append(p.Hints, Warning{HintKind, h})
 	}
+}
+
+// nondeterministic says when the code behind the answer gave different
+// answers on your input, in runs or in a benchmark's runs: then this
+// answer is one of several the code can print, and AoC's verdict on it
+// would be luck. The code is the source run's (with its solution); for a
+// typed answer, the current code's, any solution. Runs without a code hash
+// are never compared. Nothing is re-run to find out: the check only reads
+// what was printed anyway, and says nothing when the answers agree.
+func (s *Submitter) nondeterministic(year, day, part int, code string, all []runs.Record, src source) string {
+	match := func(g runs.Group) bool { return false }
+	switch r := src.run; {
+	case r != nil && r.Code != "":
+		want := runs.Group{Code: r.Code, Input: r.Input, Solution: r.Solution, Part: part}
+		match = func(g runs.Group) bool { return g == want }
+	case r == nil && code != "":
+		match = func(g runs.Group) bool { return g.Code == code && g.Part == part }
+	default:
+		return ""
+	}
+	seen := runs.Sightings(all)
+	if s.Benchmarks != nil {
+		seen = append(seen, s.Benchmarks(year, day)...)
+	}
+	var personal []runs.Sighting
+	for _, x := range seen {
+		if x.Personal {
+			personal = append(personal, x)
+		}
+	}
+	var found []runs.Disagreement
+	for g, d := range runs.Disagreements(personal) {
+		if match(g) {
+			found = append(found, d)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Solution < found[j].Solution })
+	var texts []string
+	for _, d := range found {
+		t := d.Text(", ")
+		if len(found) > 1 {
+			sol := d.Solution
+			if sol == "" {
+				sol = "main"
+			}
+			t = sol + ": " + t
+		}
+		texts = append(texts, t)
+	}
+	return fmt.Sprintf("this code gave different answers on your input (%s)", strings.Join(texts, "; "))
 }
 
 func acceptedFor(recs []submissions.Record, day, part int) (string, bool) {

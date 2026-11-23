@@ -20,6 +20,9 @@ type partTime struct {
 	NS        int64  `json:"ns"`
 	Source    string `json:"source"`              // bench | run
 	Canonical bool   `json:"canonical,omitempty"` // a benchmark that passed the gate
+	// Nondeterministic: the benchmark's runs gave different answers, so
+	// its time is unreliable (the code did different work between runs).
+	Nondeterministic bool `json:"nondeterministic,omitempty"`
 }
 
 // boxStats summarise a set of times (nanoseconds); quartiles interpolate.
@@ -98,7 +101,7 @@ func (s *Server) yearOverview(year int) yearOverview {
 			t := partTime{Day: d, Part: p}
 			for _, b := range local { // newest version first
 				if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
-					t.NS, t.Source, t.Canonical = b.MedianNS, "bench", b.Canonical
+					t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
 					break
 				}
 			}

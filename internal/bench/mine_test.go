@@ -10,6 +10,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team/teamtest"
@@ -122,5 +123,89 @@ func TestRepoID(t *testing.T) {
 	}
 	if SameRepo("git@github.com:peter/aoc.git", "git@github.com:peter/aoc-2025.git") || SameRepo("/tmp/a", "/tmp/b") {
 		t.Error("different repos match")
+	}
+}
+
+// A benchmark runs the code a dozen times, so it sees code whose answer
+// changes between runs: every run's answer is kept, the result is marked
+// nondeterministic, and its code hash is the one runs of that code record,
+// so the check can set it beside them.
+func TestMineNondeterministic(t *testing.T) {
+	r := newRig(t)
+	r.e.LocalRoot = t.TempDir()
+	mine := memberRepo(t)
+	other, err := r.inputs.Add(2026, 1, []byte(fakeaoc.Invented(1).Input("stranger")+"\n"), inputs.Answers{Kind: inputs.KindInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, _, _ := r.inputs.Personal(2026, 1)
+	// The stranger's input (no proven answer) and yours: every second run
+	// prints 7290 instead.
+	seen := map[string]int{}
+	r.m.alter = func(input string, out []byte) []byte {
+		if input != other.InputPath() && input != personal.InputPath() {
+			return out
+		}
+		if seen[input]++; seen[input]%2 == 0 {
+			return []byte("7290\n")
+		}
+		return out
+	}
+	if _, err := r.e.Do(context.Background(), Job{ID: "j", Trigger: TriggerManual, Year: 2026, Days: []int{1}, Mine: &Mine{Repo: mine, Parts: []int{1}}}); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := ReadLocal(r.e.LocalRoot, 2026, 1)
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("%v %+v", err, rs)
+	}
+	code := repofiles.DayHash(mine, 1)
+	if code == "" {
+		t.Fatal("no day hash")
+	}
+	for _, x := range rs {
+		if x.Code != code {
+			t.Fatalf("bench code %q, runs would record %q", x.Code, code)
+		}
+		switch x.Input {
+		case other.ID:
+			// No proven answer: measured to the end, every answer kept
+			// (1 qualifying + 1 warmup + 3 measured runs).
+			if x.Verdict != runs.Unverified || len(x.Answers) != 5 || len(x.WallNS) != 3 || !x.Nondeterministic() || !strings.HasSuffix(x.Differs(), " · 7290 ×2") {
+				t.Fatalf("unverified: %+v %q", x, x.Differs())
+			}
+		case personal.ID:
+			// A proven answer: the first different answer is wrong and stops it.
+			if x.Verdict != runs.Wrong || len(x.Answers) != 2 || !x.Nondeterministic() {
+				t.Fatalf("proven: %+v", x)
+			}
+		default:
+			if x.Nondeterministic() || len(x.Answers) != 5 || x.Differs() != "" {
+				t.Fatalf("steady: %+v", x)
+			}
+		}
+	}
+	// History shows the version from your own input's result, marked.
+	if h := History(rs, 5); len(h) != 1 || !h[0].Nondeterministic || !h[0].Personal || h[0].Differs == "" {
+		t.Fatalf("%+v", h)
+	}
+	// The sightings carry each distinct answer with its count.
+	ds := runs.Disagreements(Sightings(rs))
+	d, ok := ds[runs.Group{Code: code, Input: other.ID, Part: 1}]
+	if len(ds) != 2 || !ok || !strings.HasSuffix(d.Text(" · "), " · bench×2 7290") {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+// Older results have no code hash: they are never compared.
+func TestOlderBenchResultsAreNotCompared(t *testing.T) {
+	rs := []LocalResult{{Input: "in", Part: 1, Answers: []string{"1", "2"}}}
+	if ss := Sightings(rs); len(ss) != 0 {
+		t.Fatalf("%+v", ss)
+	}
+	if !rs[0].Nondeterministic() || rs[0].Differs() != "1 ×1 · 2 ×1" {
+		t.Fatalf("%q", rs[0].Differs())
+	}
+	if (LocalResult{Answers: []string{"7", "7"}}).Nondeterministic() || (LocalResult{}).Nondeterministic() {
+		t.Fatal("agreeing runs are not nondeterministic")
 	}
 }

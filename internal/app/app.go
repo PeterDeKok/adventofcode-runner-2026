@@ -291,7 +291,7 @@ func (a *App) Submitter() (*submit.Submitter, error) {
 	}
 	return &submit.Submitter{
 		Gateway: gw, Submissions: a.Submissions, Inputs: a.Inputs, Clock: a.Clock,
-		Runs: a.Runs, CodeHash: a.DayCodeHash,
+		Runs: a.Runs, CodeHash: a.DayCodeHash, Benchmarks: a.BenchSightings,
 		AfterAccept: func(ctx context.Context, year, day, part int) {
 			w, err := a.Watcher(year)
 			if err != nil {
@@ -320,6 +320,17 @@ func (a *App) DayCodeHash(year, day int) string {
 		}
 	}
 	return repofiles.ContractDayHash(c, day)
+}
+
+// BenchSightings are the answers your benchmarks of a day printed, for the
+// determinism check beside the runs' (bench.Sightings; none when the log
+// cannot be read).
+func (a *App) BenchSightings(year, day int) []runs.Sighting {
+	rs, err := bench.ReadLocal(a.DataDir(), year, day)
+	if err != nil {
+		return nil
+	}
+	return bench.Sightings(rs)
 }
 
 // Watcher builds the unlock watcher for a year.

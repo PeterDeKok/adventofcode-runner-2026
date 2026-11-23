@@ -138,6 +138,11 @@ type entry struct {
 	walls      []int64
 	peak       int64
 	live       bool // still being measured
+	// answers is what each run printed, every round (the qualifying run
+	// and the warmups too): one benchmark runs the code a dozen times, so
+	// it is the cheapest place to see code that does not always give the
+	// same answer. Kept in your local log only, never in the stats repo.
+	answers []string
 }
 
 // unit is the entries that share one build (one run VM per round).
@@ -492,6 +497,9 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 			return ctx.Err()
 		}
 		verdict, reason := judge(res, err, en, limit)
+		if verdict != runs.Failed && verdict != runs.TimedOut {
+			en.answers = append(en.answers, executor.Answer(res.Stdout))
+		}
 		if verdict == runs.Unverified {
 			verdict, en.unverified = runs.Correct, true // nothing to judge against: keep measuring
 		}

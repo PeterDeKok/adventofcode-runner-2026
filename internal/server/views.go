@@ -300,6 +300,10 @@ type runView struct {
 	// (submit.KnownWrong, submit.OutOfBounds): your input's runs of an
 	// unsolved part only.
 	Refused string `json:"refused,omitempty"`
+	// Differs is set when runs (or benchmarks) of this run's code on its
+	// input gave different answers: who printed what, "#4 7291 · #6 7290"
+	// (runs.Disagreement). Agreement is never shown: it proves nothing.
+	Differs string `json:"differs,omitempty"`
 }
 
 type partView struct {
@@ -377,8 +381,10 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Watch = s.watchView(year, day, v.Repo)
 
 	v.Benchmarks = []bench.Version{}
+	var benched []runs.Sighting
 	if rs, err := bench.ReadLocal(a.DataDir(), year, day); err == nil {
 		v.Benchmarks = bench.History(rs, 5)
+		benched = bench.Sightings(rs)
 	}
 	v.BenchJob = mineJobState(a.BenchQueue(), year, day)
 
@@ -419,6 +425,16 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			rv.Refused = known[rec.Part].Refuses(rec.Answer)
 		}
 		views[i] = rv
+	}
+	differs := runs.Disagreements(append(runs.Sightings(recs), benched...))
+	for i := range views {
+		r := recs[i]
+		if r.Answer == "" || r.Verdict == runs.Failed || r.Verdict == runs.TimedOut {
+			continue // no answer to compare: not part of it
+		}
+		if d, ok := differs[runs.Group{Code: r.Code, Input: r.Input, Solution: r.Solution, Part: r.Part}]; ok && r.Code != "" {
+			views[i].Differs = d.Text(" · ")
+		}
 	}
 	for i := len(views) - 1; i >= 0; i-- {
 		v.Runs = append(v.Runs, views[i])

@@ -10,6 +10,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 )
@@ -46,6 +47,68 @@ type LocalResult struct {
 	Warmups         int       `json:"warmups" doc:"warmup runs before the measured ones"`
 	Key             string    `json:"key" doc:"cache key: code, executor, input, part, profile, measurement, solution"`
 	Team            string    `json:"team,omitempty" doc:"stats repo commit, when the result also went to the team"`
+	// Code and Answers feed the determinism check: Code ties a benchmark
+	// to the runs of the same code, Answers shows whether its runs agreed.
+	Code    string   `json:"code,omitempty" doc:"hash of the day's code that was measured, as runs record it (absent: older results)"`
+	Answers []string `json:"answers,omitempty" doc:"what each run printed, in order: the qualifying run, the warmups, the measured runs (failed and timed-out runs add nothing; absent: older results). More than one distinct answer: nondeterministic, and its times are unreliable"`
+}
+
+// Nondeterministic reports whether the benchmark's runs printed more than
+// one distinct answer: the code did different work between runs, so its
+// times do not measure one thing.
+func (r LocalResult) Nondeterministic() bool {
+	for _, a := range r.Answers {
+		if a != r.Answers[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// answerCounts is each distinct answer with how many runs printed it, in
+// the order they were first printed.
+func (r LocalResult) answerCounts() ([]string, map[string]int) {
+	var order []string
+	n := map[string]int{}
+	for _, a := range r.Answers {
+		if n[a] == 0 {
+			order = append(order, a)
+		}
+		n[a]++
+	}
+	return order, n
+}
+
+// Differs is a nondeterministic benchmark's answers in a few words, "7291
+// ×8 · 7290 ×5" ("" when its runs agreed).
+func (r LocalResult) Differs() string {
+	if !r.Nondeterministic() {
+		return ""
+	}
+	order, n := r.answerCounts()
+	parts := make([]string, len(order))
+	for i, a := range order {
+		parts[i] = fmt.Sprintf("%s ×%d", a, n[a])
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Sightings are the benchmarks' answers for the determinism check: one
+// per distinct answer of each result with a code hash (older results have
+// none and are never compared), counted by the runs that printed it.
+func Sightings(rs []LocalResult) []runs.Sighting {
+	var out []runs.Sighting
+	for _, r := range rs {
+		if r.Code == "" {
+			continue
+		}
+		order, n := r.answerCounts()
+		for _, a := range order {
+			out = append(out, runs.Sighting{Code: r.Code, Input: r.Input, Personal: r.Personal, Part: r.Part, Solution: r.Solution,
+				Answer: a, At: r.At, Count: n[a]})
+		}
+	}
+	return out
 }
 
 func init() {
@@ -54,7 +117,7 @@ func init() {
 		Path:     "bench/mine/<year>/d<DD>.jsonl",
 		Encoding: "JSON Lines, append-only",
 		Schema:   LocalSchema,
-		Doc:      "Benchmarks of your own code (aoc bench DAY): one record per part, input and solution each time it is measured, so the log is the history. Only these stay on this machine; results from a clean, pushed commit can also go to the team's stats repo.",
+		Doc:      "Benchmarks of your own code (aoc bench DAY): one record per part, input and solution each time it is measured, so the log is the history. Only these stay on this machine; results from a clean, pushed commit can also go to the team's stats repo (without code and answers). Contains answers: keep it local.",
 		Example:  LocalResult{},
 	})
 }
@@ -93,6 +156,11 @@ type Version struct {
 	Team      bool      `json:"team,omitempty"` // also in the team's stats
 	Personal  bool      `json:"personal"`       // measured on your own input
 	At        time.Time `json:"at"`
+	// Nondeterministic: its runs printed different answers, so the times
+	// are unreliable (the code did different work between runs); Differs
+	// says which, "7291 ×8 · 7290 ×5".
+	Nondeterministic bool   `json:"nondeterministic,omitempty"`
+	Differs          string `json:"differs,omitempty"`
 }
 
 // History groups local results by solution and part (main first), newest
@@ -156,6 +224,7 @@ func History(rs []LocalResult, n int) []Version {
 			v.MedianNS = team.Median(r.WallNS)
 			v.LoNS, v.HiNS, v.Runs = team.TrimmedRange(r.WallNS)
 			v.Verdict, v.Reason, v.Canonical, v.Team, v.Personal, v.At = r.Verdict, r.Reason, r.Bench == "canonical", r.Team != "", r.Personal, r.At
+			v.Nondeterministic, v.Differs = r.Nondeterministic(), r.Differs()
 			out = append(out, v)
 		}
 	}

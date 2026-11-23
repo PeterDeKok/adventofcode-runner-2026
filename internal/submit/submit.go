@@ -31,6 +31,9 @@ type Submitter struct {
 	// given (the refusals do not need them).
 	Runs     runs.Log
 	CodeHash func(year, day int) string // the day's code as it is now ("" unknown)
+	// Benchmarks are the answers your benchmarks of the day printed
+	// (bench.Sightings), for the nondeterministic warning; nil: runs only.
+	Benchmarks func(year, day int) []runs.Sighting
 	// AfterAccept, if set, runs after an accepted answer was recorded (the
 	// watcher re-fetches the story so part 2 appears).
 	AfterAccept func(ctx context.Context, year, day, part int)

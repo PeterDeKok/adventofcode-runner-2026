@@ -305,3 +305,120 @@ func TestUnacknowledged(t *testing.T) {
 		t.Fatal("all acknowledged")
 	}
 }
+
+// The same code gave different answers on your input: whichever one is
+// submitted, AoC's verdict would be luck.
+func TestWarnNondeterministic(t *testing.T) {
+	r := newWrig(t)
+	r.clean("c1", "1234")                                                          // #3
+	id := r.run(runs.Record{Answer: "1235", Verdict: runs.Unverified, Code: "c1"}) // #4
+	p := r.preview(1, "1235", id)
+	if codes(p.Warnings) != WarnNondeterministic || texts(p.Warnings) != "this code gave different answers on your input (#3 1234, #4 1235)" {
+		t.Fatalf("%+v", p.Warnings)
+	}
+	// Typed: the current code's runs are what it is judged by.
+	if p := r.preview(1, "1234", ""); codes(p.Warnings) != WarnTyped+","+WarnNondeterministic {
+		t.Fatalf("typed: %+v", p.Warnings)
+	}
+	// Once the code changed, a typed answer is about the new code: quiet.
+	r.code = "c2"
+	if p := r.preview(1, "77", ""); strings.Contains(codes(p.Warnings), WarnNondeterministic) {
+		t.Fatalf("new code: %+v", p.Warnings)
+	}
+}
+
+// Different code, runs before code hashes, failed runs and samples do not
+// make the warning.
+func TestWarnNondeterministicNeedsTheSameCodeOnYourInput(t *testing.T) {
+	cases := map[string]func(r *wrig) string{
+		"different code": func(r *wrig) string {
+			r.clean("c0", "1")
+			return r.clean("c1", "1234")
+		},
+		"no code hash": func(r *wrig) string {
+			r.run(runs.Record{Answer: "1", Verdict: runs.Unverified})
+			return r.run(runs.Record{Answer: "1234", Verdict: runs.Unverified})
+		},
+		"failed and timed out": func(r *wrig) string {
+			r.run(runs.Record{Answer: "1", Verdict: runs.Failed, Code: "c1"})
+			r.run(runs.Record{Answer: "2", Verdict: runs.TimedOut, Code: "c1"})
+			return r.clean("c1", "1234")
+		},
+		"a sample's runs": func(r *wrig) string {
+			r.run(runs.Record{InputKind: inputs.KindSample, Input: r.samples[0].ID, Answer: "8", Verdict: runs.Wrong, Code: "c1"})
+			return r.clean("c1", "1234")
+		},
+		"another solution": func(r *wrig) string {
+			r.run(runs.Record{Answer: "1", Verdict: runs.Unverified, Code: "c1", Solution: "fast"})
+			return r.clean("c1", "1234")
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newWrig(t)
+			id := setup(r)
+			if p := r.preview(1, "1234", id); strings.Contains(codes(p.Warnings), WarnNondeterministic) {
+				t.Fatalf("%+v", p.Warnings)
+			}
+		})
+	}
+}
+
+// A benchmark of the code is a dozen runs: when they disagreed, or agreed
+// on something else than a run, the warning says so.
+func TestWarnNondeterministicFromABenchmark(t *testing.T) {
+	r := newWrig(t)
+	id := r.clean("c1", "1234")
+	at := time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
+	bench := []runs.Sighting{
+		{Code: "c1", Input: r.personal.ID, Personal: true, Part: 1, Answer: "1234", At: at, Count: 9},
+		{Code: "c1", Input: r.personal.ID, Personal: true, Part: 1, Answer: "1233", At: at, Count: 4},
+		{Code: "c0", Input: r.personal.ID, Personal: true, Part: 1, Answer: "5", At: at, Count: 13}, // older code
+	}
+	r.s.Benchmarks = func(year, day int) []runs.Sighting { return bench }
+	p := r.preview(1, "1234", id)
+	if codes(p.Warnings) != WarnNondeterministic || texts(p.Warnings) != "this code gave different answers on your input (#3 bench×9 1234, bench×4 1233)" {
+		t.Fatalf("%+v", p.Warnings)
+	}
+	// A benchmark that agreed with the run says nothing (and nothing says
+	// "deterministic" either).
+	bench = bench[:1]
+	if p := r.preview(1, "1234", id); len(p.Warnings) != 0 {
+		t.Fatalf("%+v", p.Warnings)
+	}
+}
+
+// The warning goes through the acknowledgement like any other: one that
+// appears after the preview (a second run disagreed meanwhile) stops the
+// submission; acknowledged, it is sent.
+func TestSubmitStopsAtANewNondeterministicWarning(t *testing.T) {
+	r := newRig(t)
+	dir := r.s.Inputs.Root
+	r.s.Runs, r.s.CodeHash = runs.Log{Root: dir}, func(int, int) string { return "c1" }
+	pe, _, _ := r.s.Inputs.Personal(2026, 2)
+	run := func(id, answer string) {
+		r.s.Runs.Append(runs.Record{ID: id, Year: 2026, Day: 2, Part: 1, Input: pe.ID, InputKind: inputs.KindInput, Personal: true, Answer: answer, Verdict: runs.Unverified, Code: "c1"})
+	}
+	run("r1", r.right)
+	p, err := r.s.Preview(2026, 2, 1, r.right, "r1")
+	if err != nil || codes(p.Warnings) != WarnUnclean {
+		t.Fatalf("%+v %v", p, err)
+	}
+	run("r2", r.right+"0") // [run again] printed something else
+	before := len(r.srv.Requests())
+	if _, err := r.s.Submit(context.Background(), p); !errors.Is(err, ErrNewWarning) || !strings.Contains(err.Error(), "different answers") {
+		t.Fatalf("submitted past a new warning: %v", err)
+	}
+	if len(r.srv.Requests()) != before {
+		t.Fatal("a stopped submission reached the server")
+	}
+	if p, err = r.s.Preview(2026, 2, 1, r.right, "r1"); err != nil || codes(p.Warnings) != WarnUnclean+","+WarnNondeterministic {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if len(p.Unacknowledged([]string{WarnUnclean})) != 1 || len(p.Unacknowledged([]string{WarnUnclean, WarnNondeterministic})) != 0 {
+		t.Fatalf("%+v", p.Warnings)
+	}
+	if rec, err := r.s.Submit(context.Background(), p); err != nil || rec.Outcome != submissions.Accepted {
+		t.Fatalf("%+v %v", rec, err)
+	}
+}

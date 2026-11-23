@@ -251,11 +251,24 @@ func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
 	if err != nil || len(rs) == 0 {
 		return false
 	}
-	c.Printf("\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
-	for _, v := range bench.History(rs, n) {
+	c.Printf("%s", localTable(bench.History(rs, n)))
+	return true
+}
+
+// localTable is the history as printLocal shows it. A nondeterministic
+// version's times are marked (!) and explained under its row: its runs
+// printed different answers, so they timed different work.
+func localTable(vs []bench.Version) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
+	odd := false
+	for _, v := range vs {
 		med, rng := "-", "-"
 		if v.Runs > 0 {
 			med, rng = dur(&v.MedianNS), dur(&v.LoNS)+"–"+dur(&v.HiNS)
+			if v.Nondeterministic {
+				med, rng = med+" !", rng+" !"
+			}
 		}
 		verdict := strings.ReplaceAll(v.Verdict, "_", " ")
 		if !v.Canonical {
@@ -267,10 +280,18 @@ func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
 		if !v.Personal {
 			verdict += " *"
 		}
-		c.Printf("%-10s %-4d %-26s %-10s %-21s %-12s %s\n", v.Solution, v.Part, v.Code, med, rng, verdict, v.At.Local().Format("Jan 2 15:04"))
+		fmt.Fprintf(&b, "%-10s %-4d %-26s %-10s %-21s %-12s %s\n", v.Solution, v.Part, v.Code, med, rng, verdict, v.At.Local().Format("Jan 2 15:04"))
+		if v.Nondeterministic {
+			odd = true
+			fmt.Fprintf(&b, "  ⚠ nondeterministic: its runs printed different answers (%s); the times are unreliable\n", v.Differs)
+		}
 	}
-	c.Printf("median and range (without the fastest and slowest) of the measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input\n")
-	return true
+	fmt.Fprintf(&b, "median and range (without the fastest and slowest) of the measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input")
+	if odd {
+		fmt.Fprintf(&b, " · ! unreliable: the code did different work between runs")
+	}
+	b.WriteString("\n")
+	return b.String()
 }
 
 func printJobResult(c *Ctx, j bench.Job) {

@@ -125,33 +125,49 @@ func HashOverlay(dir string, files []string, overlay map[string][]byte) string {
 	for f := range overlay {
 		all[f] = true
 	}
-	sorted := make([]string, 0, len(all))
+	sums := make([]Sum, 0, len(all))
 	for f := range all {
-		sorted = append(sorted, f)
-	}
-	sort.Strings(sorted)
-	h := sha256.New()
-	for _, f := range sorted {
-		var sum [32]byte
-		var mode fs.FileMode
+		s := Sum{Name: f}
 		if b, ok := overlay[f]; ok {
-			sum = sha256.Sum256(b)
-			fmt.Fprintf(h, "%s\x00%x\x00%o\n", f, sum, mode)
+			s.Sum = sha256.Sum256(b)
+			sums = append(sums, s)
 			continue
 		}
 		p := filepath.Join(dir, filepath.FromSlash(f))
 		st, err := os.Lstat(p)
 		switch {
 		case err != nil:
-			sum = sha256.Sum256([]byte("missing"))
+			s.Sum = sha256.Sum256([]byte("missing"))
 		case st.Mode()&fs.ModeSymlink != 0:
 			l, _ := os.Readlink(p)
-			sum = sha256.Sum256([]byte("link:" + l))
+			s.Sum = sha256.Sum256([]byte("link:" + l))
 		default:
-			sum = fileSum(p)
-			mode = st.Mode().Perm() & 0o111
+			s.Sum = fileSum(p)
+			s.Mode = st.Mode().Perm() & 0o111
 		}
-		fmt.Fprintf(h, "%s\x00%x\x00%o\n", f, sum, mode)
+		sums = append(sums, s)
+	}
+	return HashSums(sums)
+}
+
+// Sum is one file as Hash sees it: its name (slash-separated, relative to
+// the repo), its content's sha256 (a link's "link:<target>" instead) and
+// its executable bits (0 for a link).
+type Sum struct {
+	Name string
+	Sum  [32]byte
+	Mode fs.FileMode
+}
+
+// HashSums is Hash for files already read: a benchmark hashes the copy it
+// unpacked from a tar with it, from the tar's own modes, so a umask on the
+// copy cannot make the same code hash differently from its runs.
+func HashSums(files []Sum) string {
+	sorted := append([]Sum(nil), files...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	h := sha256.New()
+	for _, f := range sorted {
+		fmt.Fprintf(h, "%s\x00%x\x00%o\n", f.Name, f.Sum, f.Mode&0o111)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

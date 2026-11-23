@@ -28,6 +28,9 @@ import (
 type testMachine struct {
 	gateOK bool
 	runs   int
+	// alter, when set, rewrites what a run on an input (its path)
+	// printed: code whose answer changes between runs.
+	alter func(input string, stdout []byte) []byte
 }
 
 const testInput = "/aoc-test-input"
@@ -58,6 +61,9 @@ func (s *testSession) Run(ctx context.Context, o vm.RunOptions) (executor.Result
 	cmd := strings.ReplaceAll(o.Command, testInput, o.Input)
 	r := executor.Native{}.Run(ctx, executor.Spec{Executor: "go", Dir: s.dir, Command: cmd, Timeout: o.Timeout, Phase: "run"})
 	r.ProcWall = r.Wall
+	if s.m.alter != nil && r.Err == nil {
+		r.Stdout = s.m.alter(o.Input, r.Stdout)
+	}
 	return r, nil
 }
 func (s *testSession) Close() error { return nil }

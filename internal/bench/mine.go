@@ -5,19 +5,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
@@ -52,7 +51,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 		sum.Bench = "non-canonical: " + why
 	}
 	commit, dirty := e.gitState(ctx, m.Repo)
-	snap, tree, err := snapshot(m.Repo)
+	snap, tree, files, err := snapshot(m.Repo)
 	if err != nil {
 		return sum, fmt.Errorf("copying the working tree: %w", err)
 	}
@@ -133,6 +132,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, VMProfile: e.Profile, Machine: e.MachineID,
 			Bench: sum.Bench, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
 			Measurement: runs.MeasurementVersion, Warmups: e.Warmups, Key: en.key, Team: sum.Commit,
+			Code: dayCode(c, en.day, files), Answers: en.answers,
 		}
 		if err := appendLocal(e.LocalRoot, r); err != nil {
 			return sum, err
@@ -301,22 +301,17 @@ func repoID(u string) string {
 
 // snapshot copies the files a VM gets from dir (vm.RepoTar) into a fresh
 // temporary directory, so edits during the benchmark change nothing, and
-// returns it with a hash of the files.
-func snapshot(dir string) (string, string, error) {
+// returns it with a hash of the files and each file's sum (for dayCode).
+func snapshot(dir string) (string, string, []repofiles.Sum, error) {
 	b, err := vm.RepoTar(dir)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	tmp, err := os.MkdirTemp("", "aoc-bench-mine-")
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
-	type file struct {
-		name string
-		sum  [32]byte
-		mode int64
-	}
-	var files []file
+	var files []repofiles.Sum
 	tr := tar.NewReader(bytes.NewReader(b))
 	for {
 		h, err := tr.Next()
@@ -325,7 +320,7 @@ func snapshot(dir string) (string, string, error) {
 		}
 		if err != nil {
 			os.RemoveAll(tmp)
-			return "", "", err
+			return "", "", nil, err
 		}
 		name := filepath.Clean(h.Name)
 		if !filepath.IsLocal(name) {
@@ -339,24 +334,36 @@ func snapshot(dir string) (string, string, error) {
 			data, err := io.ReadAll(tr)
 			if err != nil {
 				os.RemoveAll(tmp)
-				return "", "", err
+				return "", "", nil, err
 			}
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			if err := os.WriteFile(p, data, os.FileMode(h.Mode)&0o755|0o600); err != nil {
 				os.RemoveAll(tmp)
-				return "", "", err
+				return "", "", nil, err
 			}
-			files = append(files, file{name, sha256.Sum256(data), h.Mode & 0o111})
+			files = append(files, repofiles.Sum{Name: filepath.ToSlash(name), Sum: sha256.Sum256(data), Mode: os.FileMode(h.Mode) & 0o111})
 		case tar.TypeSymlink:
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			os.Symlink(h.Linkname, p)
-			files = append(files, file{name, sha256.Sum256([]byte("link:" + h.Linkname)), 0})
+			files = append(files, repofiles.Sum{Name: filepath.ToSlash(name), Sum: sha256.Sum256([]byte("link:" + h.Linkname))})
 		}
 	}
-	sort.Slice(files, func(a, b int) bool { return files[a].name < files[b].name })
-	h := sha256.New()
-	for _, f := range files {
-		fmt.Fprintf(h, "%s\x00%x\x00%o\n", f.name, f.sum, f.mode)
+	return tmp, repofiles.HashSums(files), files, nil
+}
+
+// dayCode is the hash runs record as their code (repofiles.DayHash) for
+// the snapshot's files, from the sums the tar gave: a benchmark and a run
+// of the same code get the same hash, so their answers can be compared.
+func dayCode(c *contract.Contract, day int, files []repofiles.Sum) string {
+	names := make([]string, len(files))
+	byName := map[string]repofiles.Sum{}
+	for i, f := range files {
+		names[i] = f.Name
+		byName[f.Name] = f
 	}
-	return tmp, hex.EncodeToString(h.Sum(nil))[:16], nil
+	var keep []repofiles.Sum
+	for _, n := range repofiles.DayScope(c, day, names) {
+		keep = append(keep, byName[n])
+	}
+	return repofiles.HashSums(keep)
 }
