@@ -415,6 +415,14 @@ line shows what is running, another command is refused at once, and `x` or
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
 
+A locked day's `-- at unlock --` list is a checklist of what happens and
+when: the day's code (with code before unlock), the story and input
+fetches, the sample suggestions and the notification. Each line turns
+`[done]` (or `[failed]`, with the reason) as it happens, and the list stays
+up after unlock until the story is in. After that, the day's card says
+where the code is and when the data came in: `code d02/ · created 05:55`
+(the full path on hover) and `fetched story 06:00:01 · input 06:00:06`.
+
 A solution repo needs only `aoc.toml` (or a `Makefile`); see `examples/` and
 `aoc formats`. Set `repo = "~/path"` in the profile, pass `-repo`, or run from
 inside the repo.

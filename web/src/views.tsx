@@ -4,6 +4,7 @@ import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
+import { checklist, codeRow, fetchedRow } from "./unlockplan";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
@@ -154,10 +155,10 @@ export function fetchProgress(view: DayView, now: number): string | null {
   return "story in · fetching your input (requests to adventofcode.com are spaced 5 s)…";
 }
 
-export function Locked(props: { view: DayView; now: number; ready: Ready; autoFetch: boolean }) {
+export function Locked(props: { view: DayView; now: number; ready: Ready; autoFetch: boolean; notify: string; onSkip: () => void }) {
   const { view } = props;
   const progress = fetchProgress(view, props.now);
-  const delay = view.auto_fetch ? (Date.parse(view.auto_fetch.at) - Date.parse(view.unlock)) / 1000 : null;
+  const lines = checklist(view, props.now, props.autoFetch, props.notify);
   return (
     <>
       <section className="locked">
@@ -170,22 +171,25 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
       </section>
       <section>
         <div className="sec-head"><span>-- at unlock --</span></div>
-        <div className="list">
-          {[
-            ["fetch story", props.autoFetch
-              ? `unlock + ${delay !== null ? delay.toFixed(1) : "a few"} s (your clock's lead over adventofcode.com, plus 1 s), once, then cached`
-              : "auto-fetch is off: run `fetch`"],
-            ["fetch personal input", "right after the story"],
-            ["suggest samples", "from the story, for you to confirm"],
-            ["notify", "desktop notification when ready (if allowed)"],
-          ].map(([what, how]) => (
-            <div className="line" key={what}><span className="muted">[wait]</span><span>{what}</span><span className="muted">{how}</span></div>
+        <div className="checklist" role="list">
+          {lines.map((l) => (
+            <div className="check" role="listitem" key={l.key}>
+              <span className={markClass[l.mark]}>[{l.mark}]</span>
+              <span>{l.what}</span>
+              <span className="muted">{l.when}</span>
+              <span className={l.mark === "failed" ? "bad" : "muted"} title={l.title}>
+                {l.how}
+                {l.skip && <> · <button className="link-btn" onClick={props.onSkip}>[skip]</button></>}
+              </span>
+            </div>
           ))}
         </div>
       </section>
     </>
   );
 }
+
+const markClass: Record<string, string> = { done: "ok", wait: "muted", failed: "bad", skipped: "warn", off: "muted" };
 
 export function Story(props: { view: DayView; auto: boolean; onFetch: () => void; onGo: (year: number, day: number) => void }) {
   const { view } = props;
@@ -465,6 +469,8 @@ export function DaySummary(props: { view: DayView }) {
   const pass = conf.filter((s) => s.last?.verdict === "correct").length;
   const toConfirm = view.samples.length - conf.length;
   const wrong = view.parts.filter((p) => p.wrong_count > 0).map((p) => `${p.wrong_count} (part ${p.part})`);
+  const code = codeRow(view);
+  const fetchedAt = fetchedRow(view);
   return (
     <section className="card">
       <div className="title">-- day {pad2(view.day)} --</div>
@@ -478,7 +484,8 @@ export function DaySummary(props: { view: DayView }) {
         )}
         <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
         <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
-        <div><span>input</span><span className={view.input ? undefined : "warn"}>{view.input ? "cached" : "not fetched"}</span></div>
+        {code && <div><span>code</span><span title={code.title}>{code.text}</span></div>}
+        <div><span>fetched</span><span><span className="nowrap">story {fetchedAt.story}</span> · <span className="nowrap">input <span className={view.input ? undefined : "warn"} title={view.input ? undefined : "not fetched"}>{fetchedAt.input}</span></span></span></div>
       </div>
     </section>
   );

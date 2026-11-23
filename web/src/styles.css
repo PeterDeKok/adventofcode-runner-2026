@@ -104,10 +104,20 @@ kbd {
 .sec-head .keys { font-size: 13px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .line { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }
+/* the at-unlock checklist: mark, step, time, detail */
+.checklist { display: grid; grid-template-columns: max-content max-content max-content 1fr; gap: 6px 20px; align-items: baseline; }
+.checklist .check { display: contents; }
+@media (max-width: 640px) {
+  .checklist { grid-template-columns: max-content 1fr; }
+  .checklist .check > span:nth-child(3):empty { display: none; }
+}
+/* the announcement of a day's code (code before unlock) */
+.early-banner { margin-bottom: 12px; }
 .ok { color: var(--green); }
 .bad { color: var(--red); }
 .warn { color: var(--amber); }
 .muted { color: var(--muted); }
+.nowrap { white-space: nowrap; }
 .link-btn { background: none; border: none; padding: 0; color: var(--green); }
 .link-btn:hover { color: var(--green-hi); }
 

@@ -73,7 +73,7 @@ func TestCodeBeforeUnlockStartsTheRepoAndTheDay(t *testing.T) {
 	r.clk.Advance(daycode.Grace)
 	dv = r.waitFor(2, func(dv dayView) bool { return dv.EarlyCode.State == daycode.Created })
 	e := dv.EarlyCode
-	if e.Repo != repo || strings.Join(e.Files, ",") != "d02/main.go,d02/main_test.go" || len(e.RepoFiles) == 0 || !dv.Code {
+	if e.Repo != repo || strings.Join(e.Files, ",") != "d02/main.go,d02/main_test.go" || len(e.RepoFiles) == 0 || !dv.Code || dv.CodeDir != "d02" {
 		t.Fatalf("created: %+v (code %v)", e, dv.Code)
 	}
 	for _, f := range []string{"aoc.toml", "go.mod", ".gitignore", "d02/main.go"} {

@@ -244,6 +244,8 @@ type dayView struct {
 	EarlyCode *earlyCodeView `json:"early_code,omitempty"`
 	// Fetched is when the story and input came in.
 	Fetched fetchedView `json:"fetched"`
+	// CodeDir is the day's directory in a managed repo ("" otherwise).
+	CodeDir string `json:"code_dir,omitempty"`
 }
 
 type autoFetchView struct {
@@ -339,6 +341,9 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.AutoFetch = s.autoFetch(year, day, a.Clock.Now(), len(v.Articles) > 0, hasInput)
 	v.Fetch = s.fetchStatus(year, day)
 	v.EarlyCode = s.earlyCode(year, day, now, v.Locked)
+	if managed(a.Config.Profile) {
+		v.CodeDir = a.Config.Profile.DayDir(day)
+	}
 	v.Fetched = fetched(a.Cache(), year, day)
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()

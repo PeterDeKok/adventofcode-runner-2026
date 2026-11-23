@@ -6,6 +6,7 @@ import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { nextAnswer, splitRuns, watchToast } from "./watchfold";
+import { earlyBanner, showChecklist } from "./unlockplan";
 import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
@@ -299,6 +300,16 @@ export function App(props: { token: string }) {
     await loadDay(d);
     void loadState();
   }, [api, loadDay, loadState]);
+  // Code before unlock: skip the day's creation (that day only; n still works).
+  const skipCode = useCallback(async (d: number, y?: number) => {
+    const target = y !== undefined && y !== state?.year ? new Api(props.token, y) : api;
+    try {
+      await target.skipCode(d);
+      setToast({ ok: true, more: false, text: `day ${d}: its code will not be created by itself; n starts it` });
+    } catch (e) { setToast({ ok: false, more: false, text: String(e instanceof Error ? e.message : e) }); }
+    void loadState();
+    if (day !== null) void loadDay(day);
+  }, [api, day, loadDay, loadState, props.token, state?.year]);
   const cookieOK = state?.ready.cookie === "stored" || state?.ready.cookie === "test";
   useEffect(() => {
     if (!view || view.locked || view.fetch || view.auto_fetch || !cookieOK || tab !== "mine" || !picked) return; // auto-fetch has it
@@ -553,6 +564,7 @@ export function App(props: { token: string }) {
   }
 
   const next = state.next_unlock;
+  const checklistShown = !!view && showChecklist(view, now);
   // The daemon's watcher fetches only the default (current) event.
   const autoHere = state.auto_fetch && state.year === state.default_year;
   return (
@@ -561,6 +573,11 @@ export function App(props: { token: string }) {
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{error}</div>}
+        {state.early_code && tab !== "settings" && (
+          <div className="banner warn early-banner" role="status">
+            {earlyBanner(state.early_code, state.year, now)} · <button className="link-btn" onClick={() => void skipCode(state.early_code!.day, state.early_code!.year)}>[skip]</button>
+          </div>
+        )}
         {tab === "team" && (
           <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} bench={benchView}
             onQueue={async (members, days, force) => {
@@ -576,8 +593,8 @@ export function App(props: { token: string }) {
         {tab === "mine" && view && view.day === day && (
           <div className="columns">
             <main className="main">
-              {view.locked ? (
-                <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
+              {checklistShown ? (
+                <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} notify={notify} onSkip={() => void skipCode(view.day)} />
               ) : (
                 <>
                   {view.auto_fetch?.state === "input" && view.articles.length > 0 && (
@@ -601,7 +618,7 @@ export function App(props: { token: string }) {
               )}
             </main>
             <aside className="aside">
-              {view.locked ? (
+              {checklistShown ? (
                 <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
                   onUnlock={() => { void api.daemonUnlock().then(loadState, loadState); }}
                   onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />

@@ -17,7 +17,17 @@ export interface State {
   next_unlock?: UnlockRef; stars: number; days: DayTile[]; ready: Ready;
   running?: Running;
   years: YearRef[]; default_year: number;
+  early_code?: EarlyPending; // an announced creation of a day's code (code before unlock)
 }
+/** A day's code about to be created by the daemon (skip: POST .../code/skip). */
+export interface EarlyPending { year: number; day: number; at: string; dir: string }
+/** A day's code before unlock (internal/server/daycode.go): planned, announced, or what happened. */
+export interface EarlyCode {
+  state: "off" | "waiting" | "pending" | "created" | "exists" | "skipped" | "failed";
+  at?: string; dir: string; repo?: string; files?: string[]; repo_files?: string[]; error?: string;
+}
+/** When the story and input came in (the first successful response), else why the latest failed. */
+export interface Fetched { story?: string; story_error?: string; input?: string; input_error?: string }
 /** An event year for the year picker; data: anything stored locally. */
 export interface YearRef { year: number; days: number; stars: number; data: boolean }
 /** The command the service is running; others are refused until it ends. */
@@ -83,6 +93,7 @@ export interface DayView {
   repo: string; code: boolean; // the year's solutions repo; the day has code there
   auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
   code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
+  early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }
@@ -297,6 +308,10 @@ export class Api {
     return this.call(`/api/watch${this.q()}`, {
       method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, on }),
     });
+  }
+  /** Cancels the daemon's code before unlock for a day (that day only). */
+  skipCode(day: number): Promise<{ skipped: boolean }> {
+    return this.call(`/api/day/${day}/code/skip${this.q()}`, { method: "POST" });
   }
   fetchDay(day: number): Promise<{ state: string }> {
     return this.call(`/api/day/${day}/fetch${this.q()}`, { method: "POST" });
