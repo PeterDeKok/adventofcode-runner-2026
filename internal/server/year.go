@@ -45,6 +45,11 @@ type yearOverview struct {
 	Part2       *boxStats  `json:"part2"`
 	All         *boxStats  `json:"all"`
 	Slowest     *partTime  `json:"slowest"`
+	// Solves are the stars' solve times (accepted submissions only), with
+	// your private-leaderboard rank when the team data has it; RankWhy
+	// says why it does not.
+	Solves  []solveView `json:"solves"`
+	RankWhy string      `json:"rank_why,omitempty"`
 }
 
 func box(ns []int64) *boxStats {
@@ -123,6 +128,7 @@ func (s *Server) yearOverview(year int) yearOverview {
 		}
 	}
 	v.Part1, v.Part2, v.All = box(p1), box(p2), box(all)
+	v.Solves, v.RankWhy = s.yearSolves(year, v.Days, subs)
 	return v
 }
 

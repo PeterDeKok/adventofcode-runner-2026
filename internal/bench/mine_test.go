@@ -116,11 +116,11 @@ func teamRead(t *testing.T, r *rig) (team.File, error) {
 func TestRepoID(t *testing.T) {
 	same := []string{"git@github.com:Peter/aoc.git", "https://github.com/peter/aoc", "ssh://git@github.com:22/peter/aoc.git", "https://github.com/peter/aoc/"}
 	for _, u := range same[1:] {
-		if !sameRepo(same[0], u) {
+		if !SameRepo(same[0], u) {
 			t.Errorf("%s != %s (%s vs %s)", same[0], u, repoID(same[0]), repoID(u))
 		}
 	}
-	if sameRepo("git@github.com:peter/aoc.git", "git@github.com:peter/aoc-2025.git") || sameRepo("/tmp/a", "/tmp/b") {
+	if SameRepo("git@github.com:peter/aoc.git", "git@github.com:peter/aoc-2025.git") || SameRepo("/tmp/a", "/tmp/b") {
 		t.Error("different repos match")
 	}
 }

@@ -150,7 +150,7 @@ the dashboard stays on the day you are on.
 ## Use
 
 ```sh
-aoc status               # every day: locked/countdown, story, input, samples, stars
+aoc status               # every day: locked/countdown, story, input, samples, stars, solve times
 aoc fetch 3              # fetch day 3 now (refuses before unlock; cached forever)
 aoc story 3              # print the story from the local cache
 aoc samples 3            # list scraped sample suggestions
@@ -167,7 +167,25 @@ aoc update               # install the latest release now (release binaries)
 aoc version
 ```
 
-### Other years
+### Solve times
+
+Every star gets two times, both `h:mm:ss`, or `>24h` from a full day on
+(as adventofcode.com's personal stats show them, for every year):
+
+- **official:** from the day's unlock to the accepted answer (when its
+  response came in);
+- **yours:** from when you started the day to the accepted answer.
+
+You start a day with the first thing you do about it once it is unlocked:
+the dashboard showing it, `aoc new` or `n`, a run of it (`aoc run`, `r`,
+`t`, watch), or any other `aoc` command that names the day. Making or
+running the code before unlock counts as starting at the unlock; looking at
+a locked day does not count, and neither does the daemon's code before
+unlock (that is not you). The first start is kept, in
+`starts/<year>/dDD.json` (`aoc formats`). A day you had solved before
+starts were recorded has none, and shows `—`: file times are never taken
+as a guess. `aoc status` lists both per star (`TIME`, `YOURS`).
+
 
 One repo per year. The profile's `repo` is its own year's (the year in its
 name, e.g. `adventofcode-2026`); another year's repo sits next to it, named
@@ -581,6 +599,7 @@ skip without it; never commit real pages.
 | `internal/formats` | registry that generates `FORMATS.md` |
 | `internal/tui` | the terminal UI `aoc setup` uses: raw mode, keys, styles, select/input/list widgets (standard library + x/sys) |
 | `internal/scaffold` | `aoc setup` / `aoc new`: Go and Node templates, allow-list `.gitignore` |
+| `internal/solvetime` | solve times: the day's recorded start (first action wins), official and own times per star, `h:mm:ss` / `>24h` |
 | `internal/daycode` | the day's code before unlock: the game-day window, the 30 s announcement and skip, the per-day record |
 | `internal/update` | self-update: daily check, signed SHA256SUMS, quiet windows, atomic swap and rollback |
 | `internal/vm`, `internal/agent`, `cmd/aoc-agent` | VM executor: image pipeline, QEMU sessions, allowlisting proxy, benchmark gate; the guest agent (PID 1) and its protocol |

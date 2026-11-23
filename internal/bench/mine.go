@@ -253,7 +253,7 @@ func (e *Engine) teamMember(ctx context.Context, dir string, f team.File, commit
 	}
 	var me *team.Member
 	for i, m := range f.Members {
-		if m.Repo != "" && sameRepo(m.Repo, origin) {
+		if m.Repo != "" && SameRepo(m.Repo, origin) {
 			me = &f.Members[i]
 		}
 	}
@@ -271,9 +271,9 @@ func (e *Engine) teamMember(ctx context.Context, dir string, f team.File, commit
 	return *me, ""
 }
 
-// sameRepo compares two git remote URLs by host and path, so the SSH and
+// SameRepo compares two git remote URLs by host and path, so the SSH and
 // HTTPS forms of one repo match.
-func sameRepo(a, b string) bool { return repoID(a) == repoID(b) }
+func SameRepo(a, b string) bool { return repoID(a) == repoID(b) }
 
 func repoID(u string) string {
 	u = strings.ToLower(strings.TrimSpace(u))

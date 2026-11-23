@@ -134,3 +134,41 @@ func ReadSnapshot(dir string, year int) (Snapshot, bool, error) {
 	}
 	return s, true, nil
 }
+
+// Ranks is a member's place per star on the private leaderboard: for each
+// day ([0]) and part ([1]) they have, 1 plus the number of members who got
+// that star strictly earlier (equal times share a place). False when the
+// member is not on it. Members only: anything else would mean fetching
+// more than the snapshot holds.
+func (s Snapshot) Ranks(aocID int) (map[[2]int]int, bool) {
+	var me *BoardMember
+	for i := range s.Members {
+		if s.Members[i].AocID == aocID {
+			me = &s.Members[i]
+		}
+	}
+	if me == nil {
+		return nil, false
+	}
+	out := map[[2]int]int{}
+	for ds, parts := range me.Days {
+		d, err := strconv.Atoi(ds)
+		if err != nil {
+			continue
+		}
+		for ps, ts := range parts {
+			p, err := strconv.Atoi(ps)
+			if err != nil {
+				continue
+			}
+			rank := 1
+			for _, o := range s.Members {
+				if ots, ok := o.Days[ds][ps]; ok && ots < ts {
+					rank++
+				}
+			}
+			out[[2]int{d, p}] = rank
+		}
+	}
+	return out, true
+}

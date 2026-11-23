@@ -20,6 +20,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
@@ -98,6 +99,10 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	}
 	out.Contract = c
 	out.Warnings = LintRepo(c.Dir, r.DataDir)
+	// Running the day is starting it (solve times), whatever asked for the
+	// run: a command, the dashboard or the watcher. Not being able to say
+	// so never stops a run.
+	_, _, _ = solvetime.Start(r.DataDir, req.Year, req.Day, solvetime.Run, "", r.Clock.Now())
 
 	samples, err := r.Inputs.Samples(req.Year, req.Day)
 	if err != nil {

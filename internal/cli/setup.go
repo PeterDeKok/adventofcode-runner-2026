@@ -470,7 +470,9 @@ func (c *Ctx) optionalDay(args []string) (int, int, error) {
 		return 0, 0, err
 	}
 	a, _ := c.App()
-	return y, latestUnlocked(a, y), nil
+	d := latestUnlocked(a, y)
+	c.started(y, d)
+	return y, d, nil
 }
 
 // testSample is one $PUZZLE_SAMPLES entry.

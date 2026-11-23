@@ -275,3 +275,28 @@ func TestTeamFileValidation(t *testing.T) {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
+
+func TestLeaderboardRanks(t *testing.T) {
+	s := team.Snapshot{Members: []team.BoardMember{
+		{AocID: 1, Days: map[string]map[string]int64{"1": {"1": 100, "2": 300}, "2": {"1": 500}}},
+		{AocID: 2, Days: map[string]map[string]int64{"1": {"1": 50, "2": 300}, "2": {"1": 400, "2": 900}}},
+		{AocID: 3, Days: map[string]map[string]int64{"1": {"1": 90}}},
+		{AocID: 4},
+	}}
+	r, ok := s.Ranks(1)
+	want := map[[2]int]int{{1, 1}: 3, {1, 2}: 1, {2, 1}: 2} // a tie shares the place
+	if !ok || len(r) != len(want) {
+		t.Fatalf("ranks %v %v", r, ok)
+	}
+	for k, v := range want {
+		if r[k] != v {
+			t.Errorf("day %d part %d: rank %d, want %d", k[0], k[1], r[k], v)
+		}
+	}
+	if r, ok := s.Ranks(4); !ok || len(r) != 0 {
+		t.Errorf("no stars: %v %v", r, ok)
+	}
+	if _, ok := s.Ranks(9); ok {
+		t.Error("not on the leaderboard")
+	}
+}

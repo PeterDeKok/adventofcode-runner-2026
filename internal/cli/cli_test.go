@@ -173,7 +173,9 @@ func TestRunAndSubmitFromTheCLI(t *testing.T) {
 	if code != 0 || !strings.Contains(asked, answer) || !strings.Contains(o.String(), "accepted") {
 		t.Fatalf("submit: %d %q\n%s", code, asked, o.String())
 	}
-	if out, _, _ := h.run("status"); !regexp.MustCompile(`(?m)^2\s+unlocked\s+part 2\s+cached.*\*\s*$`).MatchString(out) {
+	// The star's solve times: official from unlock (a minute and a bit),
+	// yours from the fetch, the first command about the day.
+	if out, _, _ := h.run("status"); !regexp.MustCompile(`(?m)^2\s+unlocked\s+part 2\s+cached.*\*\s+0:01:0\d\s+0:00:0\d\s*$`).MatchString(out) {
 		t.Fatalf("status after accept:\n%s", out)
 	}
 	// Part 2 is now the default; the earlier part 1 run re-judges as correct.

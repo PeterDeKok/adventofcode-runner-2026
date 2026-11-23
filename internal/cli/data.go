@@ -15,6 +15,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
@@ -433,7 +434,7 @@ func status(c *Ctx) error {
 	}
 	cache := a.Cache()
 	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "DAY\tSTATE\tSTORY\tINPUT\tSAMPLES\tSTARS\n")
+	fmt.Fprintf(tw, "DAY\tSTATE\tSTORY\tINPUT\tSAMPLES\tSTARS\tTIME\tYOURS\n")
 	for d := 1; d <= n; d++ {
 		state := "unlocked"
 		if !calendar.Unlocked(year, d, now) {
@@ -470,7 +471,19 @@ func status(c *Ctx) error {
 				stars += "*"
 			}
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", d, state, story, input, samples, stars)
+		// Solve times per accepted star: official (from unlock) and
+		// yours (from the day's recorded start), as on adventofcode.com.
+		var official, yours []string
+		var start *solvetime.Record
+		if r, ok, _ := solvetime.Read(a.DataDir(), year, d); ok {
+			start = &r
+		}
+		for _, st := range solvetime.Stars(subs, year, d, start) {
+			official = append(official, solvetime.Format(st.Official))
+			yours = append(yours, solvetime.FormatPtr(st.Yours))
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d, state, story, input, samples, stars,
+			strings.Join(official, " "), strings.Join(yours, " "))
 	}
 	if err := tw.Flush(); err != nil {
 		return err

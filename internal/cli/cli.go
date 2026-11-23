@@ -19,6 +19,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tui"
 )
 
@@ -70,6 +71,7 @@ type Ctx struct {
 	Env
 	year int
 	app  *app.App
+	path string // the command, e.g. "samples confirm"
 }
 
 // App opens the shared core on first use.
@@ -155,6 +157,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 		return 0
 	}
 	cmd, rest, path := find(commands, args)
+	c.path = path
 	if cmd == nil {
 		fmt.Fprintf(env.Stderr, "aoc: unknown command %q (see `aoc help`)\n", args[0])
 		return 2
@@ -312,7 +315,30 @@ func (c *Ctx) dayArg(flagDay int, args []string) (year, day int, rest []string, 
 	if err = a.Calendar.Check(year, day); err != nil {
 		return
 	}
+	c.started(year, day)
 	return year, day, rest, nil
+}
+
+// started records that the day started (solve times): a command naming a
+// day is about it. Every such command passes through dayArg, which makes
+// this the one cheap hook for all of them, here and in the daemon (a
+// forwarded command parses its day there). aoc new and aoc run are making
+// and running the code, which counts before unlock too, as the unlock.
+func (c *Ctx) started(year, day int) {
+	a, err := c.App()
+	if err != nil {
+		return
+	}
+	trigger := solvetime.Command
+	switch c.path {
+	case "new":
+		trigger = solvetime.New
+	case "run":
+		trigger = solvetime.Run
+	}
+	if _, _, err := solvetime.Start(a.DataDir(), year, day, trigger, c.path, a.Clock.Now()); err != nil {
+		a.Log.Debug("recording the day's start", "day", day, "err", err)
+	}
 }
 
 // hasFlag reports whether args set the boolean flag name (-name, --name,

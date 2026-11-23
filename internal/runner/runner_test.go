@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 )
 
 const year, day = 2026, 4
@@ -311,5 +313,30 @@ func TestRunsRecordCodeAndTrigger(t *testing.T) {
 	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
 	if n := out.Main[0]; n.Trigger != "" || n.Code == "" || n.Code == m.Code {
 		t.Fatalf("after an edit: trigger %q code %q (was %q)", n.Trigger, n.Code, m.Code)
+	}
+}
+
+// Any run of a day starts it (solve times), whatever triggered it; one before
+// unlock starts it at the unlock.
+func TestARunStartsTheDay(t *testing.T) {
+	repo := examples(t)["go-toml"]
+	if repo == "" {
+		t.Skip("go not available")
+	}
+	unlock := calendar.Unlock(year, day)
+	for _, at := range []time.Time{unlock.Add(5 * time.Minute), unlock.Add(-time.Minute)} {
+		f := newFixture(t)
+		f.r.Clock = clock.NewFake(at)
+		if _, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: repo, SamplesOnly: true, Trigger: runs.TriggerWatch}); err != nil {
+			t.Fatal(err)
+		}
+		rec, ok, err := solvetime.Read(f.r.DataDir, year, day)
+		want := at
+		if at.Before(unlock) {
+			want = unlock
+		}
+		if err != nil || !ok || rec.Trigger != solvetime.Run || !rec.At.Equal(want) {
+			t.Fatalf("run at %v: %+v %v %v", at, rec, ok, err)
+		}
 	}
 }

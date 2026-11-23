@@ -25,6 +25,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
@@ -247,6 +248,9 @@ type dayView struct {
 	Fetched fetchedView `json:"fetched"`
 	// CodeDir is the day's directory in a managed repo ("" otherwise).
 	CodeDir string `json:"code_dir,omitempty"`
+	// Start is when you started the day (solve times; nil: not yet, or
+	// from before starts were recorded).
+	Start *solvetime.Record `json:"start,omitempty"`
 }
 
 type autoFetchView struct {
@@ -313,6 +317,9 @@ type partView struct {
 	WrongCount int             `json:"wrong_count"`
 	// BestBySolution is the fastest correct personal run per solution.
 	BestBySolution map[string]int64 `json:"best_by_solution,omitempty"`
+	// Star is the part's solve times (nil: no accepted submission here;
+	// an answer imported or attested has no time).
+	Star *starView `json:"star,omitempty"`
 }
 
 func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
@@ -440,12 +447,20 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			v.Submissions = append(v.Submissions, sub)
 		}
 	}
+	v.Start = s.dayStart(year, day)
+	stars := map[int]solvetime.Star{}
+	for _, st := range solvetime.Stars(subs, year, day, v.Start) {
+		stars[st.Part] = st
+	}
 	var sub *submit.Submitter
 	if !v.Locked {
 		sub, _ = a.Submitter()
 	}
 	for p := 1; p <= 2; p++ {
 		pv := partView{Part: p, BestWallNS: bestWall(recs, a.Inputs, year, day, p)}
+		if st, ok := stars[p]; ok {
+			pv.Star = newStarView(st)
+		}
 		if len(v.Solutions) > 1 {
 			pv.BestBySolution = map[string]int64{}
 			for _, sol := range v.Solutions {
