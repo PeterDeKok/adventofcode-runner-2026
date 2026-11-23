@@ -15,7 +15,6 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
@@ -80,37 +79,27 @@ func init() {
 				if err != nil {
 					return err
 				}
-				o, err := scaffoldOpts(c, a, *repo, year)
-				if err != nil {
-					return err
-				}
-				// One repo per year: the first day of another year starts its repo.
-				if _, err := os.Stat(filepath.Join(o.Repo, "aoc.toml")); errors.Is(err, os.ErrNotExist) {
-					created, err := scaffold.InitRepo(o)
+				if name != "" {
+					o, err := a.ScaffoldOptions(year, *repo, c.home())
 					if err != nil {
 						return err
 					}
-					c.Printf("%d: new repo %s (%s)\n", year, o.Repo, strings.Join(created, ", "))
-					if !insideGit(o.Repo) {
-						if _, err := exec.LookPath("git"); err == nil {
-							if out, err := exec.Command("git", "-C", o.Repo, "init", "-q").CombinedOutput(); err != nil {
-								fmt.Fprintf(c.Stderr, "git init: %v %s\n", err, out)
-							}
-						}
+					rs, err := app.EnsureRepo(o)
+					printRepoStart(c, year, o.Repo, rs)
+					if err != nil {
+						return err
 					}
-				}
-				if name != "" {
 					return newSolution(c, o, day, scaffold.SolutionOptions{Name: name, From: *from, Blank: *blank})
 				}
-				files, err := scaffold.NewDay(o, day)
+				res, err := a.NewDay(year, day, *repo, c.home())
+				printRepoStart(c, year, res.Repo, res.Start)
 				if err != nil {
 					return err
 				}
-				dir := a.Config.Profile.DayDir(day)
-				if len(files) == 0 {
-					c.Printf("day %d: %s already exists; nothing changed\n", day, dir)
+				if len(res.Files) == 0 {
+					c.Printf("day %d: %s already exists; nothing changed\n", day, res.Dir)
 				} else {
-					c.Printf("day %d: created %s in %s\n", day, strings.Join(files, ", "), o.Repo)
+					c.Printf("day %d: created %s in %s\n", day, strings.Join(res.Files, ", "), res.Repo)
 				}
 				c.Printf("next: aoc test %d · aoc run %d\n", day, day)
 				return nil
@@ -448,11 +437,14 @@ func defaultLang() string {
 	return "go"
 }
 
-func insideGit(dir string) bool {
-	if _, err := exec.LookPath("git"); err != nil {
-		return false
+// printRepoStart says that a year's repo was started (aoc new).
+func printRepoStart(c *Ctx, year int, repo string, rs app.RepoStart) {
+	if len(rs.Files) > 0 {
+		c.Printf("%d: new repo %s (%s)\n", year, repo, strings.Join(rs.Files, ", "))
 	}
-	return exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil
+	if rs.GitErr != nil {
+		fmt.Fprintf(c.Stderr, "%v\n", rs.GitErr)
+	}
 }
 
 // latestUnlocked is the newest unlocked day, else day 1.
@@ -478,21 +470,6 @@ func (c *Ctx) optionalDay(args []string) (int, int, error) {
 	}
 	a, _ := c.App()
 	return y, latestUnlocked(a, y), nil
-}
-
-func scaffoldOpts(c *Ctx, a *app.App, explicitRepo string, year int) (scaffold.Options, error) {
-	p := a.Config.Profile
-	if p.Level != "" && p.Level != config.LevelManaged {
-		return scaffold.Options{}, fmt.Errorf("aoc new scaffolds managed repos; your profile says level = %q", p.Level)
-	}
-	if p.Lang == "" {
-		return scaffold.Options{}, errors.New("no template language in the profile; run `aoc setup`")
-	}
-	repo, err := filepath.Abs(a.Config.RepoFor(year, explicitRepo, c.home()))
-	if err != nil {
-		return scaffold.Options{}, err
-	}
-	return scaffold.Options{Repo: repo, Lang: p.Lang, Layout: first(p.Layout, config.DefaultLayout), Year: year, GitHub: p.GitHub}, nil
 }
 
 // testSample is one $PUZZLE_SAMPLES entry.

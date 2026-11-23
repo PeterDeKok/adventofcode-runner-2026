@@ -642,7 +642,7 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 			info("%s/aoc.toml exists and was kept; your commands are in the profile", repo)
 		}
 	}
-	if level != "untouched" && d.Git && p.Level != config.LevelBYO && !insideGit(repo) {
+	if level != "untouched" && d.Git && p.Level != config.LevelBYO && !app.InsideGit(repo) {
 		if _, err := exec.LookPath("git"); err == nil {
 			if o, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 				warn("git init: %v %s", err, o)
