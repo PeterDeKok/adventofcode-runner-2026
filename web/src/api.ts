@@ -65,6 +65,7 @@ export interface DayView {
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
   repo: string; code: boolean; // the year's solutions repo; the day has code there
+  auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }

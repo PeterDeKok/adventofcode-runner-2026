@@ -142,13 +142,28 @@ export function Calendar(props: { days: DayTile[]; current: number; now: number;
   );
 }
 
+/** What auto-fetch is doing for a day, in words (null: nothing). */
+export function fetchProgress(view: DayView, now: number): string | null {
+  const f = view.auto_fetch;
+  if (!f) return null;
+  const left = Math.ceil((Date.parse(f.at) - now) / 1000);
+  if (f.state === "waiting" && Date.parse(view.unlock) <= now) return `unlocked · fetching the story in ${Math.max(0, left)} s`;
+  if (f.state === "waiting") return null;
+  if (f.state === "story") return "fetching the story…";
+  return "story in · fetching your input (requests to adventofcode.com are spaced 5 s)…";
+}
+
 export function Locked(props: { view: DayView; now: number; ready: Ready; autoFetch: boolean }) {
   const { view } = props;
+  const progress = fetchProgress(view, props.now);
+  const delay = view.auto_fetch ? (Date.parse(view.auto_fetch.at) - Date.parse(view.unlock)) / 1000 : null;
   return (
     <>
       <section className="locked">
         <div className="muted">--- Day {view.day} ---</div>
-        <div className="big-count" role="timer" aria-live="off">{countdown(Date.parse(view.unlock) - props.now)}</div>
+        {progress
+          ? <div className="big-count fetching" role="status">{progress}</div>
+          : <div className="big-count" role="timer" aria-live="off">{countdown(Date.parse(view.unlock) - props.now)}</div>}
         <div>unlocks {unlockText(view.unlock)}</div>
         <div className="muted" style={{ marginTop: 6, fontSize: 14 }}>The story stays hidden until AoC releases it.</div>
       </section>
@@ -156,7 +171,9 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
         <div className="sec-head"><span>-- at unlock --</span></div>
         <div className="list">
           {[
-            ["fetch story", props.autoFetch ? "unlock + 5 s, once, then cached" : "auto-fetch is off: run `fetch`"],
+            ["fetch story", props.autoFetch
+              ? `unlock + ${delay !== null ? delay.toFixed(1) : "a few"} s (your clock's lead over adventofcode.com, plus 1 s), once, then cached`
+              : "auto-fetch is off: run `fetch`"],
             ["fetch personal input", "right after the story"],
             ["suggest samples", "from the story, for you to confirm"],
             ["notify", "desktop notification when ready (if allowed)"],
@@ -176,6 +193,14 @@ export function Story(props: { view: DayView; auto: boolean; onFetch: () => void
     return f.state === "failed"
       ? <p className="empty"><span className="bad">Fetching day {view.day} failed: {f.error}</span> <button className="link-btn" onClick={props.onFetch}>[retry]</button></p>
       : <p className="empty">{f.state === "queued" ? "Queued" : "Fetching"}: the story and your input for day {view.day} of {view.year} (one request each, spaced by the gateway; see the gateway card under <kbd>?</kbd>).</p>;
+  }
+  if (view.articles.length === 0 && view.auto_fetch) {
+    const f = view.auto_fetch;
+    return (
+      <p className="empty warn" role="status">
+        {f.state === "waiting" ? `Unlocked: auto-fetch asks for the story at ${clock(f.at)}:${String(new Date(f.at).getSeconds()).padStart(2, "0")} (a moment after unlock, so adventofcode.com has it out).` : "Fetching the story…"}
+      </p>
+    );
   }
   if (view.articles.length === 0) {
     return props.auto

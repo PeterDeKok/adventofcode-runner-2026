@@ -29,12 +29,16 @@ type Watcher struct {
 	Submissions submissions.Log
 	Log         *slog.Logger
 
-	Delay    time.Duration // after unlock before fetching (default 5s)
+	Delay time.Duration // after unlock before fetching (0: DelayFn, else 3s)
+	// DelayFn, when Delay is 0, gives the wait at each check (the measured
+	// clock skew plus a margin).
+	DelayFn  func() time.Duration
 	Retry    time.Duration // first retry after a failed fetch, doubling per failure (default 1m)
 	MaxRetry time.Duration // cap on the retry delay (default 30m)
 	Poll     time.Duration // local re-check interval, no network involved (default 1m)
 
-	// OnChange, if set, is called after new data for a day was stored.
+	// OnChange, if set, is called after new data for a day was stored (also
+	// right after its story, before the input).
 	OnChange func(day int)
 
 	fails   map[int]int       // consecutive failures per day
@@ -43,9 +47,7 @@ type Watcher struct {
 }
 
 func (w *Watcher) defaults() {
-	if w.Delay == 0 {
-		w.Delay = 5 * time.Second
-	}
+
 	if w.Retry == 0 {
 		w.Retry = time.Minute
 	}
@@ -72,6 +74,20 @@ type Result struct {
 	Samples                                    int
 }
 
+// delay is the wait after unlock: Delay, else DelayFn, else 3 s.
+func (w *Watcher) delay() time.Duration {
+	switch {
+	case w.Delay > 0:
+		return w.Delay
+	case w.DelayFn != nil:
+		return w.DelayFn()
+	}
+	return 3 * time.Second
+}
+
+// FetchAt is when the watcher fetches a day.
+func (w *Watcher) FetchAt(day int) time.Time { return calendar.Unlock(w.Year, day).Add(w.delay()) }
+
 func (r Result) changed() bool { return r.FetchedStory || r.FetchedInput || r.RefreshedStory }
 
 // Sync makes sure one unlocked day has its story, personal input and samples,
@@ -93,6 +109,9 @@ func (w *Watcher) Sync(ctx context.Context, day int) (Result, error) {
 		res.Samples += n
 		if err != nil {
 			return res, err
+		}
+		if w.OnChange != nil {
+			w.OnChange(day) // the story is readable while the input follows
 		}
 	}
 
@@ -225,7 +244,7 @@ func (w *Watcher) Tick(ctx context.Context) time.Time {
 		clear(w.retryAt)
 	}
 	for d := 1; d <= w.Calendar.DaysIn(w.Year); d++ {
-		due := calendar.Unlock(w.Year, d).Add(w.Delay)
+		due := calendar.Unlock(w.Year, d).Add(w.delay())
 		if now.Before(due) {
 			if due.Before(next) {
 				next = due

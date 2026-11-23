@@ -275,6 +275,7 @@ func (a *App) Watcher(year int) (*unlock.Watcher, error) {
 	return &unlock.Watcher{
 		Year: year, Calendar: a.Calendar, Clock: a.Clock, Gateway: gw,
 		Inputs: a.Inputs, Submissions: a.Submissions, Log: a.Log, Delay: delay,
+		DelayFn: func() time.Duration { return a.Cache().FetchDelay(a.Clock.Now()) },
 	}, nil
 }
 

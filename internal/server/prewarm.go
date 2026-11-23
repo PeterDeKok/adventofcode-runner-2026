@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -31,7 +32,9 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 			case <-a.Clock.After(wait):
 			}
 		}
-		if err := s.warmFor(ctx, year, d); err != nil {
+		if err := s.warmFor(ctx, year, d); errors.Is(err, errNoDevVM) {
+			// nothing to say
+		} else if err != nil {
 			a.Log.Info("dev VM not pre-warmed", "day", d, "why", err)
 		} else {
 			a.Log.Info("dev VM pre-warmed", "day", d)
@@ -45,11 +48,14 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 	}
 }
 
+// errNoDevVM: runs are native here; nothing to warm.
+var errNoDevVM = errors.New("runs are native here")
+
 // warmFor boots the dev VM a day's main solution would run in.
 func (s *Server) warmFor(ctx context.Context, year, day int) error {
 	a := s.App
 	if a.RunMode() != app.RunDev || vm.Platform() != nil {
-		return nil
+		return errNoDevVM
 	}
 	home, _ := os.UserHomeDir()
 	c, err := contract.Find(a.Config.RepoFor(year, "", home))

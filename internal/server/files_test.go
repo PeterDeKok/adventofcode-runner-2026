@@ -12,6 +12,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 )
 
 // Files a run wrote to AOC_OUT are listed for the dashboard and served
@@ -126,5 +127,39 @@ func TestYearOverview(t *testing.T) {
 	if v.Stars != 2 || v.StarsMax != 2*v.Days || len(v.Times) != 1 || v.Times[0].Source != "run" || v.Times[0].Day != 1 ||
 		len(v.Untimed) != 1 || v.Untimed[0].Day != 2 || v.Part1 == nil || v.Part1.N != 1 || v.Part2 != nil || v.Slowest == nil {
 		t.Fatalf("overview: %+v", v)
+	}
+}
+
+// The day view says what the unlock watcher is doing: waiting until unlock
+// plus its delay, then fetching; nothing once the day has its data.
+func TestAutoFetchProgress(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 2).Add(-time.Minute))
+	r.s.AutoFetch = true
+	r.s.watcher = &unlock.Watcher{Year: 2026, Delay: 2 * time.Second}
+	var dv dayView
+	r.api("GET", "/api/day/2", nil, &dv)
+	at := calendar.Unlock(2026, 2).Add(2 * time.Second)
+	if dv.AutoFetch == nil || dv.AutoFetch.State != "waiting" || !dv.AutoFetch.At.Equal(at) {
+		t.Fatalf("before unlock: %+v", dv.AutoFetch)
+	}
+	// Unlocked but not yet due: an on-demand fetch leaves it to auto-fetch
+	// and sends nothing.
+	r.clk.Advance(time.Minute + time.Second)
+	before := len(r.fake.Requests())
+	var st map[string]any
+	r.api("POST", "/api/day/2/fetch", nil, &st)
+	if st["state"] != "auto" || len(r.fake.Requests()) != before {
+		t.Fatalf("on-demand before the watcher: %v, %d requests", st, len(r.fake.Requests())-before)
+	}
+	r.clk.Advance(2 * time.Second)
+	r.api("GET", "/api/day/2", nil, &dv)
+	if dv.AutoFetch == nil || dv.AutoFetch.State != "story" {
+		t.Fatalf("due, not fetched: %+v", dv.AutoFetch)
+	}
+	var res commandResponse
+	r.api("POST", "/api/command", map[string]string{"line": "fetch 2"}, &res)
+	r.api("GET", "/api/day/2", nil, &dv)
+	if dv.AutoFetch != nil {
+		t.Fatalf("fetched: %+v", dv.AutoFetch)
 	}
 }

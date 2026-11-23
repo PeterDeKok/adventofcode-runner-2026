@@ -97,7 +97,9 @@ Binaries built from source never replace themselves: `git pull && make install`.
 ## The daemon
 
 One background process does everything that runs by itself or needs the session
-cookie: it fetches each day's story and input a few seconds after unlock, syncs
+cookie: it fetches each day's story and input a moment after unlock (how far your
+clock runs ahead of adventofcode.com, measured from its responses, plus 1 s; the
+day shows the progress), syncs
 the team's stats repo, runs the jobs your profile asks for (leaderboard poller,
 benchmarks), checks for updates, and serves the dashboard on
 http://127.0.0.1:8026/. It is the only process that holds the cookie.

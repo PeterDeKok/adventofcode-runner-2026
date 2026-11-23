@@ -6,7 +6,7 @@ import { CommandBar } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
-  About, allKeys, Benchmarks, Calendar, StartCode, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -235,6 +235,15 @@ export function App(props: { token: string }) {
     if (tab === "team") { void loadTeam(); void loadBench(); }
   }, [tab, day, year, loadTeam, loadBench]);
 
+  // Around an unlock, follow auto-fetch closely: the day is reloaded every
+  // second from just before unlock until its story and input are in.
+  const followUnlock = !!view && !!view.auto_fetch && Date.parse(view.unlock) - now < 3000;
+  useEffect(() => {
+    if (!followUnlock || view === null) return;
+    const t = setInterval(() => { void loadDay(view.day); }, 1000);
+    return () => clearInterval(t);
+  }, [followUnlock, loadDay, view?.day]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Live updates from the server, plus a slow safety refresh.
   useEffect(() => {
     const close = api.events((d, kind) => {
@@ -290,7 +299,7 @@ export function App(props: { token: string }) {
   }, [api, loadDay, loadState]);
   const cookieOK = state?.ready.cookie === "stored" || state?.ready.cookie === "test";
   useEffect(() => {
-    if (!view || view.locked || view.fetch || !cookieOK || tab !== "mine" || !picked) return;
+    if (!view || view.locked || view.fetch || view.auto_fetch || !cookieOK || tab !== "mine" || !picked) return; // auto-fetch has it
     if (view.articles.length > 0 && view.input) return;
     const t = setTimeout(() => { void fetchDay(view.day); }, 700);
     return () => clearTimeout(t);
@@ -520,6 +529,9 @@ export function App(props: { token: string }) {
                 <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} />
               ) : (
                 <>
+                  {view.auto_fetch?.state === "input" && view.articles.length > 0 && (
+                    <p className="warn" role="status">{fetchProgress(view, now)}</p>
+                  )}
                   <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
                   {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
                   <Samples samples={view.samples} part={curPart}

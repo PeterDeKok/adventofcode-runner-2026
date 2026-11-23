@@ -389,6 +389,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 			a.Log.Warn("auto-fetch disabled", "err", err)
 		} else {
 			s.AutoFetch = true
+			s.watcher = w
 			w.OnChange = s.Notify
 			go func() {
 				if err := w.Run(ctx); err != nil && ctx.Err() == nil {

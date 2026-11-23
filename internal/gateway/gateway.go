@@ -440,6 +440,7 @@ func (g *Gateway) do(ctx context.Context, kind string, year, day int, method, pa
 	status := 0
 	if rerr == nil {
 		status = resp.StatusCode
+		g.noteDate(resp.Header, g.clock.Now())
 		data, rerr = io.ReadAll(io.LimitReader(resp.Body, maxBody))
 		resp.Body.Close()
 	}

@@ -28,6 +28,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 )
 
 // Server serves the dashboard and API.
@@ -48,10 +49,11 @@ type Server struct {
 
 	started time.Time
 
-	cmdMu   sync.Mutex   // guards running
-	running *runningCmd  // the command in progress; commands run one at a time
-	answers answerStore  // confirmations streamed commands wait on
-	files   *filesOrigin // where runs' AOC_OUT files are served (nil: not started)
+	cmdMu   sync.Mutex      // guards running
+	running *runningCmd     // the command in progress; commands run one at a time
+	answers answerStore     // confirmations streamed commands wait on
+	files   *filesOrigin    // where runs' AOC_OUT files are served (nil: not started)
+	watcher *unlock.Watcher // the unlock watcher, while auto-fetch runs
 	events  broker
 	team    teamSyncer
 	bench   benchRunner

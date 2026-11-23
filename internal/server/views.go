@@ -225,6 +225,33 @@ type dayView struct {
 	Repo     string `json:"repo"`
 	Code     bool   `json:"code"`
 	BenchJob string `json:"bench_job,omitempty"`
+	// AutoFetch is the unlock watcher's progress for the day, while it has
+	// something to do: waiting (until At), story, then input.
+	AutoFetch *autoFetchView `json:"auto_fetch,omitempty"`
+}
+
+type autoFetchView struct {
+	State string    `json:"state"` // waiting | story | input
+	At    time.Time `json:"at"`    // when the watcher fetches (unlock + the measured delay)
+}
+
+// autoFetch is the watcher's progress for a day (nil: nothing to do, or
+// no watcher for that year).
+func (s *Server) autoFetch(year, day int, now time.Time, story, input bool) *autoFetchView {
+	w := s.watcher
+	if w == nil || !s.AutoFetch || w.Year != year || (story && input) {
+		return nil
+	}
+	v := &autoFetchView{At: w.FetchAt(day)}
+	switch {
+	case now.Before(v.At):
+		v.State = "waiting"
+	case !story:
+		v.State = "story"
+	default:
+		v.State = "input"
+	}
+	return v
 }
 
 type sampleView struct {
@@ -284,6 +311,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	personal, hasInput, _ := a.Inputs.Personal(year, day)
 	v.Input = hasInput
+	v.AutoFetch = s.autoFetch(year, day, a.Clock.Now(), len(v.Articles) > 0, hasInput)
 	v.Fetch = s.fetchStatus(year, day)
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()

@@ -170,7 +170,7 @@ type YearConfig struct {
 // GatewayConfig tunes the gateway. Durations use Go syntax ("5s").
 type GatewayConfig struct {
 	MinInterval string `toml:"min_interval,omitempty" doc:"minimum time between requests (default 5s; cannot go lower against adventofcode.com)"`
-	FetchDelay  string `toml:"fetch_delay,omitempty" doc:"how long after unlock the watcher fetches (default 5s)"`
+	FetchDelay  string `toml:"fetch_delay,omitempty" doc:"how long after unlock the watcher fetches (default: how far this clock runs ahead of adventofcode.com plus 1s, measured from its responses; 3s before a measurement)"`
 }
 
 func init() {
@@ -278,9 +278,10 @@ func (c Config) MinInterval(fake bool) (time.Duration, error) {
 	return max(d, MinGatewayInterval), nil
 }
 
-// FetchDelay is how long after unlock the watcher fetches.
+// FetchDelay is how long after unlock the watcher fetches when the profile
+// says (0: measured from the clock skew, see gateway.FetchDelay).
 func (c Config) FetchDelay() (time.Duration, error) {
-	d, err := duration(c.Profile.Gateway.FetchDelay, 5*time.Second)
+	d, err := duration(c.Profile.Gateway.FetchDelay, 0)
 	if err != nil {
 		return 0, fmt.Errorf("profile: gateway.fetch_delay: %w", err)
 	}

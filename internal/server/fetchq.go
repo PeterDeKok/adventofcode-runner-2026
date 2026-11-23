@@ -115,6 +115,13 @@ func (s *Server) handleFetchDay(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"state": "stored"})
 		return
 	}
+	// The unlock watcher has the day: it waits for its moment after unlock
+	// (never earlier) and fetches once; a second fetch now would ask too
+	// early or twice.
+	if af := s.autoFetch(year, day, a.Clock.Now(), story, input); af != nil {
+		writeJSON(w, map[string]any{"state": "auto", "at": af.At})
+		return
+	}
 	st, start := s.fetches.enqueue(fetchKey{year, day}, a.Clock.Now())
 	if start {
 		go s.drainFetches()

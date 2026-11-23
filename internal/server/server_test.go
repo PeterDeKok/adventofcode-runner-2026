@@ -193,15 +193,19 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		t.Fatalf("locked day: %+v", dv)
 	}
 
-	// Unlock: the watcher fetches story, input and samples and notifies.
+	// Unlock: the watcher fetches story, input and samples and notifies
+	// (after the story, and again after the input).
 	r.clk.BlockUntil(1, 5*time.Second)
 	r.clk.Advance(time.Minute + 5*time.Second)
 	for got := false; !got; {
 		select {
 		case ev := <-events:
-			got = strings.Contains(ev, `"day":2`) // day 1 was already unlocked
+			if strings.Contains(ev, `"day":2`) { // day 1 was already unlocked
+				r.api("GET", "/api/day/2", nil, &dv)
+				got = dv.Input
+			}
 		case <-time.After(10 * time.Second):
-			t.Fatal("no change event for day 2 after unlock")
+			t.Fatal("no change event for day 2's input after unlock")
 		}
 	}
 	r.api("GET", "/api/day/2", nil, &dv)
