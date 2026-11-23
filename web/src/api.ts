@@ -285,8 +285,8 @@ export class Api {
   cancel(): Promise<{ cancelled: boolean; args?: string[] }> {
     return this.call("/api/cancel", { method: "POST" });
   }
-  async complete(line: string): Promise<Completion[]> {
-    const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}`);
+  async complete(line: string, day?: number): Promise<Completion[]> {
+    const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}${day ? `&day=${day}` : ""}`);
     return r.items;
   }
   events(onChange: (day: number, kind: string) => void): () => void {

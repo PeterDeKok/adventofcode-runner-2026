@@ -200,17 +200,36 @@ func TestSplitAndComplete(t *testing.T) {
 		}
 		return strings.Join(s, ",")
 	}
-	if got := texts(Complete("ru")); got != "run ,runs " {
+	none, day := CompleteCtx{}, CompleteCtx{Day: 6}
+	if got := texts(Complete("ru", none)); got != "run ,runs " {
 		t.Fatalf("got %q", got)
 	}
-	if got := texts(Complete("samples c")); got != "samples confirm " {
+	if got := texts(Complete("samples c", none)); got != "samples confirm " {
 		t.Fatalf("got %q", got)
 	}
-	if got := texts(Complete("run 6 -sa")); got != "run 6 -samples " {
+	if got := texts(Complete("run 6 -sa", none)); got != "run 6 -samples " {
 		t.Fatalf("got %q", got)
 	}
-	if got := texts(Complete("d")); strings.Contains(got, "dev") {
+	if got := texts(Complete("d", none)); strings.Contains(got, "dev") {
 		t.Fatal("hidden command completed")
+	}
+	// After a word and a space: what comes next, never every flag at once.
+	for line, want := range map[string]string{
+		"run ":           "run 6 ", // the day in view
+		"run 6 ":         "",       // flags only after a "-"
+		"run 6 -p ":      "run 6 -p 1 ,run 6 -p 2 ",
+		"run 6 -p 1 -pa": "", // -p given: -part is the same flag
+		"run 6 -d":       "", // the day is given: no -day
+	} {
+		if got := texts(Complete(line, day)); got != want {
+			t.Errorf("complete %q: %q, want %q", line, got, want)
+		}
+	}
+	if got := texts(Complete("run ", none)); got != "" {
+		t.Errorf("no day in view: %q", got)
+	}
+	if got := texts(Complete("samples ", day)); !strings.Contains(got, "samples confirm ") || strings.Contains(got, " -") {
+		t.Errorf("subcommands: %q", got)
 	}
 }
 

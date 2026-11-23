@@ -513,7 +513,7 @@ export function App(props: { token: string }) {
           </div>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={last} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+          <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
         )}
       </div>
       {toast && (

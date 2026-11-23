@@ -24,6 +24,7 @@ function saveHistory(h: string[]) {
 export function CommandBar(props: {
   api: Api; initial: string; onClose: () => void; onRun: (line: string) => Promise<CommandResult | null>;
   last: CommandResult | null;
+  day?: number; // the day in view: suggested where a command takes a DAY
 }) {
   const [line, setLine] = useState(props.initial);
   const [items, setItems] = useState<Completion[]>([]);
@@ -37,10 +38,10 @@ export function CommandBar(props: {
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      props.api.complete(line).then((c) => { if (live) { setItems(c.slice(0, 8)); setSel(0); } }).catch(() => setItems([]));
+      props.api.complete(line, props.day).then((c) => { if (live) { setItems(c.slice(0, 8)); setSel(0); } }).catch(() => setItems([]));
     }, 60);
     return () => { live = false; clearTimeout(t); };
-  }, [line, props.api]);
+  }, [line, props.api, props.day]);
 
   async function run() {
     const l = line.trim();

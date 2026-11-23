@@ -456,7 +456,8 @@ func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, 
 }
 
 func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
-	items := cli.Complete(r.URL.Query().Get("line"))
+	day, _ := strconv.Atoi(r.URL.Query().Get("day"))
+	items := cli.Complete(r.URL.Query().Get("line"), cli.CompleteCtx{Day: day})
 	var out []cli.Completion
 	for _, c := range items {
 		first := strings.Fields(c.Text)
