@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
-import { completeDash, type DashCtx } from "./dashcmd";
+import { completeDash, dashCommands, type DashCtx } from "./dashcmd";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -37,13 +37,20 @@ export function CommandBar(props: {
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => { input.current?.focus(); }, []);
+  // The bar sits at the bottom of the page: keep it, with its suggestions,
+  // on screen as the list changes.
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => { bar.current?.scrollIntoView({ block: "nearest" }); }, [items.length]);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
+      // Every match, CLI and dashboard commands in one sorted list (the
+      // list scrolls; an empty line shows all commands).
       const dash = props.dash ? completeDash(line, props.dash) : [];
+      const merge = (c: Completion[]) => [...dash, ...c].sort((a, b) => a.text.localeCompare(b.text));
       props.api.complete(line, props.day)
-        .then((c) => { if (live) { setItems([...dash, ...c].slice(0, 8)); setSel(0); } })
-        .catch(() => { if (live) { setItems(dash.slice(0, 8)); setSel(0); } });
+        .then((c) => { if (live) { setItems(merge(c)); setSel(0); } })
+        .catch(() => { if (live) { setItems(merge([])); setSel(0); } });
     }, 60);
     return () => { live = false; clearTimeout(t); };
   }, [line, props.api, props.day, props.dash]);
@@ -90,7 +97,7 @@ export function CommandBar(props: {
 
   const last = props.last;
   return (
-    <section aria-label="Command bar" className="cmdbar">
+    <section aria-label="Command bar" className="cmdbar" ref={bar}>
       <div className="input-row">
         <label htmlFor="cmd">:</label>
         <input id="cmd" ref={input} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey}
@@ -98,13 +105,18 @@ export function CommandBar(props: {
         <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
       </div>
       {items.length > 0 && (
-        <div role="listbox">
-          {items.map((c, i) => (
-            <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
-              onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus(); }}>
-              <span className="t">{c.text}</span><span className="muted">{c.help}</span>
-            </div>
-          ))}
+        <div role="listbox" className="suggestions">
+          {items.map((c, i) => {
+            const dashOnly = c.help.startsWith("dashboard: ");
+            return (
+              <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
+                ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus(); }}>
+                <span className="t">{c.text}</span>
+                <span className="muted">{dashOnly && <span className="tag">dashboard</span>}{dashOnly ? c.help.slice(11) : c.help}</span>
+              </div>
+            );
+          })}
         </div>
       )}
       {(busy || (last && (last.stdout || last.stderr))) && (
@@ -117,5 +129,29 @@ export function CommandBar(props: {
       )}
       <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>
     </section>
+  );
+}
+
+/** Every command, for the ? overlay: the CLI's (also in the : bar) and the
+ * dashboard's own. Picking one opens the bar with it typed. */
+export function CommandRef(props: { api: Api; onPick: (line: string) => void }) {
+  const [cli, setCli] = useState<Completion[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    props.api.complete("").then((c) => { if (live) setCli(c); }, () => { if (live) setCli([]); });
+    return () => { live = false; };
+  }, [props.api]);
+  const row = (c: Completion, dash: boolean) => (
+    <button key={c.text} className="link-btn cmd-row" onClick={() => props.onPick(c.text)}>
+      <code>{c.text.trim()}</code><span className="muted">{dash ? c.help.replace(/^dashboard: /, "") : c.help}</span>
+    </button>
+  );
+  return (
+    <div className="cmd-ref">
+      <div className="muted" style={{ margin: "16px 0 8px" }}>-- commands -- <span>(<kbd>:</kbd> opens the command bar; <kbd>tab</kbd> completes)</span></div>
+      <div className="cmd-group">{(cli ?? []).map((c) => row(c, false))}</div>
+      <div className="muted" style={{ margin: "12px 0 8px" }}><span className="tag">dashboard</span>only here, never sent to the CLI</div>
+      <div className="cmd-group">{dashCommands.map((c) => row(c, true))}</div>
+    </div>
   );
 }

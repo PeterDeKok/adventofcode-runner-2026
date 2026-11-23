@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { YearOverviewPanel, YearStrip } from "./overview";
 import { parseDash, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type State, type TeamView, type UpdateInfo } from "./api";
-import { CommandBar } from "./CommandBar";
+import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import {
@@ -616,6 +616,9 @@ export function App(props: { token: string }) {
             <div className="muted" style={{ marginBottom: 12 }}>-- keys --</div>
             <div className="keygrid">
               {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
+            </div>
+            <div onClick={(e) => e.stopPropagation()}>
+              <CommandRef api={api} onPick={(l) => { setHelp(false); setCmd(l); }} />
             </div>
             <div style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}><GatewayCard api={api} /></div>
             <About info={upd} busy={updBusy} message={updMsg}
