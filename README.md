@@ -44,6 +44,8 @@ asks first if you have unsaved changes). The dashboard has the same list under
 `[Settings]`, except for settings that change which code runs or where your
 credentials go, or write to your repo: the repo, handholding, the language, the build/run/test commands, the stats
 repo, scheduled benchmarks, code before unlock and start-at-login. Those stay `aoc setup` only.
+"Notify before unlock" is the dashboard's own: a desktop notification 10
+minutes before each day's unlock (off by default).
 
 Every question is also a flag: `aoc setup -h`. Use `-yes` for no questions.
 Without a terminal (a pipe), or with `AOC_PLAIN=1`, setup asks the same
@@ -522,7 +524,7 @@ make release             # builds the dashboard into the binary (Node needed onl
 aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
-Keyboard first: `h`/`l` days, `g`+number jump, `p` part, `r` run, `t` samples,
+Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
 `w` watch (re-run on save), `s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
 Settings), `?` help, `:` command bar (the same grammar as the CLI, no shell).
 Saving settings restarts the daemon in place; the cookie is handed over, so
@@ -531,6 +533,26 @@ line shows what is running, another command is refused at once, and `x` or
 `ctrl-c` cancels it (killing the solution). The dashboard listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
+
+From 10 minutes before each day's unlock, a strip at the top of every view
+(any tab, any year) counts down: `Day 2 unlocks in 9:41 · [go to day 2]`.
+Only a click or `G` goes there; the dashboard never moves by itself. On
+that locked day the strip hides its line (the big countdown is there);
+after unlock it reads `Day 2 is out` until you have been on the day. When
+something would get in the way ([Getting ready for an unlock](#getting-ready-for-an-unlock)),
+the strip turns amber and lists it with its fix: `[unlock]`, `[warm VM]`,
+`[create d02/]` (as `n`, which then works on that locked day too),
+`[watch day 2 instead]` (the watcher moves to the day's part 1, same
+solution), the command for the rest; each line goes as soon as it is
+fixed, and all of them once the story is in. If the dashboard loses the
+daemon, it says so (`start: aoc daemon start`). On the locked day, the
+ready check keeps the cookie, runs and notification lines itself.
+
+With "Notify before unlock" on (Settings, or `aoc setup -notify-unlock yes`;
+off by default), the dashboard sends one desktop notification 10 minutes
+before each unlock (`Day 2 unlocks in 10 min`), once per day however many
+tabs are open; while the browser does not allow notifications, the strip
+says so.
 
 A locked day's `-- at unlock --` list is a checklist of what happens and
 when: the day's code (with code before unlock), the story and input

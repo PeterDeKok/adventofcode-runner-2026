@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { YearOverviewPanel, YearStrip } from "./overview";
 import { parseDash, scope, type DashCtx } from "./dashcmd";
-import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type State, type TeamView, type UpdateInfo } from "./api";
+import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
@@ -9,8 +9,9 @@ import { nextAnswer, splitRuns, watchToast } from "./watchfold";
 import { earlyBanner, showChecklist } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
+import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
 import {
-  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { Settings } from "./settings";
@@ -69,6 +70,19 @@ function notifyPermission(): NotificationPermission | "unsupported" {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
+// Per-day markers shared by the tabs (the visit, the sent notification).
+// Storage may be missing or throw (private windows): then this tab keeps
+// its own, which only risks a second notification from another tab.
+const marks = new Set<string>();
+function marked(key: string): boolean {
+  if (marks.has(key)) return true;
+  try { return localStorage.getItem(key) === "1"; } catch { return false; }
+}
+function mark(key: string) {
+  marks.add(key);
+  try { localStorage.setItem(key, "1"); } catch { /* this tab remembers */ }
+}
+
 export function App(props: { token: string }) {
   const [year, setYear] = useState<number | null>(splitPath().year);
   const api = useMemo(() => new Api(props.token, year ?? undefined), [props.token, year]);
@@ -112,6 +126,9 @@ export function App(props: { token: string }) {
     return !o;
   }), []);
   const seenStory = useRef<Map<number, number>>(new Map());
+  // When the state last loaded, and whether the latest try failed: the
+  // strip's "daemon not reachable".
+  const [stateOK, setStateOK] = useState({ at: Date.now(), failed: false });
 
   const now = tick + skew;
 
@@ -130,9 +147,11 @@ export function App(props: { token: string }) {
       }
       setState(st);
       setError(null);
+      setStateOK({ at: Date.now(), failed: false });
       return st;
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
+      setStateOK((s) => ({ ...s, failed: true }));
       return null;
     }
   }, [api]);
@@ -248,11 +267,16 @@ export function App(props: { token: string }) {
     return () => clearInterval(t);
   }, [followUnlock, loadDay, view?.day]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const inWindow = !!state?.upcoming;
   // Live updates from the server, plus a slow safety refresh.
   useEffect(() => {
     const close = api.events((d, kind) => {
       if (kind === "team") { if (tab === "team") void loadTeam(); return; }
-      if (kind === "watch") { if (day !== null && d === day) void loadDay(day); return; } // the day's watcher: its runs and status
+      if (kind === "watch") { // the day's watcher: its runs and status; around an unlock, the strip's watch line
+        if (day !== null && d === day) void loadDay(day);
+        if (inWindow) void loadState();
+        return;
+      }
       if (kind === "bench") {
         if (tab === "team") { void loadBench(); void loadTeam(); }
         if (tab === "mine" && day !== null) void loadDay(day);
@@ -264,7 +288,14 @@ export function App(props: { token: string }) {
     });
     const t = setInterval(() => { void loadState(); void loadUpdate(); }, 60_000);
     return () => { close(); clearInterval(t); };
-  }, [api, day, loadBench, loadDay, loadState, loadTeam, loadUpdate, tab]);
+  }, [api, day, inWindow, loadBench, loadDay, loadState, loadTeam, loadUpdate, tab]);
+  // Around an unlock, the check changes with the time too (the VM is due
+  // warm, the window closes): reload the state every 10 s meanwhile.
+  useEffect(() => {
+    if (!inWindow) return;
+    const t = setInterval(() => { void loadState(); }, 10_000);
+    return () => clearInterval(t);
+  }, [inWindow, loadState]);
 
   // Countdown ticks; reload when the shown day or the next one unlocks.
   useEffect(() => {
@@ -525,6 +556,56 @@ export function App(props: { token: string }) {
     await loadDay(view.day);
   }, [api, curPart, curSol, loadDay, view]);
 
+  // The strip around an unlock (readystrip.ts). Going to the day after its
+  // unlock is the visit it waits for; the notification before it is sent
+  // once per day, whatever the number of tabs.
+  const up = state?.upcoming;
+  const shownYear = state?.year ?? 0;
+  const visitedNow = visits(up, now, tab, shownYear, day);
+  useEffect(() => { if (visitedNow && up) mark(visitedKey(up.year, up.day)); }, [visitedNow, up?.year, up?.day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const notice = unlockNotice(up, now, notify, !!up && marked(noticeKey(up.year, up.day)));
+  useEffect(() => {
+    if (!notice || !up || marked(noticeKey(up.year, up.day))) return;
+    mark(noticeKey(up.year, up.day));
+    try { new Notification(notice.title, { body: notice.body, tag: noticeKey(up.year, up.day) }); } catch { /* permission withdrawn meanwhile */ }
+  }, [notice?.title, up?.year, up?.day]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onUpDay = !!up && onTheDay(up, tab, shownYear, day);
+  const strip = readyStrip({
+    up, now, tab, year: shownYear, day,
+    panel: onUpDay && !!view && view.day === day && showChecklist(view, now),
+    visited: visitedNow || (!!up && marked(visitedKey(up.year, up.day))),
+    permission: notify,
+    daemonGone: stateOK.failed || tick - stateOK.at > STALE_MS,
+  });
+  const goUpcoming = useCallback(() => { if (up) goTo(up.year, up.day); }, [goTo, up]);
+  // A problem's fix: the same actions as elsewhere (unlock, n, the watch API).
+  const fixProblem = useCallback(async (p: Problem) => {
+    if (!up) return;
+    switch (p.action) {
+      case "unlock": void api.daemonUnlock().then(loadState, loadState); setToast({ ok: true, more: false, text: "unlocking: approve the request in your SSH agent" }); return;
+      case "warm": void runCommand(`vm warm -year ${up.year} ${up.day}`); return;
+      case "new": void runCommand(`new -year ${up.year} ${up.day}`); return;
+      case "ask": void Notification.requestPermission().then(() => setNotify(notifyPermission())); return;
+      case "watch": {
+        const mv = watchMove(p, up);
+        if (!mv) return;
+        try {
+          await new Api(props.token, mv.off.year).watch(mv.off.day, false, 1, "main", false);
+          const there = new Api(props.token, mv.on.year);
+          let sol = mv.on.solution;
+          try { await there.watch(mv.on.day, true, mv.on.part, sol, false); }
+          catch (e) { if (sol === "main") throw e; sol = "main"; await there.watch(mv.on.day, true, mv.on.part, sol, false); }
+          setToast({ ok: true, more: false, text: `watching day ${mv.on.day} part 1${sol !== "main" ? ` (${sol})` : ""} instead of day ${mv.off.day}` });
+        } catch (e) {
+          setToast({ ok: false, more: false, text: String(e instanceof Error ? e.message : e) });
+        }
+        void loadState();
+        if (day !== null) void loadDay(day);
+        return;
+      }
+    }
+  }, [api, day, loadDay, loadState, props.token, runCommand, up]);
+
   const days = state?.days.length ?? 0;
   const locked = view?.locked ?? true;
 
@@ -569,8 +650,8 @@ export function App(props: { token: string }) {
         return;
       }
       if (!action) return;
-      if (tab === "team" && !["view", "run", "help", "command", "escape", "year"].includes(action.kind)) return;
-      if (tab === "settings" && !["view", "help", "command"].includes(action.kind)) return;
+      if (tab === "team" && !["view", "run", "help", "command", "escape", "year", "upcoming"].includes(action.kind)) return;
+      if (tab === "settings" && !["view", "help", "command", "upcoming"].includes(action.kind)) return;
       if (tab === "team" && action.kind === "year") { /* allowed: the team view is per year */ } // the view has its own keys
       e.preventDefault();
       if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
@@ -583,7 +664,9 @@ export function App(props: { token: string }) {
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
         case "bench": if (!locked) void benchMine(d, curPart); break;
         case "watch": if (!locked && view?.code) void toggleWatch(); break;
-        case "new": if (!locked && view && !view.code) void runCommand(`new ${d}`); break;
+        // n on a locked day: only the one that unlocks next, while the strip says it has no code.
+        case "new": if (view && !view.code && (!locked || (onUpDay && up?.problems.some((p) => p.code === "code")))) void runCommand(`new ${d}`); break;
+        case "upcoming": if (strip?.line) goUpcoming(); break;
         case "overview": toggleOverview(); break;
         case "year": {
           // [ older, ] newer; the list is oldest first, as on screen.
@@ -618,7 +701,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -635,6 +718,7 @@ export function App(props: { token: string }) {
     <div className="app">
       <div className="wrap">
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
+        {strip && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{error}</div>}
         {state.early_code && tab !== "settings" && (
@@ -684,6 +768,7 @@ export function App(props: { token: string }) {
             <aside className="aside">
               {checklistShown ? (
                 <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
+                  problems={onUpDay && up ? [...up.problems, ...[notifyProblem(up, notify)].filter((x) => x !== null)] : undefined} onWarm={() => { if (up) void runCommand(`vm warm -year ${up.year} ${up.day}`); }}
                   onUnlock={() => { void api.daemonUnlock().then(loadState, loadState); }}
                   onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />
               ) : (

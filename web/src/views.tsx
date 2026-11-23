@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
@@ -7,6 +7,7 @@ import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./form
 import { checklist, codeRow, fetchedRow } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { submitButton } from "./submitflow";
+import { fix, type Strip } from "./readystrip";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
@@ -554,8 +555,45 @@ export function SubmitCard(props: {
   );
 }
 
-export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: NotificationPermission | "unsupported"; onNotify: () => void; onUnlock: () => void }) {
+/**
+ * The strip at the top of every view around an unlock (readystrip.ts): the
+ * countdown with a way to the day (a click or G; it never moves by itself),
+ * and amber, what would get in the way, each line with its fix.
+ */
+export function ReadyStrip(props: { strip: Strip; onGo: () => void; onFix: (p: Problem) => void; busy: boolean }) {
+  const s = props.strip;
+  return (
+    <div className={`ready-strip${s.amber ? " amber" : ""}`} role="status" aria-label={`day ${s.day} unlock`}>
+      {s.line && (
+        <div className="strip-line">
+          <span>{s.line}</span> · <button className="link-btn" onClick={props.onGo}>[go to day {s.day}]</button> <kbd>G</kbd>
+        </div>
+      )}
+      {s.problems.map((p) => {
+        const f = fix(p, s.day);
+        return (
+          <div className="strip-problem" key={p.code}>
+            <span className={p.info ? "muted" : "warn"}>{p.info ? "note: " : "⚠ "}{p.text}</span>
+            {f.button && <> · <button className="link-btn" disabled={props.busy && p.action !== "ask" && p.action !== "unlock"} onClick={() => props.onFix(p)}>{f.button}</button></>}
+            {f.cmd && <span className="muted"> · {f.prefix ? `${f.prefix} ` : ""}<code>{f.cmd}</code></span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The locked day's ready check. Around the unlock, the check's problems
+ * (the strip's source) give its cookie, runs and notification lines their
+ * fix, so the strip leaves those lines to it.
+ */
+export function ReadyCheck(props: {
+  ready: Ready; autoFetch: boolean; notify: NotificationPermission | "unsupported"; onNotify: () => void; onUnlock: () => void;
+  problems?: Problem[]; onWarm?: () => void;
+}) {
   const r = props.ready;
+  const vm = props.problems?.find((p) => p.code === "vm");
   const ok = (b: boolean, yes: string, no: string) => <span className={b ? "ok" : "warn"}>{b ? yes : no}</span>;
   return (
     <section className="card">
@@ -568,13 +606,16 @@ export function ReadyCheck(props: { ready: Ready; autoFetch: boolean; notify: No
           : ok(r.cookie === "stored", r.store === "agent" ? "stored (encrypted, SSH agent)" : "stored (file)", r.cookie === "missing" ? "missing: aoc cookie set" : "unreadable")}</div>
         <div><span>contact</span>{ok(r.contact || r.cookie === "test", "set", "missing in profile")}</div>
         <div><span>{r.contract === "missing" ? "contract" : r.contract}</span>{ok(r.contract !== "missing", "found", "not found")}</div>
-        <div><span>runs</span>{ok(!r.runs.includes("unavailable"), r.runs.replace("dev VM unavailable: ", "unavailable: "), r.runs.replace("dev VM unavailable: ", "unavailable: "))}</div>
+        <div><span>runs</span>{vm?.action === "warm"
+          ? <span className="warn">{vm.text}: <button className="link-btn" onClick={props.onWarm}>[warm VM]</button></span>
+          : ok(!r.runs.includes("unavailable"), r.runs.replace("dev VM unavailable: ", "unavailable: "), r.runs.replace("dev VM unavailable: ", "unavailable: "))}</div>
         {r.runs === "native" && Object.entries(r.executors).map(([n, has]) => (
           <div key={n}><span>executor {n}</span>{ok(has, "ready", "not installed")}</div>
         ))}
         <div><span>auto-fetch</span>{r.cookie === "rejected" ? <span className="bad">paused</span> : ok(props.autoFetch, "on", "off")}</div>
         <div><span>notifications</span>{props.notify === "granted" ? <span className="ok">on</span>
           : props.notify === "unsupported" ? <span className="muted">unsupported</span>
+          : props.notify === "denied" ? <span className={props.problems?.some((p) => p.code === "notify") ? "warn" : "muted"}>blocked: allow notifications for this site</span>
           : <button className="link-btn" onClick={props.onNotify}>[enable]</button>}</div>
       </div>
     </section>
@@ -608,6 +649,7 @@ export const allKeys: [string, string][] = [
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
+  ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the strip at the top)"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];

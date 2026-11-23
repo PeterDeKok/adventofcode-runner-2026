@@ -18,6 +18,23 @@ export interface State {
   running?: Running;
   years: YearRef[]; default_year: number;
   early_code?: EarlyPending; // an announced creation of a day's code (code before unlock)
+  upcoming?: Upcoming; // the pre-unlock check of the current event's next day (any year shown)
+}
+/**
+ * One thing in the way of an unlock (internal/readiness Problem): its fix is
+ * the button action, else the command. "ask" is the browser's own (notification permission).
+ */
+export interface Problem {
+  code: "cookie" | "vm" | "daemon" | "code" | "notify" | "clock" | "watch";
+  text: string; cmd?: string; info?: boolean;
+  action?: "unlock" | "warm" | "new" | "watch" | "ask";
+  dir?: string; // code: the day's directory
+  watch_year?: number; watch_day?: number; watch_part?: number; watch_solution?: string; // watch: the watcher to move
+}
+/** The pre-unlock check (internal/readiness Upcoming): from 10 minutes before the unlock until 10 minutes before the next. */
+export interface Upcoming {
+  year: number; day: number; at: string; from: string; to: string;
+  story: boolean; dir?: string; notify_unlock: boolean; problems: Problem[];
 }
 /** A day's code about to be created by the daemon (skip: POST .../code/skip). */
 export interface EarlyPending { year: number; day: number; at: string; dir: string }

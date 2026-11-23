@@ -111,6 +111,11 @@ kbd {
   .checklist { grid-template-columns: max-content 1fr; }
   .checklist .check > span:nth-child(3):empty { display: none; }
 }
+/* the strip around an unlock: countdown, then what is in the way (amber) */
+.ready-strip { border: 1px solid var(--line-2); padding: 6px 14px; margin-bottom: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.ready-strip.amber { border-color: var(--amber); }
+.ready-strip .strip-line { color: var(--bright); }
+.ready-strip .strip-problem + .strip-problem, .ready-strip .strip-line + .strip-problem { margin-top: 2px; }
 /* the announcement of a day's code (code before unlock) */
 .early-banner { margin-bottom: 12px; }
 .ok { color: var(--green); }
