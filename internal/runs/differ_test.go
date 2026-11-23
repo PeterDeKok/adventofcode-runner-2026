@@ -76,17 +76,19 @@ func TestGroupsAreSeparate(t *testing.T) {
 }
 
 // A benchmark's runs count like runs, and are named by how many printed
-// each answer; the answers keep the order they were first printed in.
+// each answer.
 func TestBenchSightingsAndRefCap(t *testing.T) {
 	var ss []Sighting
 	for i := 1; i <= 5; i++ {
 		ss = append(ss, Sighting{Code: "c1", Input: "in", Part: 1, Answer: "7291", At: t0.Add(time.Duration(i) * time.Minute), Seq: i, Count: 1})
 	}
+	// A benchmark measured before the runs still comes after them: the
+	// order is the sightings', not the clock's.
 	ss = append(ss,
 		Sighting{Code: "c1", Input: "in", Part: 1, Answer: "7290", At: t0, Count: 8},
 		Sighting{Code: "c1", Input: "in", Part: 1, Answer: "7291", At: t0, Count: 5})
 	d := Disagreements(ss)[Group{Code: "c1", Input: "in", Part: 1}]
-	if got := d.Text(" · "); got != "bench×8 7290 · #1 #2 #3 +2 bench×5 7291" {
+	if got := d.Text(" · "); got != "#1 #2 #3 +2 bench×5 7291 · bench×8 7290" {
 		t.Fatalf("%q", got)
 	}
 }

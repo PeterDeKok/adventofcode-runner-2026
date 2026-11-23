@@ -2,7 +2,6 @@ package runs
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
@@ -23,7 +22,7 @@ type Sighting struct {
 	Part     int       //
 	Solution string    // "" for main
 	Answer   string    //
-	At       time.Time // orders the answers by when they were first printed
+	At       time.Time // when it was printed (a benchmark: when it was measured)
 	Seq      int       // a run's #N; 0 for a benchmark
 	Count    int       // runs that printed it (1 for a run)
 }
@@ -72,12 +71,13 @@ type Disagreement struct {
 }
 
 // Disagreements groups sightings and keeps the groups with more than one
-// distinct answer. Agreement is not reported: it is not evidence.
+// distinct answer, each answer in the order the sightings name it first
+// (the runs' log order, then the benchmarks': timestamps are not used,
+// they are not monotonic under a test clock). Agreement is not reported:
+// it is not evidence.
 func Disagreements(ss []Sighting) map[Group]Disagreement {
-	sorted := append([]Sighting(nil), ss...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.Before(sorted[j].At) })
 	all := map[Group]*Disagreement{}
-	for _, s := range sorted {
+	for _, s := range ss {
 		k := s.Key()
 		d := all[k]
 		if d == nil {
