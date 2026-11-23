@@ -302,8 +302,16 @@ anywhere.
 its runs section's `[watch: off]` toggle) runs the part's samples, then your input
 when they pass, every time you save the day's code: the day's directory
 and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
-`go.mod` and `package.json`. It runs once when it starts.
+`go.mod` and `package.json`.
 
+- **Only code that changed since it was last checked:** turning watch on,
+  and every save, compares the day's code (its hash, as runs record it)
+  with the part's latest run, whatever started it (`aoc run`, `r`, `t`, a
+  watch run). The same code runs nothing. With no runs yet, it compares
+  with the untouched template that `aoc new` writes, so a freshly scaffolded
+  day, a save of the unchanged template, or edits undone back to it run
+  nothing either. New settings (part, solution, samples only) are compared
+  the same way, with that part's and solution's latest run.
 - **What counts as a save:** saves within 300 ms are one; a save that
   changes no code file's content (the same bytes again, a touched file,
   editor swap files, ignored build output) runs nothing.
@@ -323,7 +331,9 @@ and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
   `aoc run -watch` attached to it stops it, unless the dashboard turned it
   on (then it keeps running).
 
-The CLI prints one line per run (`14:02:03  ✓ samples 2/2 · ✓ 42 · 1.3ms`);
+The CLI prints one line per run (`14:02:03  ✓ samples 2/2 · ✓ 42 · 1.3ms`),
+and says why when it ran nothing (`watching · no change since run #12`,
+`watching · template unchanged`; the dashboard's status says the same);
 on a terminal, a repeat of the same outcome rewrites that line with a
 count instead (`✓ 42 ×7 · 3 versions · 1.2ms–1.5ms`). The dashboard shows
 the watcher's status by the runs header, a toast only when the result

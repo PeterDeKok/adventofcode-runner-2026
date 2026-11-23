@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 )
 
 // Short timings: the behaviour is the same at 300 ms and 30 minutes.
@@ -331,4 +333,86 @@ func TestSession(t *testing.T) {
 	if _, err := Start(context.Background(), Settings{Day: 4, Part: 1, Repo: root}, cycle, Options{}); !errors.Is(err, ErrNoCode) {
 		t.Fatalf("a day without code: %v", err)
 	}
+}
+
+// A session runs only code that differs from its baseline: not when turned
+// on with the template untouched, not on a save of code a command already
+// ran, not on undoing edits back to the template; it does on a real change
+// and on new settings whose baseline differs. The status says why it is idle.
+func TestSessionBaseline(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"true\"\n")
+	writeFile(t, root, "d03/main.go", "package main // template\n")
+	hash := func() string { return repofiles.DayHash(root, 3) }
+	template := hash()
+
+	var mu sync.Mutex
+	base := map[int]Baseline{1: {Code: template, Template: true}, 2: {Code: template, Template: true}}
+	var ran []Settings
+	cycle := func(ctx context.Context, set Settings, state func(string)) (Result, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran = append(ran, set)
+		if set.Part == 1 { // recorded as run #N; part 2's runs record nothing
+			base[1] = Baseline{Code: hash(), Run: len(ran)}
+		}
+		return Result{Samples: 1, Passed: 1}, true
+	}
+	commandRan := false
+	baseline := func(set Settings) Baseline {
+		mu.Lock()
+		defer mu.Unlock()
+		if commandRan {
+			return Baseline{Code: hash(), Run: 7}
+		}
+		return base[set.Part]
+	}
+	s, err := Start(context.Background(), Settings{Year: 2026, Day: 3, Part: 1, Repo: root}, cycle,
+		Options{Debounce: debounce, Idle: time.Minute, Poll: 20 * time.Millisecond, Baseline: baseline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	runs := func() int { mu.Lock(); defer mu.Unlock(); return len(ran) }
+	settled := func(n int, why *Baseline) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			st := s.Status()
+			if runs() == n && (why == nil) == (st.Unchanged == nil) && (why == nil || *st.Unchanged == *why) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(settle) // and no more than n
+		if st := s.Status(); runs() != n || (why == nil) != (st.Unchanged == nil) || (why != nil && *st.Unchanged != *why) {
+			t.Fatalf("%d runs, unchanged %+v; want %d, %+v", runs(), st.Unchanged, n, why)
+		}
+	}
+
+	// Turned on right after scaffolding: nothing to run.
+	settled(0, &Baseline{Code: template, Template: true})
+	// A real change runs, and becomes the baseline (run #1).
+	writeFile(t, root, "d03/main.go", "package main // edited\n")
+	settled(1, nil)
+	// A command already ran the code being saved (run #7, say an `aoc run`
+	// between the edit and the watcher's turn): the save runs nothing.
+	mu.Lock()
+	commandRan = true
+	mu.Unlock()
+	writeFile(t, root, "d03/helper.go", "package main\n")
+	settled(1, &Baseline{Code: hash(), Run: 7})
+	mu.Lock()
+	commandRan = false
+	base[1] = Baseline{Code: hash(), Run: 7}
+	mu.Unlock()
+
+	// Part 2 has no runs: its baseline is the template, which the code is
+	// not, so switching to it runs; undoing the edits back to the template
+	// then runs nothing.
+	s.Update(Settings{Part: 2})
+	settled(2, nil)
+	os.Remove(filepath.Join(root, "d03", "helper.go"))
+	writeFile(t, root, "d03/main.go", "package main // template\n")
+	settled(2, &Baseline{Code: template, Template: true})
 }

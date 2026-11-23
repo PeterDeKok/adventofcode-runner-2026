@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
 )
 
@@ -94,4 +96,26 @@ func (a *App) NewDay(year, day int, explicitRepo, home string) (NewDayResult, er
 	}
 	res.Files, err = scaffold.NewDay(o, day)
 	return res, err
+}
+
+// TemplateDayHash is the day's code hash (repofiles, the one runs record)
+// with the day's directory as `aoc new DAY` would leave it: the repo as it
+// is now, the day holding exactly the untouched templates. It comes from
+// the same templates NewDay writes, so it matches a day nobody has edited
+// yet. "" when there are no templates to compare with (not a managed
+// repo, no contract).
+func (a *App) TemplateDayHash(year, day int, repo, home string) string {
+	o, err := a.ScaffoldOptions(year, repo, home)
+	if err != nil {
+		return ""
+	}
+	files, err := scaffold.DayFiles(o, day)
+	if err != nil {
+		return ""
+	}
+	c, err := contract.Find(o.Repo)
+	if err != nil {
+		return ""
+	}
+	return repofiles.TemplateDayHash(c, day, files)
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
@@ -27,25 +28,12 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
 )
 
-// Turn waits until a watch run may start and returns the context it runs
-// with: the daemon's commands that run code take precedence and cancel it.
-// release ends the turn. nil: no one to share with (the CLI's own watcher).
-type Turn func(ctx context.Context, state func(string)) (run context.Context, release func(), err error)
-
 // WatchCycle is what a watcher does after a save, the same as `aoc run`
 // (and r): the part's samples, then the personal input unless a confirmed
 // sample failed or samples-only is on. Its runs are recorded as watch runs,
 // with their output; a cancelled run is not recorded.
-func WatchCycle(a *app.App, ex executor.Executor, turn Turn) watch.Cycle {
+func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 	return func(ctx context.Context, set watch.Settings, state func(string)) (watch.Result, bool) {
-		if turn != nil {
-			tctx, release, err := turn(ctx, state)
-			if err != nil {
-				return watch.Result{}, false
-			}
-			defer release()
-			ctx = tctx
-		}
 		state(watch.StateSamples)
 		r := a.Runner(10*time.Minute, nil)
 		r.Exec = ex
@@ -64,6 +52,34 @@ func WatchCycle(a *app.App, ex executor.Executor, turn Turn) watch.Cycle {
 		}
 		return WatchResult(a.Clock.Now(), set, out, err), true
 	}
+}
+
+// WatchBaseline is what a watcher's code must differ from to run: the code
+// hash of the latest run of the day and part (any trigger: aoc run, r, t, a
+// watch run) of the same solution in the same repo; with none, the
+// untouched template's (app.TemplateDayHash), so a freshly scaffolded day
+// is not run. A run without a code hash (older runs), or a repo without
+// templates, gives no baseline: the code runs.
+func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline {
+	return func(set watch.Settings) watch.Baseline {
+		recs, _, _ := a.Runs.Read(set.Year, set.Day)
+		for i := len(recs) - 1; i >= 0; i-- {
+			r := recs[i]
+			if r.Part != set.Part || solutionName(r.Solution) != solutionName(set.Solution) ||
+				(r.Repo != "" && set.Repo != "" && filepath.Clean(r.Repo) != filepath.Clean(set.Repo)) {
+				continue
+			}
+			return watch.Baseline{Code: r.Code, Run: i + 1} // #N as the run list numbers them
+		}
+		return watch.Baseline{Code: a.TemplateDayHash(set.Year, set.Day, set.Repo, home), Template: true}
+	}
+}
+
+func solutionName(s string) string {
+	if s == "" {
+		return contract.Main
+	}
+	return s
 }
 
 // WatchResult sums one watch run up.
@@ -157,7 +173,7 @@ func runWatch(c *Ctx, a *app.App, o runOpts) error {
 	if err != nil {
 		return err
 	}
-	sess, err := watch.Start(ctx, set, WatchCycle(a, ex, nil), watch.Options{Now: a.Clock.Now})
+	sess, err := watch.Start(ctx, set, WatchCycle(a, ex), watch.Options{Now: a.Clock.Now, Baseline: WatchBaseline(a, c.home())})
 	if err != nil {
 		return err
 	}
@@ -280,6 +296,7 @@ type watchPrinter struct {
 	hi    int64
 	total int
 	last  string
+	idle  string // the "no change since" line last printed ("" after a run)
 }
 
 func (p *watchPrinter) header(st watch.Status, how string) {
@@ -295,12 +312,38 @@ func (p *watchPrinter) header(st watch.Status, how string) {
 	}
 	fmt.Fprintf(p.w, "watch: %s · %s (%s) · stops after %d min without saves · ctrl-c detaches\n",
 		what, how, st.How, int(time.Duration(st.IdleNS).Minutes()))
+	p.unchanged(st)
+}
+
+// UnchangedText says why a watcher ran nothing: "no change since run #12",
+// or "template unchanged" for a day nobody has edited yet.
+func UnchangedText(b watch.Baseline) string {
+	if b.Template {
+		return "template unchanged"
+	}
+	return fmt.Sprintf("no change since run #%d", b.Run)
+}
+
+// unchanged prints, once, that the watcher is idle because the code is
+// what it was last checked against, so a silent watcher does not look stuck.
+func (p *watchPrinter) unchanged(st watch.Status) {
+	if st.Unchanged == nil {
+		return
+	}
+	line := "watching · " + UnchangedText(*st.Unchanged)
+	if line != p.idle {
+		p.idle = line
+		p.key = "" // the next run cannot fold into the line above: this is it
+		fmt.Fprintln(p.w, line)
+	}
 }
 
 // event handles one event; true when the watcher has stopped.
 func (p *watchPrinter) event(ev watch.Event) bool {
 	if ev.Result != nil {
 		p.result(*ev.Result)
+	} else if ev.Status != nil {
+		p.unchanged(*ev.Status)
 	}
 	if ev.Stopped != "" {
 		p.end(ev.Stopped)
@@ -393,6 +436,7 @@ func (p *watchPrinter) result(r watch.Result) {
 	}
 	fmt.Fprintln(p.w, line)
 	p.last = WatchLine(r)
+	p.idle = ""
 }
 
 func (p *watchPrinter) end(why string) {

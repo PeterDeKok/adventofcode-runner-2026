@@ -62,7 +62,11 @@ export interface WatchStatus {
   year: number; day: number; part: number; solution?: string; samples_only?: boolean; repo: string;
   state: "idle" | "queued" | "samples" | "input"; started: string; last_save?: string; runs: number;
   last?: WatchResult; dashboard: boolean; clients: number; how: string; idle_ns: number;
+  /** The last check ran nothing: the code is what it was last checked against. */
+  unchanged?: WatchBaseline;
 }
+/** What a watcher compares the code with: the latest run (#run) of the part, or the untouched template. */
+export interface WatchBaseline { code: string; run?: number; template?: boolean }
 /** One piece of a run's recorded output, as it was printed. */
 export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut"; data: string }
 export interface Sample {

@@ -82,7 +82,25 @@ type Status struct {
 	Clients   int    `json:"clients"`
 	How       string `json:"how"` // inotify | polling
 	IdleNS    int64  `json:"idle_ns"`
+	// Unchanged: the last save (or turning watch on) ran nothing, because
+	// the code is what it was last checked against. Cleared by a run.
+	Unchanged *Baseline `json:"unchanged,omitempty"`
 }
+
+// Baseline is what the code was last checked against: the code hash of the
+// day and part's latest run (Run is its #N in the day's run list), or, with
+// no runs yet, of the untouched template (Template). Code "" is no baseline:
+// the code always runs.
+type Baseline struct {
+	Code     string `json:"code"`
+	Run      int    `json:"run,omitempty"`
+	Template bool   `json:"template,omitempty"`
+}
+
+// Turn waits until a watch run may start and returns the context it runs
+// with (the daemon's commands that run code take precedence and cancel it);
+// release ends the turn.
+type Turn func(ctx context.Context, state func(string)) (run context.Context, release func(), err error)
 
 // Event is what subscribers receive: a status change, a finished run
 // (with the status after it), or the end of the watcher.
@@ -102,6 +120,12 @@ type Options struct {
 	Debounce, Idle, Poll time.Duration
 	ForcePoll            bool
 	Now                  func() time.Time
+	// Turn, if set, is waited for before each run (and before its baseline
+	// is looked up, so a command that just ran counts).
+	Turn Turn
+	// Baseline, if set, is what the code must differ from for a run: equal
+	// code runs nothing, whether watch was just turned on or a file saved.
+	Baseline func(Settings) Baseline
 }
 
 // ErrNoCode means the day has no directory to watch yet.
@@ -109,9 +133,11 @@ var ErrNoCode = errors.New("no code for this day yet")
 
 // Session is one running watcher.
 type Session struct {
-	cycle Cycle
-	now   func() time.Time
-	root  string
+	cycle    Cycle
+	now      func() time.Time
+	root     string
+	turn     Turn
+	baseline func(Settings) Baseline
 
 	mu        sync.Mutex
 	set       Settings
@@ -153,9 +179,10 @@ func Watched(c *contract.Contract, day int) Spec {
 	return spec
 }
 
-// Start begins watching the settings' repo and day and runs cycle once at
-// once (so turning watch on shows where the code stands), then after each
-// save. It ends when ctx ends, Stop is called, the last holder lets go, or
+// Start begins watching the settings' repo and day. It checks the code at
+// once, then after each save, and runs cycle when the code differs from its
+// baseline (Options.Baseline): turning watch on with code that was already
+// run, or still the template, runs nothing until a real change. It ends when ctx ends, Stop is called, the last holder lets go, or
 // after Idle without saves.
 func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session, error) {
 	c, err := contract.Find(set.Repo)
@@ -183,7 +210,7 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 		return nil, err
 	}
 	s := &Session{
-		cycle: cycle, now: o.Now, root: c.Dir, set: set, subs: map[chan Event]struct{}{},
+		cycle: cycle, now: o.Now, root: c.Dir, turn: o.Turn, baseline: o.Baseline, set: set, subs: map[chan Event]struct{}{},
 		kick: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
 		scope: inSpec(spec),
 	}
@@ -319,20 +346,38 @@ func (s *Session) relevant(paths []string) bool {
 	return changed
 }
 
-// run is one cycle with the current settings.
+// run is one cycle with the current settings, unless the code is what it
+// was last checked against. ctx is the loop's (a newer save, or the end);
+// the cycle runs with the turn's, which a command may also cancel.
 func (s *Session) run(ctx context.Context) {
 	s.mu.Lock()
 	set := s.set
 	s.mu.Unlock()
-	res, ok := s.cycle(ctx, set, func(state string) {
+	state := func(state string) {
 		if ctx.Err() == nil {
 			s.update(func(st *Status) { st.State = state })
 		}
-	})
-	if !ok {
-		if ctx.Err() == nil {
-			s.update(func(st *Status) { st.State = StateIdle })
+	}
+	rctx := ctx
+	if s.turn != nil {
+		tctx, release, err := s.turn(ctx, state)
+		if err != nil {
+			state(StateIdle)
+			return
 		}
+		defer release()
+		rctx = tctx
+	}
+	if b, same := s.unchanged(set); same {
+		if ctx.Err() == nil {
+			s.update(func(st *Status) { st.State, st.Unchanged = StateIdle, &b })
+		}
+		return
+	}
+	s.update(func(st *Status) { st.Unchanged = nil })
+	res, ok := s.cycle(rctx, set, state)
+	if !ok {
+		state(StateIdle)
 		return
 	}
 	if res.At.IsZero() {
@@ -349,6 +394,15 @@ func (s *Session) run(ctx context.Context) {
 	st := s.st
 	s.publishLocked(Event{Status: &st, Result: &r})
 	s.mu.Unlock()
+}
+
+// unchanged looks up the baseline and reports whether the code is still it.
+func (s *Session) unchanged(set Settings) (Baseline, bool) {
+	if s.baseline == nil {
+		return Baseline{}, false
+	}
+	b := s.baseline(set)
+	return b, b.Code != "" && repofiles.DayHash(s.root, set.Day) == b.Code
 }
 
 // update changes the status and tells subscribers.
@@ -398,8 +452,9 @@ func (s *Session) Status() Status {
 	return s.st
 }
 
-// Update changes part, solution or samples-only; a change runs once at once
-// (the result on screen should match the settings). It reports whether
+// Update changes part, solution or samples-only; a change checks the code
+// at once against the new settings' baseline (the result on screen should
+// match the settings). It reports whether
 // anything changed.
 func (s *Session) Update(set Settings) bool {
 	s.mu.Lock()

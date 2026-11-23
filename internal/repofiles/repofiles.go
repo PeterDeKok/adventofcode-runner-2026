@@ -109,15 +109,38 @@ func under(f string, dirs []string) bool {
 // content and executable bit (a link's target instead of content). The same
 // tree gives the same hash on every machine; files that cannot be read are
 // hashed as missing rather than failing the run that asked.
-func Hash(dir string, files []string) string {
-	sorted := append([]string(nil), files...)
+func Hash(dir string, files []string) string { return HashOverlay(dir, files, nil) }
+
+// HashOverlay is Hash with some files' content given instead of read:
+// overlay names files (slash-separated, relative to dir) that need not
+// exist, hashed as regular, non-executable files with that content, the
+// way the templates write them. A file in both is hashed from the overlay.
+// The watcher hashes "the day as aoc new would leave it" with it, through
+// the same code as the runs' hash, so the two cannot drift apart.
+func HashOverlay(dir string, files []string, overlay map[string][]byte) string {
+	all := map[string]bool{}
+	for _, f := range files {
+		all[f] = true
+	}
+	for f := range overlay {
+		all[f] = true
+	}
+	sorted := make([]string, 0, len(all))
+	for f := range all {
+		sorted = append(sorted, f)
+	}
 	sort.Strings(sorted)
 	h := sha256.New()
 	for _, f := range sorted {
-		p := filepath.Join(dir, filepath.FromSlash(f))
-		st, err := os.Lstat(p)
 		var sum [32]byte
 		var mode fs.FileMode
+		if b, ok := overlay[f]; ok {
+			sum = sha256.Sum256(b)
+			fmt.Fprintf(h, "%s\x00%x\x00%o\n", f, sum, mode)
+			continue
+		}
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		st, err := os.Lstat(p)
 		switch {
 		case err != nil:
 			sum = sha256.Sum256([]byte("missing"))
@@ -178,4 +201,29 @@ func ContractDayHash(c *contract.Contract, day int) string {
 		return ""
 	}
 	return Hash(c.Dir, DayScope(c, day, files))
+}
+
+// TemplateDayHash is ContractDayHash for the repo as it is now, except that
+// the day's directories (the day's and its solutions') hold exactly files:
+// what `aoc new DAY` writes, relative to the repo. Before a day's first run
+// the watcher compares the code with it, so the untouched template is not
+// run.
+func TemplateDayHash(c *contract.Contract, day int, files map[string][]byte) string {
+	all, err := List(c.Dir)
+	if err != nil {
+		return ""
+	}
+	dirs := []string{filepath.ToSlash(c.DayDir(day))}
+	if sols, err := c.Solutions(day); err == nil {
+		for _, s := range sols {
+			dirs = append(dirs, filepath.ToSlash(c.SolutionDir(day, s)))
+		}
+	}
+	var rest []string
+	for _, f := range DayScope(c, day, all) {
+		if !under(f, dirs) {
+			rest = append(rest, f)
+		}
+	}
+	return HashOverlay(c.Dir, rest, files)
 }

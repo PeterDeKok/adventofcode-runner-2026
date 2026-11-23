@@ -112,7 +112,10 @@ func (s *Server) startWatch(set watch.Settings) (*watch.Session, bool, error) {
 	}
 	opts := s.watches.opts
 	opts.Now = s.App.Clock.Now // the fake clock in rehearsals, like the runs' times
-	w, err := watch.Start(ctx, set, cli.WatchCycle(s.App, ex, s.watchTurn), opts)
+	opts.Turn = s.watchTurn
+	home, _ := os.UserHomeDir()
+	opts.Baseline = cli.WatchBaseline(s.App, home)
+	w, err := watch.Start(ctx, set, cli.WatchCycle(s.App, ex), opts)
 	if err != nil {
 		return nil, false, err
 	}

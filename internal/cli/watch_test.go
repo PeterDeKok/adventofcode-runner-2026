@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
 )
@@ -123,5 +125,77 @@ func TestRunWatchWithoutADaemon(t *testing.T) {
 	}
 	if strings.Join(personal, ",") != "41,42" {
 		t.Fatalf("personal runs %q", personal)
+	}
+}
+
+// Turning watch on right after scaffolding runs nothing and says why; the
+// baseline is the latest run of the same part, solution and repo, else the
+// untouched template.
+func TestWatchBaseline(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not installed")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	h.env["AOC_NO_DAEMON"] = "1"
+	home := h.env["HOME"]
+	repo := filepath.Join(home, "adventofcode-2026")
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go"); code != 0 {
+		t.Fatal(e)
+	}
+	a, err := (&Ctx{Env: Env{Getenv: func(k string) string { return h.env[k] }}}).App()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := WatchBaseline(a, home)
+	set := watch.Settings{Year: 2026, Day: 3, Part: 1, Repo: repo}
+	if b := baseline(set); !b.Template || b.Code == "" || b.Code != repofiles.DayHash(repo, 3) {
+		t.Fatalf("fresh day: %+v, code %q", b, repofiles.DayHash(repo, 3))
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errb syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, Env{Stdout: &out, Stderr: &errb, Getenv: func(k string) string { return h.env[k] }},
+			[]string{"run", "3", "-p", "1", "-watch"})
+	}()
+	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(out.String(), "watching · template unchanged\n"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("no idle reason in:\n%s\n%s", out.String(), errb.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 || !strings.Contains(out.String(), "watch: stopped after 0 runs") {
+		t.Fatalf("exit %d:\n%s\n%s", code, out.String(), errb.String())
+	}
+	if recs, _, _ := a.Runs.Read(2026, 3); len(recs) != 0 {
+		t.Fatalf("the template ran: %d runs", len(recs))
+	}
+
+	for _, r := range []runs.Record{
+		{Part: 1, Code: "p1", Repo: repo},
+		{Part: 2, Code: "p2", Repo: repo},
+		{Part: 1, Solution: "fast", Code: "fast", Repo: repo},
+		{Part: 1, Code: "elsewhere", Repo: filepath.Join(home, "other")},
+	} {
+		r.Year, r.Day = 2026, 3
+		a.Runs.Append(r)
+	}
+	for _, c := range []struct {
+		set  watch.Settings
+		want watch.Baseline
+	}{
+		{set, watch.Baseline{Code: "p1", Run: 1}},
+		{watch.Settings{Year: 2026, Day: 3, Part: 1, Solution: "main", Repo: repo}, watch.Baseline{Code: "p1", Run: 1}},
+		{watch.Settings{Year: 2026, Day: 3, Part: 2, Repo: repo}, watch.Baseline{Code: "p2", Run: 2}},
+		{watch.Settings{Year: 2026, Day: 3, Part: 1, Solution: "fast", Repo: repo}, watch.Baseline{Code: "fast", Run: 3}},
+	} {
+		if got := baseline(c.set); got != c.want {
+			t.Errorf("%+v: %+v, want %+v", c.set, got, c.want)
+		}
+	}
+	if got := UnchangedText(watch.Baseline{Code: "p1", Run: 12}); got != "no change since run #12" {
+		t.Errorf("%q", got)
 	}
 }

@@ -55,6 +55,10 @@ describe("watch runs", () => {
     const st = { year: 2026, day: 1, part: 1, repo: "/r", state: "samples" as const, started: "", runs: 0, dashboard: true, clients: 0, how: "inotify", idle_ns: 0 };
     expect(statusText(st)).toBe("watch · running samples…");
     expect(statusText({ ...st, state: "idle", last: ok("42") })).toBe("✓ samples · ✓ input 42 (1.3 ms)");
+    // Idle because nothing changed: why, instead of looking stuck.
+    expect(statusText({ ...st, state: "idle", unchanged: { code: "a", template: true } })).toBe("watching · template unchanged");
+    expect(statusText({ ...st, state: "idle", last: ok("42"), unchanged: { code: "a", run: 12 } })).toBe("watching · no change since run #12");
+    expect(statusText({ ...st, state: "samples", unchanged: { code: "a", run: 12 } })).toBe("watch · running samples…");
   });
 
   it("toast only when the result changes", () => {

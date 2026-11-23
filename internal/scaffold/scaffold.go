@@ -114,6 +114,30 @@ func InitRepo(o Options) ([]string, error) {
 // NewDay creates a day's directory from the templates and returns the files
 // it created; existing files are kept.
 func NewDay(o Options, day int) ([]string, error) {
+	files, err := dayFiles(o, day)
+	if err != nil {
+		return nil, err
+	}
+	return write(o.Repo, files)
+}
+
+// DayFiles is what NewDay writes for a day (paths relative to the repo,
+// slash-separated), without writing anything: the untouched templates. The
+// watcher hashes them to tell a day nobody has touched yet from one that
+// needs a run; NewDay writes from the same function, so the two agree.
+func DayFiles(o Options, day int) (map[string][]byte, error) {
+	files, err := dayFiles(o, day)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]byte, len(files))
+	for _, f := range files {
+		out[f.rel] = f.body
+	}
+	return out, nil
+}
+
+func dayFiles(o Options, day int) ([]file, error) {
 	if err := o.check(); err != nil {
 		return nil, err
 	}
@@ -122,11 +146,11 @@ func NewDay(o Options, day int) ([]string, error) {
 		Year: o.Year, Day: day, DD: fmt.Sprintf("%02d", day),
 		Layout: dir, LayoutBin: strings.ReplaceAll(dir, "/", "-"),
 	}
-	created, err := render(filepath.Join(o.Repo, filepath.FromSlash(dir)), "templates/"+o.Lang+"/day", d)
-	for i := range created {
-		created[i] = path.Join(dir, created[i])
+	files, err := renderFiles("templates/"+o.Lang+"/day", d)
+	for i := range files {
+		files[i].rel = path.Join(dir, files[i].rel)
 	}
-	return created, err
+	return files, err
 }
 
 // WriteContract writes aoc.toml from command templates (the "assisted"
@@ -140,9 +164,25 @@ func WriteContract(repo string, f contract.File) (bool, error) {
 	return writeNew(filepath.Join(repo, "aoc.toml"), b)
 }
 
+// file is one rendered template: its path and content.
+type file struct {
+	rel  string
+	body []byte
+}
+
 // render executes every *.tmpl under root into dst, without the suffix.
 func render(dst, root string, d data) ([]string, error) {
-	var created []string
+	files, err := renderFiles(root, d)
+	if err != nil {
+		return nil, err
+	}
+	return write(dst, files)
+}
+
+// renderFiles executes every *.tmpl under root, in walk order, without
+// writing.
+func renderFiles(root string, d data) ([]file, error) {
+	var out []file
 	err := fs.WalkDir(templates, root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
@@ -160,13 +200,26 @@ func render(dst, root string, d data) ([]string, error) {
 		if err := t.Execute(&buf, d); err != nil {
 			return err
 		}
-		ok, err := writeNew(filepath.Join(dst, filepath.FromSlash(rel)), buf.Bytes())
-		if ok {
-			created = append(created, rel)
-		}
-		return err
+		out = append(out, file{rel, buf.Bytes()})
+		return nil
 	})
-	return created, err
+	return out, err
+}
+
+// write creates each file under dst that does not exist yet and returns
+// the ones it created.
+func write(dst string, files []file) ([]string, error) {
+	var created []string
+	for _, f := range files {
+		ok, err := writeNew(filepath.Join(dst, filepath.FromSlash(f.rel)), f.body)
+		if ok {
+			created = append(created, f.rel)
+		}
+		if err != nil {
+			return created, err
+		}
+	}
+	return created, nil
 }
 
 // writeNew creates path with content unless it exists.

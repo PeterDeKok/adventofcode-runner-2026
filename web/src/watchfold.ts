@@ -1,7 +1,7 @@
 // Watch runs on the day view, kept pure so they can be tested: which runs
 // show in the main list, how older watch runs fold, and the watcher's status
 // and toasts in words.
-import type { Run, WatchResult, WatchStatus } from "./api";
+import type { Run, WatchBaseline, WatchResult, WatchStatus } from "./api";
 import { clock, duration } from "./format";
 
 /** How many of the newest watch runs show in the main run list. */
@@ -113,14 +113,24 @@ export function resultText(r: WatchResult): string {
   return parts.join(" · ");
 }
 
-/** The watcher's status line next to the runs header. */
+/**
+ * The watcher's status line next to the runs header. Idle because the code
+ * is what it was last checked against, it says so, so a watcher that ran
+ * nothing does not look broken; that run's result is in the list below.
+ */
 export function statusText(st: WatchStatus): string {
   switch (st.state) {
     case "queued": return "watch · waiting for the running command…";
     case "samples": return "watch · running samples…";
     case "input": return "watch · running your input…";
   }
+  if (st.unchanged) return `watching · ${unchangedText(st.unchanged)}`;
   return st.last ? resultText(st.last) : "watch · waiting for a save";
+}
+
+/** Why a check ran nothing: "no change since run #12" or "template unchanged". */
+export function unchangedText(b: WatchBaseline): string {
+  return b.template ? "template unchanged" : `no change since run #${b.run}`;
 }
 
 /** Whether a result is good: samples pass and the input (if it ran) answered. */
