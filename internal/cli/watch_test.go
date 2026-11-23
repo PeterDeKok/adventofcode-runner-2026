@@ -195,6 +195,29 @@ func TestWatchBaseline(t *testing.T) {
 			t.Errorf("%+v: %+v, want %+v", c.set, got, c.want)
 		}
 	}
+
+	// Samples-only runs are a baseline for samples only; the input needs a
+	// run that reached it, or a failing gate that blocked it.
+	for _, r := range []runs.Record{
+		{Part: 1, Code: "s-ok", InputKind: "sample", Gate: true, Verdict: runs.Correct, Repo: repo},
+		{Part: 1, Code: "s-plain", InputKind: "sample", Verdict: runs.Wrong, Repo: repo},
+	} {
+		r.Year, r.Day = 2026, 3
+		a.Runs.Append(r)
+	}
+	full := watch.Settings{Year: 2026, Day: 3, Part: 1, Repo: repo}
+	only := full
+	only.SamplesOnly = true
+	if got := baseline(full); got != (watch.Baseline{Code: "p1", Run: 1}) {
+		t.Errorf("input after sample runs: %+v", got)
+	}
+	if got := baseline(only); got != (watch.Baseline{Code: "s-plain", Run: 6}) {
+		t.Errorf("samples only: %+v", got)
+	}
+	a.Runs.Append(runs.Record{Year: 2026, Day: 3, Part: 1, Code: "s-gate", InputKind: "sample", Gate: true, Verdict: runs.Wrong, Repo: repo})
+	if got := baseline(full); got != (watch.Baseline{Code: "s-gate", Run: 7}) {
+		t.Errorf("a failing gate blocks the input: %+v", got)
+	}
 	if got := UnchangedText(watch.Baseline{Code: "p1", Run: 12}); got != "no change since run #12" {
 		t.Errorf("%q", got)
 	}

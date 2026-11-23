@@ -311,7 +311,10 @@ and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
   with the untouched template that `aoc new` writes, so a freshly scaffolded
   day, a save of the unchanged template, or edits undone back to it run
   nothing either. New settings (part, solution, samples only) are compared
-  the same way, with that part's and solution's latest run.
+  the same way, with that part's and solution's latest run. Without
+  samples only, a run that only ran the samples doesn't count (unless a
+  failing sample blocked your input), so turning `[samples only]` off runs
+  your input for code that has only run its samples.
 - **What counts as a save:** saves within 300 ms are one; a save that
   changes no code file's content (the same bytes again, a touched file,
   editor swap files, ignored build output) runs nothing.

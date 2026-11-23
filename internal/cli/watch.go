@@ -60,6 +60,12 @@ func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 // untouched template's (app.TemplateDayHash), so a freshly scaffolded day
 // is not run. A run without a code hash (older runs), or a repo without
 // templates, gives no baseline: the code runs.
+//
+// Without samples only, the baseline must have reached the input: a sample
+// run counts only when it was a failing gate (the input was blocked, so
+// running again could do no more). Turning samples only off therefore runs
+// the input for code that only ran its samples, as turning watch off and on
+// with the new setting would.
 func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline {
 	return func(set watch.Settings) watch.Baseline {
 		recs, _, _ := a.Runs.Read(set.Year, set.Day)
@@ -68,6 +74,9 @@ func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline 
 			if r.Part != set.Part || solutionName(r.Solution) != solutionName(set.Solution) ||
 				(r.Repo != "" && set.Repo != "" && filepath.Clean(r.Repo) != filepath.Clean(set.Repo)) {
 				continue
+			}
+			if !set.SamplesOnly && r.InputKind == "sample" && (!r.Gate || r.Verdict == runs.Correct) {
+				continue // never reached the input
 			}
 			return watch.Baseline{Code: r.Code, Run: i + 1} // #N as the run list numbers them
 		}
