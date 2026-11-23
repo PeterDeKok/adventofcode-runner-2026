@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
@@ -382,32 +382,13 @@ func (e *Executor) cacheDisk(name string) (string, func(), error) {
 // untracked-but-not-ignored files (so gitignored inputs and build output
 // stay out); elsewhere every file except .git.
 func RepoTar(dir string) ([]byte, error) {
-	var files []string
-	if out, err := exec.Command("git", "-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output(); err == nil {
-		for _, f := range strings.Split(string(out), "\x00") {
-			if f == "" {
-				continue
-			}
-			if st, err := os.Lstat(filepath.Join(dir, f)); err == nil && !st.IsDir() {
-				files = append(files, f)
-			}
-		}
-	} else {
-		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() && d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			if !d.IsDir() {
-				rel, _ := filepath.Rel(dir, p)
-				files = append(files, rel)
-			}
-			return nil
-		})
+	files, err := repofiles.List(dir)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(files)
+	for i, f := range files {
+		files[i] = filepath.FromSlash(f)
+	}
 	var total int64
 	for _, f := range files {
 		if st, err := os.Lstat(filepath.Join(dir, f)); err == nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
@@ -45,6 +46,9 @@ type Request struct {
 	RepoDir         string
 	SamplesOnly     bool
 	Inputs          []string // explicit input ID prefixes instead of the personal input
+	// Trigger is recorded on every run (runs.TriggerWatch for watch runs;
+	// "" for runs someone asked for).
+	Trigger string
 }
 
 // Outcome of a request.
@@ -122,7 +126,10 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	}
 
 	commit, dirty := gitState(c.Dir)
-	b := &batch{r: r, req: req, c: c, commit: commit, dirty: dirty, built: map[string]*executor.Result{}}
+	// Hashed before the build copies the repo: a save after this point is a
+	// newer version, and the watcher cancels this run for it.
+	code := repofiles.ContractDayHash(c, req.Day)
+	b := &batch{r: r, req: req, c: c, commit: commit, dirty: dirty, code: code, built: map[string]*executor.Result{}}
 
 	for _, s := range samples {
 		exp := s.Answers.Part(req.Part)
@@ -181,6 +188,7 @@ type batch struct {
 	c      *contract.Contract
 	commit string
 	dirty  bool
+	code   string
 	built  map[string]*executor.Result
 }
 
@@ -205,6 +213,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part, Solution: solutionField(b.req.Solution),
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
+		Code: b.code, Trigger: b.req.Trigger,
 		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
 	}
 	inputArg := e.InputPath()

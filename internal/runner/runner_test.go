@@ -292,3 +292,24 @@ run = "mkdir -p $AOC_OUT/d && printf 'P' > $AOC_OUT/frame.png && printf '<p>hi</
 		t.Fatal("an empty AOC_OUT left a folder")
 	}
 }
+
+// Every run records the hash of the day's code it saw and what started it;
+// an edit gives the next run another hash.
+func TestRunsRecordCodeAndTrigger(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 42\"\n"), 0o644)
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}, Trigger: runs.TriggerWatch})
+	if err != nil || len(out.Main) != 1 || len(out.Samples) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	m := out.Main[0]
+	if m.Trigger != runs.TriggerWatch || out.Samples[0].Trigger != runs.TriggerWatch || m.Code == "" || out.Samples[0].Code != m.Code {
+		t.Fatalf("record: trigger %q code %q (sample %q)", m.Trigger, m.Code, out.Samples[0].Code)
+	}
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo  42\"\n"), 0o644)
+	out, _ = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if n := out.Main[0]; n.Trigger != "" || n.Code == "" || n.Code == m.Code {
+		t.Fatalf("after an edit: trigger %q code %q (was %q)", n.Trigger, n.Code, m.Code)
+	}
+}

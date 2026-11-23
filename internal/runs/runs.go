@@ -27,6 +27,9 @@ const (
 	Failed     = "failed"     // build error, crash, or no executor
 )
 
+// TriggerWatch marks runs the watcher started after a save.
+const TriggerWatch = "watch"
+
 // Tiers say how comparable a metric is.
 const (
 	TierComparable = "comparable"
@@ -74,6 +77,11 @@ type Record struct {
 	Form     string `json:"form,omitempty" doc:"aoc.toml | Makefile"`
 	Commit   string `json:"commit,omitempty" doc:"git commit of the solution repo"`
 	Dirty    bool   `json:"dirty,omitempty" doc:"the working tree had uncommitted changes"`
+	// Code tells runs of the same code apart from runs of code that changed
+	// since, whether committed or not (the submit card's "current code").
+	Code string `json:"code,omitempty" doc:"hash of the day's code the run saw: the files a VM gets, without other days' directories and top-level Markdown (absent: older runs)"`
+	// Trigger is absent for runs someone asked for (aoc run, r, t).
+	Trigger string `json:"trigger,omitempty" doc:"what started the run: absent for a command (aoc run, the dashboard's r and t); watch for a re-run on save"`
 
 	Metrics            Metrics `json:"metrics" doc:"measurements; absent means unavailable, never faked"`
 	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes"`
