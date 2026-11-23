@@ -110,7 +110,9 @@ func (s *Server) startWatch(set watch.Settings) (*watch.Session, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	w, err := watch.Start(ctx, set, cli.WatchCycle(s.App, ex, s.watchTurn), s.watches.opts)
+	opts := s.watches.opts
+	opts.Now = s.App.Clock.Now // the fake clock in rehearsals, like the runs' times
+	w, err := watch.Start(ctx, set, cli.WatchCycle(s.App, ex, s.watchTurn), opts)
 	if err != nil {
 		return nil, false, err
 	}

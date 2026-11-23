@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import type { Run, WatchResult } from "./api";
+import { foldText, foldWatch, nextAnswer, resultText, splitRuns, statusText, wallRange, watchToast } from "./watchfold";
+
+let seq = 100;
+function run(p: Partial<Run>): Run {
+  seq--;
+  return {
+    id: `r${seq}`, at: "2026-12-01T13:02:00Z", year: 2026, day: 1, part: 1, input: "mine", input_kind: "input", personal: true,
+    verdict: "unverified", answer: "42", mode: "native", metrics: { wall_ns: 1_300_000 }, measurement_version: 1,
+    seq, label: "personal", trigger: "watch", code: "a", ...p,
+  };
+}
+
+describe("watch runs", () => {
+  it("keep the newest two inline, every asked-for run, and the rest for the watch section", () => {
+    const runs = [run({}), run({ trigger: undefined }), run({ input: "s1", label: "sample 1" }), run({}), run({ trigger: undefined }), run({})];
+    const { main, older } = splitRuns(runs);
+    expect(main.map((r) => r.id)).toEqual([runs[0].id, runs[1].id, runs[2].id, runs[4].id]);
+    expect(older.map((r) => r.id)).toEqual([runs[3].id, runs[5].id]);
+  });
+
+  it("fold per input across versions until the outcome changes", () => {
+    const older = [
+      run({ code: "c", metrics: { wall_ns: 1_500_000 } }),
+      run({ input: "s1", label: "sample 1", answer: "7" }),
+      run({ code: "b", metrics: { wall_ns: 1_200_000 } }),
+      run({ input: "s1", label: "sample 1", answer: "7" }),
+      run({ code: "a" }),
+      run({ answer: "41", code: "a" }), // a different answer: a new row
+      run({ verdict: "failed", answer: undefined, reason: "exit 1" }),
+      run({ verdict: "failed", answer: undefined, reason: "exit 2" }), // a different failure: a new row
+    ];
+    const folds = foldWatch(older);
+    expect(folds.map((f) => [f.label, f.answer ?? f.reason, f.runs.length, f.versions])).toEqual([
+      ["personal", "42", 3, 3], ["sample 1", "7", 2, 1], ["personal", "41", 1, 1], ["personal", "exit 1", 1, 1], ["personal", "exit 2", 1, 1],
+    ]);
+    expect(foldText(folds[0])).toMatch(/^✓ 42 ×3 · 3 versions · 1\.2–1\.5 ms · last \d\d:\d\d$/);
+    expect(foldText(folds[3])).toMatch(/^✗ failed: exit 1 · 1\.3 ms · last/);
+  });
+
+  it("time ranges share a unit when they can", () => {
+    expect(wallRange(1_200_000, 1_500_000)).toBe("1.2–1.5 ms");
+    expect(wallRange(500_000, 1_500_000)).toBe("500 µs–1.5 ms");
+    expect(wallRange(1_500_000, 1_500_000)).toBe("1.5 ms");
+  });
+
+  const ok = (answer: string, at = "t1"): WatchResult => ({ at, part: 1, samples: 2, passed: 2, input: { id: "x", verdict: "unverified", answer, wall_ns: 1_300_000 } });
+  const bad = (at = "t2"): WatchResult => ({ at, part: 1, samples: 2, passed: 1, blocked: true, sample_note: "sample abc: got 7, want 5" });
+
+  it("say where the watcher is", () => {
+    expect(resultText(ok("42"))).toBe("✓ samples · ✓ input 42 (1.3 ms)");
+    expect(resultText(bad())).toBe("✗ samples 1/2 (sample abc: got 7, want 5) · input not run");
+    expect(resultText({ at: "t", part: 1, samples: 0, passed: 0, error: "personal input not fetched yet" })).toBe("✗ personal input not fetched yet");
+    const st = { year: 2026, day: 1, part: 1, repo: "/r", state: "samples" as const, started: "", runs: 0, dashboard: true, clients: 0, how: "inotify", idle_ns: 0 };
+    expect(statusText(st)).toBe("watch · running samples…");
+    expect(statusText({ ...st, state: "idle", last: ok("42") })).toBe("✓ samples · ✓ input 42 (1.3 ms)");
+  });
+
+  it("toast only when the result changes", () => {
+    expect(watchToast(undefined, ok("42"))).toBeNull();
+    expect(watchToast(ok("42", "t1"), ok("42", "t2"))).toBeNull();
+    expect(watchToast(bad("t1"), bad("t2"))).toBeNull();
+    expect(watchToast(ok("42"), bad())).toMatchObject({ ok: false });
+    expect(watchToast(bad(), ok("42", "t3"))).toMatchObject({ ok: true, text: expect.stringContaining("passes now") });
+    expect(watchToast(ok("42", "t1"), ok("43", "t2"))).toEqual({ ok: true, text: "watch: new answer 43 (was 42)" });
+  });
+
+  it("never replace a typed answer", () => {
+    expect(nextAnswer("", "", "42")).toBe("42");
+    expect(nextAnswer("42", "42", "43")).toBe("43");
+    expect(nextAnswer("99", "42", "43")).toBe("99");
+  });
+});
+
+describe("keys", () => {
+  it("w toggles watch", async () => {
+    const { handleKey } = await import("./keys");
+    expect(handleKey({ pending: null }, "w", 25).action).toEqual({ kind: "watch" });
+  });
+});

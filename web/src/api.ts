@@ -37,6 +37,21 @@ export interface Run {
   seq: number; label: string;
   output?: boolean; // what it printed is recorded (GET .../runs/{id}/output)
   files?: number; files_cut?: boolean; // what it wrote to AOC_OUT (GET .../runs/{id}/files)
+  code?: string; // hash of the day's code the run saw (DayView.code_hash: the code now)
+  trigger?: "watch"; // absent: a run someone asked for (aoc run, r, t)
+  refused?: "known wrong" | "out of bounds"; // submitting this answer would be refused
+}
+/** One watch run after a save (internal/watch Result). */
+export interface WatchResult {
+  at: string; part: number; code?: string; samples: number; passed: number; blocked?: boolean;
+  sample_note?: string; error?: string;
+  input?: { id: string; verdict: Verdict; answer?: string; reason?: string; wall_ns?: number };
+}
+/** A day's watcher: re-runs on save (internal/watch Status). */
+export interface WatchStatus {
+  year: number; day: number; part: number; solution?: string; samples_only?: boolean; repo: string;
+  state: "idle" | "queued" | "samples" | "input"; started: string; last_save?: string; runs: number;
+  last?: WatchResult; dashboard: boolean; clients: number; how: string; idle_ns: number;
 }
 /** One piece of a run's recorded output, as it was printed. */
 export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut"; data: string }
@@ -56,6 +71,7 @@ export interface Preview {
 export interface Part {
   part: number; accepted?: string; best_wall_ns?: number; latest?: Run;
   default_answer?: string; from_run?: number; preview?: Preview; wrong_count: number;
+  from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, number>;
 }
 export interface DayView {
@@ -66,6 +82,7 @@ export interface DayView {
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
   repo: string; code: boolean; // the year's solutions repo; the day has code there
   auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
+  code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime { day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean }
@@ -274,6 +291,12 @@ export class Api {
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+  /** Turns the day's watcher on (with these settings) or off. */
+  watch(day: number, on: boolean, part: number, solution: string, samplesOnly: boolean): Promise<{ watch: WatchStatus | null }> {
+    return this.call(`/api/watch${this.q()}`, {
+      method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, on }),
+    });
   }
   fetchDay(day: number): Promise<{ state: string }> {
     return this.call(`/api/day/${day}/fetch${this.q()}`, { method: "POST" });

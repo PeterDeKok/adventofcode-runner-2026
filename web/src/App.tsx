@@ -5,6 +5,7 @@ import { Api, type YearOverview, type BenchView, type CommandResult, type DayVie
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, quote, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
+import { nextAnswer, splitRuns, watchToast } from "./watchfold";
 import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, Runs, Samples, Story, SubmitCard,
 } from "./views";
@@ -248,6 +249,7 @@ export function App(props: { token: string }) {
   useEffect(() => {
     const close = api.events((d, kind) => {
       if (kind === "team") { if (tab === "team") void loadTeam(); return; }
+      if (kind === "watch") { if (day !== null && d === day) void loadDay(day); return; } // the day's watcher: its runs and status
       if (kind === "bench") {
         if (tab === "team") { void loadBench(); void loadTeam(); }
         if (tab === "mine" && day !== null) void loadDay(day);
@@ -304,7 +306,29 @@ export function App(props: { token: string }) {
     const t = setTimeout(() => { void fetchDay(view.day); }, 700);
     return () => clearTimeout(t);
   }, [cookieOK, fetchDay, picked, tab, view]);
-  useEffect(() => { setAnswer(partView?.default_answer ?? ""); }, [partView?.default_answer, day, curPart]);
+  // The answer box follows the default answer (the latest from the current
+  // code) but never replaces what the person typed.
+  const lastDefault = useRef("");
+  useEffect(() => {
+    const def = partView?.default_answer ?? "";
+    setAnswer((cur) => nextAnswer(cur, lastDefault.current, def));
+    lastDefault.current = def;
+  }, [partView?.default_answer]);
+  useEffect(() => { const def = partView?.default_answer ?? ""; setAnswer(def); lastDefault.current = def; }, [day, curPart]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A toast when a watch run's result changes (fail→pass, another answer).
+  const lastWatch = useRef<{ day: number; last?: NonNullable<DayView["watch"]>["last"] } | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const last = view.watch?.last;
+    const prev = lastWatch.current;
+    if (prev && prev.day === view.day && last) {
+      const t = watchToast(prev.last, last);
+      if (t) setToast({ ok: t.ok, text: t.text, more: false });
+    }
+    lastWatch.current = { day: view.day, last };
+  }, [view]);
+  const mainRuns = view ? splitRuns(view.runs).main.length : 0;
 
   const running = state?.running ?? null;
   const cancel = useCallback(async () => {
@@ -403,10 +427,28 @@ export function App(props: { token: string }) {
     }
   }, [api, curSol, loadDay]);
 
+  // Whether the answer being submitted comes from code that changed since
+  // (the confirmation says so).
+  const staleSubmit = useRef(false);
   const submit = useCallback(() => {
     if (!view || !answer.trim()) return;
+    staleSubmit.current = !!partView?.stale && answer === partView.default_answer;
     void runCommand(`submit ${view.day} -p ${curPart} ${quote(answer.trim())}`);
-  }, [answer, curPart, runCommand, view]);
+  }, [answer, curPart, partView, runCommand, view]);
+
+  // w: the day's watcher on (this part and solution) or off.
+  const toggleWatch = useCallback(async (samplesOnly?: boolean) => {
+    if (!view) return;
+    const w = view.watch;
+    const on = samplesOnly !== undefined || !w;
+    try {
+      await api.watch(view.day, on, on && samplesOnly !== undefined && w ? w.part : curPart, on && samplesOnly !== undefined && w ? (w.solution || "main") : curSol, samplesOnly ?? false);
+      setToast({ ok: true, text: !on ? `watch off: day ${view.day}` : samplesOnly !== undefined ? `watch: samples only ${samplesOnly ? "on" : "off"}` : `watching day ${view.day} part ${curPart}${curSol !== "main" ? ` (${curSol})` : ""}: every save runs the samples, then your input`, more: false });
+    } catch (e) {
+      setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
+    }
+    await loadDay(view.day);
+  }, [api, curPart, curSol, loadDay, view]);
 
   const days = state?.days.length ?? 0;
   const locked = view?.locked ?? true;
@@ -465,6 +507,7 @@ export function App(props: { token: string }) {
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
         case "bench": if (!locked) void benchMine(d, curPart); break;
+        case "watch": if (!locked && view?.code) void toggleWatch(); break;
         case "new": if (!locked && view && !view.code) void runCommand(`new ${d}`); break;
         case "overview": toggleOverview(); break;
         case "year": {
@@ -490,7 +533,7 @@ export function App(props: { token: string }) {
           }
           break;
         }
-        case "select": setSel((i) => Math.max(0, Math.min((view?.runs.length ?? 1) - 1, i + action.delta))); break;
+        case "select": setSel((i) => Math.max(0, Math.min(mainRuns - 1, i + action.delta))); break;
         case "details": setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
@@ -500,7 +543,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, busy, cancel, cmd, confirm, curPart, curSol, day, days, help, loadTeam, locked, pickDay, pickYear, running, runCommand, solFlag, state, submit, tab, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -549,7 +592,10 @@ export function App(props: { token: string }) {
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }}
-                    loadOutput={loadOutput} api={api} day={view.day} />
+                    loadOutput={loadOutput} api={api} day={view.day}
+                    watch={view.watch} part={curPart} solution={curSol}
+                    onWatch={view.code ? () => void toggleWatch() : undefined}
+                    onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)} />
                   <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
                 </>
               )}
@@ -610,6 +656,7 @@ export function App(props: { token: string }) {
           <div className="modal">
             <div id="confirm-title" className="muted">-- confirm --</div>
             <p style={{ color: "var(--bright)" }}>{confirm.prompt}</p>
+            {staleSubmit.current && <p className="warn" style={{ fontSize: 13 }}>This answer is from run #{partView?.from_run}: the code changed since, and the current code has not produced it.</p>}
             <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>
             <div className="actions">
               <button className="ghost-btn" onClick={() => confirm.answer(false)}>[n] cancel</button>

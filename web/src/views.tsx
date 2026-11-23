@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo } from "./api";
+import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
@@ -319,64 +320,141 @@ export function Samples(props: {
   );
 }
 
+/** The runs table's columns for one run (the main list and the watch section). */
+function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () => void }) {
+  const { r } = props;
+  return (
+    <tr className={props.sel ? "selected" : undefined} onClick={props.onClick}>
+      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}</td>
+      <td>{clock(r.at)}</td>
+      {props.solutions && <td>{r.solution ?? "main"}</td>}
+      <td>{r.label}</td>
+      <td>{r.part}</td>
+      <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
+      <td className="answer">{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}</td>
+      <td className="num">{duration(r.metrics.wall_ns)}</td>
+      <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
+      <td className="num">{bytes(r.metrics.peak_rss)}</td>
+      <td className="num muted">{r.metrics.instructions ?? "–"}</td>
+    </tr>
+  );
+}
+
+/** The day's watcher (re-run on save): its toggle and status, by the runs header. */
+function WatchHead(props: { watch?: WatchStatus; part: number; solution: string; onToggle?: () => void; onSamplesOnly?: () => void }) {
+  const w = props.watch;
+  if (!props.onToggle) return null;
+  if (!w) {
+    return <><button className="link-btn" onClick={props.onToggle} title="re-run on every save: samples, then your input">[watch]</button> <kbd>w</kbd></>;
+  }
+  const other = w.part !== props.part || (w.solution || "main") !== props.solution;
+  return (
+    <>
+      <button className="link-btn" onClick={props.onToggle} title="stop re-running on save">[watching{other ? ` part ${w.part}${w.solution ? ` · ${w.solution}` : ""}` : ""} · off]</button> <kbd>w</kbd>
+      {" · "}<button className="link-btn" onClick={props.onSamplesOnly} title="for slow solutions: run only the samples on save">[samples only: {w.samples_only ? "on" : "off"}]</button>
+    </>
+  );
+}
+
 export function Runs(props: {
   runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean;
   loadOutput?: (id: string) => Promise<Chunk[]>;
   api?: Api; day?: number;
+  watch?: WatchStatus; part?: number; solution?: string; onWatch?: () => void; onSamplesOnly?: () => void;
 }) {
   const cols = props.solutions ? 11 : 10;
+  const { main, older } = splitRuns(props.runs);
+  const [watchOpen, setWatchOpen] = useState(false);
+  const [foldOpen, setFoldOpen] = useState<string | null>(null);
+  const folds = watchOpen ? foldWatch(older) : [];
+  const today = new Date().toDateString();
+  const allToday = older.every((r) => new Date(r.at).toDateString() === today);
+  const details = (r: Run) => (
+    <tr key={r.id + "-d"} className="details">
+      <td colSpan={cols}>
+        {[
+          r.reason && `reason: ${r.reason}`,
+          r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
+          `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
+          r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
+          r.code && `code: ${r.code}`,
+          r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
+          `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
+          `input: ${r.input.slice(0, 16)}…`,
+        ].filter(Boolean).join("\n")}
+        {r.output && props.loadOutput && <RunOutput id={r.id} load={props.loadOutput} />}
+        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} />}
+      </td>
+    </tr>
+  );
+  const head = (
+    <thead>
+      <tr>
+        <th>run</th><th>at</th>{props.solutions && <th>solution</th>}<th>input</th><th>part</th><th>verdict</th><th>answer</th>
+        <th className="num">wall</th><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th>
+      </tr>
+    </thead>
+  );
   return (
     <section>
-      <div className="sec-head"><span>-- runs --</span><span className="keys"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details</span></div>
-      {props.runs.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input</div> : (
+      <div className="sec-head">
+        <span>-- runs --{props.watch && <span className={`watch-status ${props.watch.state === "idle" ? "" : "warn"}`} role="status"> {statusText(props.watch)}</span>}</span>
+        <span className="keys">
+          <WatchHead watch={props.watch} part={props.part ?? 1} solution={props.solution ?? "main"} onToggle={props.onWatch} onSamplesOnly={props.onSamplesOnly} />
+          {props.onWatch && " · "}<kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details
+        </span>
+      </div>
+      {main.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input{props.onWatch && <>; <kbd>w</kbd> re-runs them on every save</>}</div> : (
         <div className="table-wrap">
           <table className="runs">
-            <thead>
-              <tr>
-                <th>run</th><th>at</th>{props.solutions && <th>solution</th>}<th>input</th><th>part</th><th>verdict</th><th>answer</th>
-                <th className="num">wall</th><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th>
-              </tr>
-            </thead>
+            {head}
             <tbody>
-              {props.runs.map((r, i) => {
+              {main.map((r, i) => {
                 const sel = i === props.selected;
                 return [
-                  <tr key={r.id} className={sel ? "selected" : undefined} onClick={() => props.onSelect(i)}>
-                    <td>#{r.seq}</td>
-                    <td>{clock(r.at)}</td>
-                    {props.solutions && <td>{r.solution ?? "main"}</td>}
-                    <td>{r.label}</td>
-                    <td>{r.part}</td>
-                    <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
-                    <td className="answer">{r.answer ?? "–"}</td>
-                    <td className="num">{duration(r.metrics.wall_ns)}</td>
-                    <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
-                    <td className="num">{bytes(r.metrics.peak_rss)}</td>
-                    <td className="num muted">{r.metrics.instructions ?? "–"}</td>
-                  </tr>,
-                  sel && props.open && (
-                    <tr key={r.id + "-d"} className="details">
-                      <td colSpan={cols}>
-                        {[
-                          r.reason && `reason: ${r.reason}`,
-                          r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
-                          `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}`,
-                          r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
-                          `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
-                          `input: ${r.input.slice(0, 16)}…`,
-                        ].filter(Boolean).join("\n")}
-                        {r.output && props.loadOutput && <RunOutput id={r.id} load={props.loadOutput} />}
-                        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} />}
-                      </td>
-                    </tr>
-                  ),
+                  <RunRow key={r.id} r={r} sel={sel} solutions={props.solutions} onClick={() => props.onSelect(i)} />,
+                  sel && props.open && details(r),
                 ];
               })}
             </tbody>
           </table>
         </div>
       )}
-      <div className="note">instr: measured in VM runs only · self and build times are indicative</div>
+      {older.length > 0 && (
+        <div className="watch-section">
+          <button className="link-btn" onClick={() => setWatchOpen((o) => !o)} aria-expanded={watchOpen}>
+            {older.length} {older.length === 1 ? "older watch run" : "older watch runs"}{allToday ? " today" : ""} {watchOpen ? "▾" : "▸"}
+          </button>
+          {watchOpen && (
+            <div className="table-wrap">
+              <table className="runs folds">
+                <tbody>
+                  {folds.map((f) => {
+                    const key = f.runs[0].id;
+                    return [
+                      <tr key={key} onClick={() => setFoldOpen((k) => (k === key ? null : key))} title="click: the runs it folds">
+                        <td>{f.runs.length > 1 ? `#${f.runs[f.runs.length - 1].seq}–${f.runs[0].seq}` : `#${f.runs[0].seq}`}</td>
+                        {props.solutions && <td>{f.solution}</td>}
+                        <td>{f.label}</td>
+                        <td>{f.part}</td>
+                        <td className={verdictClass(f.verdict)}>{foldText(f)}{f.runs[0].refused && <span className="refused">{f.runs[0].refused}</span>}</td>
+                      </tr>,
+                      foldOpen === key && (
+                        <tr key={key + "-d"} className="details">
+                          <td colSpan={props.solutions ? 5 : 4}>
+                            {f.runs.map((r) => `#${r.seq} ${clock(r.at)} · ${duration(r.metrics.wall_ns)}${r.code ? ` · code ${r.code.slice(0, 8)}` : ""}`).join("\n")}
+                          </td>
+                        </tr>
+                      ),
+                    ];
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="note">instr: measured in VM runs only · self and build times are indicative{older.length > 0 || props.watch ? " · w: a watch run (re-run on save); older ones fold below" : ""}</div>
     </section>
   );
 }
@@ -435,7 +513,9 @@ export function SubmitCard(props: {
   return (
     <section className="card">
       <div className="title"><span>-- submit part {part.part} --</span><kbd>s</kbd></div>
-      <label htmlFor="answer" className="field-label">answer{part.from_run && props.answer === part.default_answer ? ` (from run #${part.from_run})` : ""}</label>
+      <label htmlFor="answer" className="field-label">answer{part.from_run && props.answer === part.default_answer
+        ? <span className={part.stale ? "warn" : undefined}> (from {part.from_watch ? "watch run" : "run"} #{part.from_run} · {part.stale ? "code changed since" : "current code"})</span>
+        : props.answer.trim() !== "" && part.default_answer !== undefined && props.answer !== part.default_answer ? " (as typed)" : ""}</label>
       <form className="field" onSubmit={(e) => { e.preventDefault(); props.onSubmit(); }}>
         <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
         <button className="primary" disabled={props.busy || props.answer.trim() === ""}>[Submit]</button>
@@ -478,7 +558,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -494,7 +574,8 @@ export function Keys(props: { locked: boolean }) {
 
 export const allKeys: [string, string][] = [
   ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
-  ["r", "run: samples gate first, then your input"], ["t", "run samples only"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
+  ["r", "run: samples gate first, then your input"], ["t", "run samples only"],
+  ["w", "watch: re-run on every save (samples, then your input) for this part and solution; again: off"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
   ["b", "benchmark this part and solution (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
   ["o", "year overview: stars, total and median runtime, box plots per part"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],

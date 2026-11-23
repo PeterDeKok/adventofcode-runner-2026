@@ -157,7 +157,7 @@ func runWatch(c *Ctx, a *app.App, o runOpts) error {
 	if err != nil {
 		return err
 	}
-	sess, err := watch.Start(ctx, set, WatchCycle(a, ex, nil), watch.Options{})
+	sess, err := watch.Start(ctx, set, WatchCycle(a, ex, nil), watch.Options{Now: a.Clock.Now})
 	if err != nil {
 		return err
 	}
@@ -293,8 +293,8 @@ func (p *watchPrinter) header(st watch.Status, how string) {
 	if how == "" {
 		how = "watching here (no daemon)"
 	}
-	fmt.Fprintf(p.w, "watch: %s · %s (%s) · stops after %s without saves · ctrl-c detaches\n",
-		what, how, st.How, time.Duration(st.IdleNS).Round(time.Minute))
+	fmt.Fprintf(p.w, "watch: %s · %s (%s) · stops after %d min without saves · ctrl-c detaches\n",
+		what, how, st.How, int(time.Duration(st.IdleNS).Minutes()))
 }
 
 // event handles one event; true when the watcher has stopped.
