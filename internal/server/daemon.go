@@ -48,12 +48,15 @@ var ErrLocked = errors.New("the daemon's session cookie is locked: approve it in
 
 // keeper holds the cookie for the gateway (a secrets.Secrets).
 type keeper struct {
-	mu    sync.Mutex
-	value string
-	state string
-	why   string // last unlock failure
-	store string
-	at    time.Time
+	// unlocking serialises unlocks (each may ask the agent for an approval
+	// and wait up to two minutes for it): never two requests at once.
+	unlocking sync.Mutex
+	mu        sync.Mutex
+	value     string
+	state     string
+	why       string // last unlock failure
+	store     string
+	at        time.Time
 }
 
 func (k *keeper) Get(name string) (string, error) {
@@ -101,7 +104,23 @@ func (k *keeper) snapshot() (state, why, store string, at time.Time) {
 
 // Unlock (re)reads the cookie from the configured store: a file read, or
 // for the agent store one signature request (the person approves it).
+// Unlocks take turns: one that had to wait for another (the button pressed
+// while the daemon's own attempt waits for approval) returns its result
+// when that unlocked the cookie, instead of asking a second time.
 func (s *Server) Unlock() string {
+	if !s.keeper.unlocking.TryLock() {
+		s.keeper.unlocking.Lock()
+		if state, _, _, _ := s.keeper.snapshot(); state == CookieUnlocked {
+			s.keeper.unlocking.Unlock()
+			return state
+		}
+	}
+	defer s.keeper.unlocking.Unlock()
+	return s.unlock()
+}
+
+// unlock does the work of Unlock; the caller holds keeper.unlocking.
+func (s *Server) unlock() string {
 	a := s.App
 	s.keeper.mu.Lock()
 	s.keeper.store = a.Config.SecretStore()
@@ -304,7 +323,8 @@ func ownedByUs(st os.FileInfo) bool {
 // cookie is locked it asks the agent for its key list every few seconds
 // (nothing to approve), and once the vault's key is listed it unlocks once,
 // which asks for one approval. A refused approval is not retried:
-// [unlock] / aoc daemon unlock do that.
+// [unlock] / aoc daemon unlock do that, any time, also while this waits
+// (the two never ask at the same time).
 func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Duration) {
 	a := s.App
 	if a.Config.SecretStore() != secrets.KindAgent {
@@ -326,12 +346,21 @@ func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Durat
 		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked {
 			return // unlocked by hand meanwhile
 		}
+		if !s.keeper.unlocking.TryLock() {
+			continue // an unlock is in flight ([unlock] pressed): never ask twice
+		}
+		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked {
+			s.keeper.unlocking.Unlock()
+			return
+		}
 		if offered, err := st.Offered(); err != nil || !offered {
+			s.keeper.unlocking.Unlock()
 			continue // the agent is not up, or its vault is still locked
 		}
-		if s.Unlock() == CookieUnlocked {
+		if s.unlock() == CookieUnlocked {
 			a.Log.Info("session cookie unlocked once the SSH agent offered the key")
 		}
+		s.keeper.unlocking.Unlock()
 		s.Notify(0)
 		return
 	}

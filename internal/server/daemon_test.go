@@ -403,3 +403,48 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 		_ = requests.Load()
 	}
 }
+
+// Unlocks take turns: while one waits for approval, the daemon's retry
+// skips, and [unlock] pressed meanwhile waits and returns that result;
+// one approval is asked, not three.
+func TestUnlocksNeverAskTwice(t *testing.T) {
+	ag := agenttest.New(t)
+	fp := secrets.Fingerprint(ag.Blob())
+	env := testDaemonEnv(t, map[string]string{"SSH_AUTH_SOCK": ag.Sock})
+	prof := filepath.Join(env["AOC_CONFIG_DIR"], "profile.toml")
+	b, _ := os.ReadFile(prof)
+	os.WriteFile(prof, append(b, []byte("[secrets]\nstore = \"agent\"\nagent_key = \""+fp+"\"\n")...), 0o600)
+	vault := &secrets.AgentStore{Dir: filepath.Join(env["AOC_CONFIG_DIR"], "secrets"), KeyID: fp, Socket: ag.Sock}
+	if err := vault.Set(secrets.SessionCookie, "53616c7465645f5f"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.Open(app.Options{Getenv: func(k string) string { return env[k] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(a, 2026, static)
+	ag.Refuse.Store(true)
+	if st := s.Unlock(); st != CookieLocked {
+		t.Fatalf("setup: %s", st)
+	}
+	ag.Refuse.Store(false)
+	before := ag.Signs.Load()
+	ag.Delay.Store(int64(400 * time.Millisecond)) // the person takes a moment to approve
+
+	results := make(chan string, 2)
+	go func() { results <- s.Unlock() }() // [unlock]
+	time.Sleep(50 * time.Millisecond)
+	loopDone := make(chan struct{})
+	go func() { s.unlockWhenAgentUp(context.Background(), 20*time.Millisecond, 2*time.Second); close(loopDone) }()
+	time.Sleep(50 * time.Millisecond)
+	go func() { results <- s.Unlock() }() // [unlock] again, impatient
+	for i := 0; i < 2; i++ {
+		if st := <-results; st != CookieUnlocked {
+			t.Fatalf("unlock %d: %s", i, st)
+		}
+	}
+	<-loopDone
+	if n := ag.Signs.Load() - before; n != 1 {
+		t.Fatalf("%d approvals asked, want 1", n)
+	}
+}
