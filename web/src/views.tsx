@@ -345,12 +345,12 @@ function WatchHead(props: { watch?: WatchStatus; part: number; solution: string;
   const w = props.watch;
   if (!props.onToggle) return null;
   if (!w) {
-    return <><button className="link-btn" onClick={props.onToggle} title="re-run on every save: samples, then your input">[watch]</button> <kbd>w</kbd></>;
+    return <><button className="link-btn" onClick={props.onToggle} title="re-run on every save: samples, then your input">[watch: off]</button> <kbd>w</kbd></>;
   }
   const other = w.part !== props.part || (w.solution || "main") !== props.solution;
   return (
     <>
-      <button className="link-btn" onClick={props.onToggle} title="stop re-running on save">[watching{other ? ` part ${w.part}${w.solution ? ` · ${w.solution}` : ""}` : ""} · off]</button> <kbd>w</kbd>
+      <button className="link-btn" onClick={props.onToggle} title="stop re-running on save">[watch: on{other ? ` (part ${w.part}${w.solution ? ` · ${w.solution}` : ""})` : ""}]</button> <kbd>w</kbd>
       {" · "}<button className="link-btn" onClick={props.onSamplesOnly} title="for slow solutions: run only the samples on save">[samples only: {w.samples_only ? "on" : "off"}]</button>
     </>
   );

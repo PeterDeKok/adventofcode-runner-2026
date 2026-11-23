@@ -278,7 +278,7 @@ anywhere.
 ### Re-run on save
 
 `aoc run 3 -watch [-p P] [-s NAME] [-samples]` (or `w` on the dashboard, or
-its runs section's `[watch]`) runs the part's samples, then your input
+its runs section's `[watch: off]` toggle) runs the part's samples, then your input
 when they pass, every time you save the day's code: the day's directory
 and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
 `go.mod` and `package.json`. It runs once when it starts.
