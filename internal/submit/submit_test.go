@@ -122,3 +122,27 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+// The run list's marker: an answer submitted before and wrong, or outside
+// the bounds AoC's hints set; other parts and days do not count.
+func TestKnownRefuses(t *testing.T) {
+	recs := []submissions.Record{
+		{Day: 3, Part: 1, Answer: "150", Outcome: submissions.Wrong, Hint: "too_high"},
+		{Day: 3, Part: 1, Answer: "100", Outcome: submissions.Wrong, Hint: "too_low"},
+		{Day: 3, Part: 1, Answer: "abc", Outcome: submissions.Wrong},
+		{Day: 3, Part: 2, Answer: "120", Outcome: submissions.Wrong},
+		{Day: 4, Part: 1, Answer: "130", Outcome: submissions.Wrong},
+	}
+	k := KnownFor(recs, 3, 1)
+	for answer, want := range map[string]string{
+		"150": KnownWrong, "abc": KnownWrong, " 100 ": KnownWrong, "99": OutOfBounds, "151": OutOfBounds,
+		"120": "", "130": "", "101": "", "xyz": "",
+	} {
+		if got := k.Refuses(answer); got != want {
+			t.Errorf("%q: %q, want %q", answer, got, want)
+		}
+	}
+	if k.Bounds() != "> 100 and < 150" || len(k.Wrong) != 3 {
+		t.Fatalf("bounds %q wrong %d", k.Bounds(), len(k.Wrong))
+	}
+}

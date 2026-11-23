@@ -58,7 +58,7 @@ type Command struct {
 	// Runs marks run, test and bench: they go to the daemon too (its warm
 	// dev VM, its benchmark worker), with the repo resolved here (the daemon
 	// does not know this directory), unless -native asks for this machine's
-	// toolchain.
+	// toolchain or -watch (which follows the daemon's watcher itself).
 	Runs bool
 	// Flags declares the command's flags on fs and returns the runner.
 	Flags func(fs *flag.FlagSet, c *Ctx) func(args []string) error
@@ -163,7 +163,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 		printCommandHelp(env.Stderr, cmd, path)
 		return 2
 	}
-	if (cmd.Daemon || cmd.Runs) && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" && !(cmd.Runs && hasFlag(rest, "native")) {
+	if (cmd.Daemon || cmd.Runs) && env.App == nil && env.Getenv("AOC_NO_DAEMON") == "" && !(cmd.Runs && (hasFlag(rest, "native") || hasFlag(rest, "watch"))) {
 		fargs, timeout := args, 10*time.Minute
 		if cmd.Runs {
 			fargs, timeout = withRepo(c, args, rest), 40*time.Minute

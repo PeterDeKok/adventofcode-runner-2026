@@ -21,10 +21,12 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
 )
 
 // The API types are hand-written on both sides (web/src/api.ts mirrors them).
@@ -225,6 +227,11 @@ type dayView struct {
 	Repo     string `json:"repo"`
 	Code     bool   `json:"code"`
 	BenchJob string `json:"bench_job,omitempty"`
+	// CodeHash is the day's code as it is now (repofiles.DayHash): runs
+	// with the same code field ran this code.
+	CodeHash string `json:"code_hash,omitempty"`
+	// Watch is the day's watcher (re-run on save), while one runs.
+	Watch *watch.Status `json:"watch,omitempty"`
 	// AutoFetch is the unlock watcher's progress for the day, while it has
 	// something to do: waiting (until At), story, then input.
 	AutoFetch *autoFetchView `json:"auto_fetch,omitempty"`
@@ -269,17 +276,26 @@ type runView struct {
 	runs.Record
 	Seq   int    `json:"seq"`   // #N within the day, oldest = 1
 	Label string `json:"label"` // personal | sample N | input <short>
+	// Refused is why submitting this answer would be refused as wrong
+	// (submit.KnownWrong, submit.OutOfBounds): your input's runs of an
+	// unsolved part only.
+	Refused string `json:"refused,omitempty"`
 }
 
 type partView struct {
-	Part          int             `json:"part"`
-	Accepted      string          `json:"accepted,omitempty"`
-	BestWallNS    *int64          `json:"best_wall_ns,omitempty"`
-	Latest        *runView        `json:"latest,omitempty"`
-	DefaultAnswer string          `json:"default_answer,omitempty"`
-	FromRun       int             `json:"from_run,omitempty"`
-	Preview       *submit.Preview `json:"preview,omitempty"`
-	WrongCount    int             `json:"wrong_count"`
+	Part          int      `json:"part"`
+	Accepted      string   `json:"accepted,omitempty"`
+	BestWallNS    *int64   `json:"best_wall_ns,omitempty"`
+	Latest        *runView `json:"latest,omitempty"`
+	DefaultAnswer string   `json:"default_answer,omitempty"`
+	FromRun       int      `json:"from_run,omitempty"`
+	// FromWatch: the default answer comes from a watch run. Stale: from
+	// code that changed since (no run of the current code has an answer:
+	// it fails, or has not run yet).
+	FromWatch  bool            `json:"from_watch,omitempty"`
+	Stale      bool            `json:"stale,omitempty"`
+	Preview    *submit.Preview `json:"preview,omitempty"`
+	WrongCount int             `json:"wrong_count"`
 	// BestBySolution is the fastest correct personal run per solution.
 	BestBySolution map[string]int64 `json:"best_by_solution,omitempty"`
 }
@@ -326,7 +342,11 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			_, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(p.DayDir(day))))
 			v.Code = err == nil
 		}
+		if v.Code {
+			v.CodeHash = repofiles.ContractDayHash(c, day)
+		}
 	}
+	v.Watch = s.watchView(year, day, v.Repo)
 
 	v.Benchmarks = []bench.Version{}
 	if rs, err := bench.ReadLocal(a.DataDir(), year, day); err == nil {
@@ -346,6 +366,8 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		byID[personal.ID] = personal.Answers
 	}
 
+	subs, _, _ := a.Submissions.Read(year)
+	known := map[int]submit.Known{1: submit.KnownFor(subs, day, 1), 2: submit.KnownFor(subs, day, 2)}
 	recs, _, _ := a.Runs.Read(year, day)
 	views := make([]runView, len(recs))
 	for i, rec := range recs {
@@ -364,6 +386,9 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			rv.Label = "sample " + strconv.Itoa(sampleIdx[rec.Input])
 		default:
 			rv.Label = "input " + rec.Input[:6]
+		}
+		if rec.Personal && rec.Answer != "" && !solvedPart(personal, hasInput, rec.Part) {
+			rv.Refused = known[rec.Part].Refuses(rec.Answer)
 		}
 		views[i] = rv
 	}
@@ -390,7 +415,6 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	subs, _, _ := a.Submissions.Read(year)
 	for _, sub := range subs {
 		if sub.Day == day {
 			v.Submissions = append(v.Submissions, sub)
@@ -422,15 +446,14 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for i := len(views) - 1; i >= 0; i-- {
-			if views[i].Personal && views[i].Part == p {
-				if pv.Latest == nil {
-					latest := views[i]
-					pv.Latest = &latest
-				}
-				if pv.DefaultAnswer == "" && views[i].Answer != "" && views[i].Verdict != runs.Wrong {
-					pv.DefaultAnswer, pv.FromRun = views[i].Answer, views[i].Seq
-				}
+			if views[i].Personal && views[i].Part == p && pv.Latest == nil {
+				latest := views[i]
+				pv.Latest = &latest
 			}
+		}
+		if from := defaultAnswer(views, p, v.CodeHash); from != nil {
+			pv.DefaultAnswer, pv.FromRun, pv.FromWatch = from.Answer, from.Seq, from.Trigger == runs.TriggerWatch
+			pv.Stale = v.CodeHash != "" && from.Code != "" && from.Code != v.CodeHash
 		}
 		for _, sr := range v.Submissions {
 			if sr.Part == p && sr.Outcome == submissions.Wrong {
@@ -445,6 +468,37 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		v.Parts = append(v.Parts, pv)
 	}
 	writeJSON(w, v)
+}
+
+// defaultAnswer is the run the submit box takes its answer from: the
+// latest answer (not judged wrong) on your input from the current code; if
+// the current code has none (it fails, or has not run), the latest one
+// from any code, which the card then marks as from code that changed since.
+// Runs from before code hashes count as current: nothing says otherwise.
+func defaultAnswer(views []runView, part int, code string) *runView {
+	var newest *runView
+	for i := len(views) - 1; i >= 0; i-- {
+		r := &views[i]
+		if !r.Personal || r.Part != part || r.Answer == "" || r.Verdict == runs.Wrong {
+			continue
+		}
+		if code == "" || r.Code == "" || r.Code == code {
+			return r
+		}
+		if newest == nil {
+			newest = r
+		}
+	}
+	return newest
+}
+
+// solvedPart reports whether your input has an accepted answer for a part.
+func solvedPart(personal inputs.Entry, ok bool, part int) bool {
+	if !ok {
+		return false
+	}
+	x := personal.Answers.Part(part)
+	return x != nil && x.Proven()
 }
 
 func readCapped(path string, max int) (string, error) {

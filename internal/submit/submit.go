@@ -57,50 +57,25 @@ func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error)
 		return p, err
 	}
 	now := s.Clock.Now()
-	var lo, hi *big.Int
 	for _, r := range recs {
 		if r.WaitSecs > 0 {
 			if until := r.At.Add(time.Duration(r.WaitSecs) * time.Second); until.After(p.CooldownUntil) {
 				p.CooldownUntil = until
 			}
 		}
-		if r.Day != day || r.Part != part {
-			continue
-		}
-		if r.Outcome == submissions.Accepted && p.Refusal == "" {
+		if r.Day == day && r.Part == part && r.Outcome == submissions.Accepted && p.Refusal == "" {
 			p.Refusal = fmt.Sprintf("part %d is already solved (accepted %q)", part, r.Answer)
 		}
-		if r.Outcome != submissions.Wrong {
-			continue
-		}
-		p.Wrong = append(p.Wrong, r)
-		if v, ok := new(big.Int).SetString(r.Answer, 10); ok {
-			switch r.Hint {
-			case "too_high":
-				if hi == nil || v.Cmp(hi) < 0 {
-					hi = v
-				}
-			case "too_low":
-				if lo == nil || v.Cmp(lo) > 0 {
-					lo = v
-				}
-			}
-		}
 	}
+	known := KnownFor(recs, day, part)
+	p.Wrong = known.Wrong
 	if v, ok := s.Inputs.Solved(year, day, part); ok && p.Refusal == "" {
 		p.Refusal = fmt.Sprintf("part %d is already solved (accepted %q)", part, v)
 	}
 	if !p.CooldownUntil.After(now) {
 		p.CooldownUntil = time.Time{}
 	}
-	var bounds []string
-	if lo != nil {
-		bounds = append(bounds, "> "+lo.String())
-	}
-	if hi != nil {
-		bounds = append(bounds, "< "+hi.String())
-	}
-	p.Bounds = strings.Join(bounds, " and ")
+	p.Bounds = known.Bounds()
 
 	switch {
 	case p.Refusal != "":
@@ -108,9 +83,9 @@ func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error)
 		p.Refusal = "no answer"
 	case strings.ContainsAny(p.Answer, "\r\n"):
 		p.Refusal = "answer spans multiple lines"
-	case knownWrong(p.Answer, p.Wrong):
+	case known.Refuses(p.Answer) == KnownWrong:
 		p.Refusal = fmt.Sprintf("%q was already submitted and was wrong", p.Answer)
-	case outOfBounds(p.Answer, lo, hi):
+	case known.Refuses(p.Answer) == OutOfBounds:
 		p.Refusal = fmt.Sprintf("%q is known to be wrong: AoC said the answer is %s", p.Answer, p.Bounds)
 	case !p.CooldownUntil.IsZero():
 		p.Refusal = fmt.Sprintf("wrong-answer cooldown: wait %s (until %s)", p.CooldownUntil.Sub(now).Round(time.Second), p.CooldownUntil.Local().Format("15:04:05"))
@@ -118,21 +93,71 @@ func (s *Submitter) Preview(year, day, part int, answer string) (Preview, error)
 	return p, nil
 }
 
-func knownWrong(answer string, wrong []submissions.Record) bool {
-	for _, r := range wrong {
-		if r.Answer == answer {
-			return true
-		}
-	}
-	return false
+// Known is what a part's wrong submissions say about other answers: the
+// answers themselves, and the bounds AoC's "too high" / "too low" hints set.
+type Known struct {
+	Wrong  []submissions.Record
+	lo, hi *big.Int
 }
 
-func outOfBounds(answer string, lo, hi *big.Int) bool {
-	v, ok := new(big.Int).SetString(answer, 10)
-	if !ok {
-		return false
+// What Known.Refuses says about an answer.
+const (
+	KnownWrong  = "known wrong"   // submitted before and wrong
+	OutOfBounds = "out of bounds" // outside what AoC's too high/low hints allow
+)
+
+// KnownFor collects a part's wrong submissions from a year's log.
+func KnownFor(recs []submissions.Record, day, part int) Known {
+	var k Known
+	for _, r := range recs {
+		if r.Day != day || r.Part != part || r.Outcome != submissions.Wrong {
+			continue
+		}
+		k.Wrong = append(k.Wrong, r)
+		if v, ok := new(big.Int).SetString(r.Answer, 10); ok {
+			switch r.Hint {
+			case "too_high":
+				if k.hi == nil || v.Cmp(k.hi) < 0 {
+					k.hi = v
+				}
+			case "too_low":
+				if k.lo == nil || v.Cmp(k.lo) > 0 {
+					k.lo = v
+				}
+			}
+		}
 	}
-	return (lo != nil && v.Cmp(lo) <= 0) || (hi != nil && v.Cmp(hi) >= 0)
+	return k
+}
+
+// Bounds is e.g. "> 120 and < 300" ("" without hints).
+func (k Known) Bounds() string {
+	var bounds []string
+	if k.lo != nil {
+		bounds = append(bounds, "> "+k.lo.String())
+	}
+	if k.hi != nil {
+		bounds = append(bounds, "< "+k.hi.String())
+	}
+	return strings.Join(bounds, " and ")
+}
+
+// Refuses says why Preview would refuse an answer as wrong (KnownWrong,
+// OutOfBounds), or "": the run list marks such runs before anyone opens
+// the submit card.
+func (k Known) Refuses(answer string) string {
+	answer = strings.TrimSpace(answer)
+	for _, r := range k.Wrong {
+		if r.Answer == answer {
+			return KnownWrong
+		}
+	}
+	if v, ok := new(big.Int).SetString(answer, 10); ok {
+		if (k.lo != nil && v.Cmp(k.lo) <= 0) || (k.hi != nil && v.Cmp(k.hi) >= 0) {
+			return OutOfBounds
+		}
+	}
+	return ""
 }
 
 // ErrRefused wraps a preview refusal.

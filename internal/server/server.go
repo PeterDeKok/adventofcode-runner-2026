@@ -49,15 +49,19 @@ type Server struct {
 
 	started time.Time
 
-	cmdMu   sync.Mutex      // guards running
-	running *runningCmd     // the command in progress; commands run one at a time
-	answers answerStore     // confirmations streamed commands wait on
-	files   *filesOrigin    // where runs' AOC_OUT files are served (nil: not started)
-	watcher *unlock.Watcher // the unlock watcher, while auto-fetch runs
-	events  broker
-	team    teamSyncer
-	bench   benchRunner
-	ctx     context.Context // the serve context (nil in tests)
+	cmdMu   sync.Mutex  // guards running and watchRuns
+	running *runningCmd // the command in progress; commands run one at a time
+	// watchRuns are the watch runs in progress (watch.go): a command that
+	// runs code cancels them first.
+	watchRuns map[*watchRun]struct{}
+	watches   watchers
+	answers   answerStore     // confirmations streamed commands wait on
+	files     *filesOrigin    // where runs' AOC_OUT files are served (nil: not started)
+	watcher   *unlock.Watcher // the unlock watcher, while auto-fetch runs
+	events    broker
+	team      teamSyncer
+	bench     benchRunner
+	ctx       context.Context // the serve context (nil in tests)
 
 	fetches fetchQueue // on-demand fetches of days not stored yet
 	keeper  keeper     // the session cookie (daemon)
@@ -110,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/bench/jobs", s.handleBenchJob)
 	api.HandleFunc("POST /api/bench/jobs/{id}/cancel", s.handleBenchCancel)
 	api.HandleFunc("POST /api/team/sync", s.handleTeamSync)
+	api.HandleFunc("POST /api/watch", s.handleWatch)
+	api.HandleFunc("POST /api/watch/follow", s.handleWatchFollow)
 	api.HandleFunc("GET /api/settings", s.handleSettings)
 	api.HandleFunc("PUT /api/settings", s.handleSaveSettings)
 
@@ -259,6 +265,9 @@ var notFromDashboard = map[string]string{
 
 // refused returns why args may not run from the dashboard.
 func refused(args []string) (string, string, bool) {
+	if args[0] == "run" && cli.HasWatchFlag(args[1:]) {
+		return "run -watch", "the runs section's watch toggle (w) does it here", true
+	}
 	if len(args) > 1 {
 		if why, bad := notFromDashboard[args[0]+" "+args[1]]; bad {
 			return args[0] + " " + args[1], why, true
@@ -389,6 +398,9 @@ func (s *Server) runCommand(ctx context.Context, args []string, cio cmdIO) comma
 	cur := &runningCmd{Args: args, Started: time.Now(), cancel: cancel}
 	s.running = cur
 	s.cmdMu.Unlock()
+	if cli.RunsCode(args) {
+		s.preemptWatchRuns() // it runs the code anyway; the watcher waits for it
+	}
 	return s.runClaimed(ctx, cur, args, cio)
 }
 

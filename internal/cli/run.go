@@ -33,7 +33,7 @@ func init() {
 		Name:    "run",
 		Runs:    true,
 		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input (in the dev VM; -native: this machine)",
-		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-repo DIR] [-timeout D] DAY",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-watch] [-repo DIR] [-timeout D] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -48,6 +48,7 @@ func init() {
 			sol := solutionFlag(fs)
 			stdout := fs.Bool("o", false, "also show what the solution prints on stdout, as it prints it")
 			quiet := fs.Bool("q", false, "don't show what the solution prints (it is still recorded)")
+			watchMode := fs.Bool("watch", false, "re-run on every save (samples, then your input) and print a line per run, until ctrl-c; with a daemon, its watcher (the dashboard shows it too)")
 			return func(args []string) error {
 				year, d, _, err := c.dayArg(*day, args)
 				if err != nil {
@@ -61,6 +62,13 @@ func init() {
 				sols, err := c.solutions(year, d, *repo, *sol)
 				if err != nil {
 					return err
+				}
+				if *watchMode {
+					if *sol == "all" || len(sols) > 1 {
+						return usageErr("-watch follows one solution: -s NAME, not -s all")
+					}
+					return runWatch(c, a, runOpts{year: year, day: d, part: p, sol: sols[0], repo: *repo, samplesOnly: *samplesOnly,
+						native: *native, inVM: *inVM, ids: ids})
 				}
 				var failed []string
 				for _, s := range sols {
