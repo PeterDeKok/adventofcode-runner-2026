@@ -214,7 +214,8 @@ aoc status               # every day: locked/countdown, story, input, samples, s
 aoc fetch 3              # fetch day 3 now (refuses before unlock; cached forever)
 aoc story 3              # print the story from the local cache
 aoc samples 3            # list scraped sample suggestions
-aoc samples confirm -day 3 ID [-part P -answer X]
+aoc samples confirm -day 3 ID [-part P -answer X]   # -answer also corrects a confirmed or added sample
+aoc samples reject -day 3 -part P ID                 # drop a part's answer: the sample no longer runs for it
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
 aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
@@ -931,6 +932,16 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
 `w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `b` benchmark (`B` measures the same code again), `j`/`k` runs, `v` next view (Mine, Team,
 Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
+The day view's samples list each sample per part with its expected answer.
+`[confirm]` (or `c`) confirms a suggestion as scraped; `[+ add your own]`
+adds a confirmed one. `[edit]`, on every row, turns the expected answer
+into a box: enter saves it (`aoc samples confirm -answer X`, so editing a
+suggestion also confirms it), esc cancels, and the dashboard's keys stay
+quiet while you type. `[drop]` asks first, then removes that part's answer
+(`aoc samples reject`). Past runs of a sample follow its corrected answer:
+their verdict is judged again against it (the run log itself is not
+edited); after a drop they keep the verdict they had.
+
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or

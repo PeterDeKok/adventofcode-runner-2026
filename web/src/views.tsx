@@ -10,6 +10,7 @@ import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
 import { commitRow } from "./commitflow";
 import { submitButton } from "./submitflow";
+import { editAction, editHint } from "./sampleedit";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
 
@@ -248,6 +249,9 @@ function verdictClass(v?: string): string {
 export function Samples(props: {
   samples: Sample[]; part: number; onConfirm: (s: Sample) => void;
   onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
+  // [edit]: confirm with this answer (null: saved, else why not); [drop]: remove the part's answer.
+  onEdit?: (s: Sample, answer: string) => Promise<string | null>;
+  onDrop?: (s: Sample) => void;
 }) {
   const list = props.samples;
   // The suggestion c confirms: the selected part's first one (as in App).
@@ -257,6 +261,16 @@ export function Samples(props: {
   const [answer, setAnswer] = useState("");
   const [addPart, setAddPart] = useState(props.part);
   const [err, setErr] = useState<string | null>(null);
+  // The row whose expected answer is being edited (id + part), its box.
+  const [editing, setEditing] = useState<{ key: string; value: string; err: string | null; saving: boolean } | null>(null);
+  const save = async (s: Sample) => {
+    if (!editing || editing.saving || !props.onEdit) return;
+    const act = editAction(s, editing.value);
+    if (!act) { setEditing(null); return; }
+    setEditing({ ...editing, saving: true, err: null });
+    const e = await props.onEdit(s, act === "save" ? editing.value.trim() : "");
+    setEditing((cur) => cur && cur.key === editing.key ? (e ? { ...cur, saving: false, err: e } : null) : cur);
+  };
   const add = async () => {
     const e = await props.onAdd(addPart, input, answer);
     setErr(e);
@@ -276,8 +290,33 @@ export function Samples(props: {
       tag = last.verdict === "correct" ? <span className="ok">[pass]</span> : <span className="bad">[fail]</span>;
       detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
     }
+    const key = `${s.id}/${s.part}`;
+    const ed = editing?.key === key ? editing : null;
+    if (ed) {
+      // Typing here never reaches the normal-mode keys (App ignores keys
+      // aimed at an input); enter and esc are handled by the box itself.
+      return (
+        <div className="sample-edit" key={key} title={s.input}>
+          <div className="line">
+            {tag}
+            <span>sample {s.index}</span>
+            <span className="muted">expected</span>
+            <input aria-label={`expected answer of sample ${s.index} part ${s.part}`} value={ed.value} autoFocus disabled={ed.saving}
+              autoComplete="off" spellCheck={false}
+              onChange={(e) => setEditing({ ...ed, value: e.target.value, err: null })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { e.preventDefault(); void save(s); }
+                if (e.key === "Escape") { e.preventDefault(); setEditing(null); }
+              }} />
+            <button className="link-btn" disabled={ed.saving} onClick={() => void save(s)}>[save]</button>
+            <button className="link-btn" disabled={ed.saving} onClick={() => setEditing(null)}>[cancel]</button>
+          </div>
+          <div className="hint">{ed.saving ? "saving…" : editHint(s)}{ed.err && <span className="bad"> · {ed.err}</span>}</div>
+        </div>
+      );
+    }
     return (
-      <div className="line" key={s.id + s.part} title={s.input}>
+      <div className="line" key={key} title={s.input}>
         {tag}
         <span>sample {s.index}</span>
         <span className="muted">{detail}</span>
@@ -287,6 +326,8 @@ export function Samples(props: {
             {s === cTarget && <kbd>c</kbd>}
           </>
         )}
+        {props.onEdit && <button className="link-btn" title="correct the expected answer" onClick={() => setEditing({ key, value: s.expected, err: null, saving: false })}>[edit]</button>}
+        {props.onDrop && <button className="link-btn" title="remove this part's answer: the sample is no longer run for it" onClick={() => props.onDrop?.(s)}>[drop]</button>}
       </div>
     );
   };

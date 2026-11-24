@@ -355,3 +355,7 @@ table.runs.folds tr { cursor: pointer; }
 .runs-more { display: block; margin: 6px 0 0; }
 .pinned { margin-bottom: 10px; }
 .pinned-head { font-size: 13px; margin-bottom: 2px; }
+.sample-edit .line input {
+  font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 2px 8px; min-width: 12em;
+}
+.sample-edit .hint { margin-top: 2px; }

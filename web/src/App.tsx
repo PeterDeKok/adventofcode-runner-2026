@@ -20,6 +20,7 @@ import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
 import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
+import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -478,6 +479,12 @@ export function App(props: { token: string }) {
     }
   }, [api, dashCtx, goTo, loadState, pickDay, pickYear, toggleOverview]);
 
+  // The confirm dialog: for a running command's question, and for the
+  // dashboard's own destructive buttons ([drop]).
+  const ask = useCallback((prompt: string) => new Promise<boolean>((resolve) => {
+    setConfirm({ prompt, answer: (yes) => { setConfirm(null); resolve(yes); } });
+  }), []);
+
   const runCommand = useCallback(async (raw: string): Promise<CommandResult | null> => {
     // "aoc …" runs only as a CLI command, "dashboard …" only as a dashboard one.
     const sc = scope(raw);
@@ -499,9 +506,7 @@ export function App(props: { token: string }) {
     try {
       const res = await api.command(line, {
         onOutput: (stdout, stderr) => setLast({ code: 0, stdout, stderr, args: [line], took_ns: 0, changed: false }),
-        onConfirm: (prompt) => new Promise<boolean>((resolve) => {
-          setConfirm({ prompt, answer: (yes) => { setConfirm(null); resolve(yes); } });
-        }),
+        onConfirm: ask,
       });
       setLast(res);
       // Keys and buttons never open the command panel (it takes the focus,
@@ -519,7 +524,7 @@ export function App(props: { token: string }) {
     } finally {
       setBusy(false);
     }
-  }, [api, cmd, day, loadDay, loadState, runDash, state?.default_year, year]);
+  }, [api, ask, cmd, day, loadDay, loadState, runDash, state?.default_year, year]);
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
 
@@ -749,7 +754,7 @@ export function App(props: { token: string }) {
         case "confirm": {
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
           if (s) {
-            void runCommand(`samples confirm -day ${d} -part ${s.part} ${s.short}`);
+            void runCommand(sampleConfirmLine(d, s));
           } else {
             const other = view?.samples.some((x) => x.part !== curPart && x.provenance === "suggested");
             setToast({ ok: false, more: false, text: `no suggested sample left for part ${curPart}${other ? ` (part ${curPart === 1 ? 2 : 1} has one: p switches part)` : ""}` });
@@ -826,7 +831,12 @@ export function App(props: { token: string }) {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
-                    onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
+                    onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
+                    onEdit={async (s, answer) => {
+                      const r = await runCommand(sampleConfirmLine(view.day, s, answer));
+                      return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
+                    }}
+                    onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setRunLimit((l) => limitFor(i, l)); setDetails(i === sel ? !details : true); }}
                     limit={runLimit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
                     loadOutput={loadOutput} api={api} day={view.day}

@@ -188,10 +188,23 @@ func Judge(answer string, a inputs.Answers, part int) (verdict, expected, proven
 }
 
 // Rejudge returns a record's verdict in the light of current answers: an
-// unverified run becomes correct or wrong once its input has a proven answer.
-// The log itself is never edited.
+// unverified run becomes correct or wrong once its input has a proven answer,
+// and a sample run follows its sample's expected answer when that was
+// corrected since (aoc samples confirm -answer), so its verdict always
+// matches the expected answer shown beside it. A sample whose answer was
+// dropped keeps the verdict it was given. Failed and timed-out runs keep
+// theirs. The log itself is never edited.
 func Rejudge(r Record, a inputs.Answers) Record {
-	if r.Verdict != Unverified || r.Answer == "" {
+	if r.Answer == "" {
+		return r
+	}
+	if r.InputKind == inputs.KindSample && (r.Verdict == Correct || r.Verdict == Wrong) {
+		if exp := a.Part(r.Part); exp != nil && (exp.Value != r.Expected || exp.Provenance != r.ExpectedProvenance) {
+			r.Verdict, r.Expected, r.ExpectedProvenance = Judge(r.Answer, a, r.Part)
+		}
+		return r
+	}
+	if r.Verdict != Unverified {
 		return r
 	}
 	v, exp, prov := Judge(r.Answer, a, r.Part)
