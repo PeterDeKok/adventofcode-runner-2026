@@ -670,6 +670,7 @@ export const allKeys: [string, string][] = [
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"],
   ["w", "watch: re-run on every save (samples, then your input) for this part and solution; again: off"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
   ["b", "benchmark this part and solution (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
+  ["B", "benchmark again even if this exact code was measured already (b reuses that result)"],
   ["o", "year overview: stars, total and median runtime, box plots per part"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
@@ -725,19 +726,20 @@ function benchMarks(v: BenchVersion): string {
 }
 
 /** Your own benchmarks for the day: newest code version first, per solution and part. */
-export function Benchmarks(props: { view: DayView; part: number; solution: string; onBench: () => void }) {
+export function Benchmarks(props: { view: DayView; part: number; solution: string; onBench: (force?: boolean) => void }) {
   const { view } = props;
   const benchmarks = view.benchmarks ?? []; // a daemon from before benchmarks sends none
   const many = new Set(benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
-  const line = benchLine(view.bench_status, view.bench_job, Date.now());
+  const line = benchLine(view.bench_status, view.bench_job, Date.now(), props.part);
   const busy = !!view.bench_job;
-  const bench = <button className="link-btn" onClick={props.onBench}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
+  const bench = <button className="link-btn" onClick={() => props.onBench()}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
   return (
     <section>
       <div className="sec-head">
         <span>-- benchmarks --</span>
         <span className="keys">
           {line && <span className={line.tone}>{line.text}</span>}
+          {line?.again && !busy && <> · <button className="link-btn" onClick={() => props.onBench(true)}>[measure again]</button> <kbd>B</kbd></>}
           {line && !busy && " · "}
           {!busy && bench} <kbd>b</kbd>
         </span>

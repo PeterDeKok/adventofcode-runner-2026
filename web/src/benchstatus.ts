@@ -1,8 +1,11 @@
 import type { BenchStatus } from "./api";
 import { duration } from "./format";
 
-/** The Benchmarks section's one status line; retry: offer [retry]. */
-export interface BenchLine { text: string; tone: "warn" | "bad"; retry: boolean }
+/**
+ * The Benchmarks section's one status line; retry: offer [retry]; again:
+ * nothing was measured because this code was (offer B, a forced run).
+ */
+export interface BenchLine { text: string; tone: "warn" | "bad"; retry: boolean; again?: boolean }
 
 export function ordinal(n: number): string {
   const t = n % 100;
@@ -14,17 +17,38 @@ function hhmm(t: Date): string {
   return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
 }
 
+/** A time as the day view shows it: 22:45 today, else Nov 23, 22:45. */
+function when(t: Date, now: number): string {
+  if (t.toDateString() === new Date(now).toDateString()) return hhmm(t);
+  return t.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/**
+ * cachedText says that a benchmark measured nothing because the same code
+ * (same tree, executor, input, part, VM profile, solution) was measured
+ * already, and when that was.
+ */
+export function cachedText(st: BenchStatus, now: number): string {
+  const at = st.reused ? Date.parse(st.reused) : NaN;
+  return `already benchmarked: same code as ${Number.isNaN(at) ? "an earlier result" : `the ${when(new Date(at), now)} result`}`;
+}
+
 /**
  * benchLine says where the day's benchmark is: its place in line (or why it
- * waits, and when the worker tries again), its phase and runs, or why it
- * failed. null: nothing to show.
+ * waits, and when the worker tries again), its phase and runs, why it
+ * failed, or that it reused an earlier result (part: the one shown, named
+ * when the job was for the other). null: nothing to show.
  */
-export function benchLine(st: BenchStatus | undefined, legacy: "queued" | "running" | undefined, now: number): BenchLine | null {
+export function benchLine(st: BenchStatus | undefined, legacy: "queued" | "running" | undefined, now: number, part?: number): BenchLine | null {
   if (!st) { // a daemon from before bench_status
     if (!legacy) return null;
     return { text: legacy === "running" ? "measuring…" : "queued…", tone: "warn", retry: false };
   }
   if (st.state === "failed") return { text: `failed: ${st.error ?? "unknown error"}`, tone: "bad", retry: true };
+  if (st.state === "cached") {
+    const other = st.part && part && st.part !== part ? ` (part ${st.part})` : "";
+    return { text: cachedText(st, now) + other, tone: "warn", retry: false, again: true };
+  }
   if (st.state === "queued") {
     if (st.deferred) {
       const at = st.retry ? Date.parse(st.retry) : NaN;

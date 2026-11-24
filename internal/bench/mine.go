@@ -92,7 +92,8 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 	sum.Ran = len(all)
 	if len(all) == 0 {
 		if sum.Cached > 0 {
-			e.logf("nothing to run: this code was measured already (force re-runs it)\n")
+			e.logf("nothing to run: this exact code was measured already (%s); -force (B on the dashboard) measures it again\n",
+				sum.Reused.Local().Format("Jan 2 15:04"))
 		}
 		return sum, nil
 	}
@@ -165,13 +166,15 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 		if len(sols) == 0 {
 			sols = []string{contract.Main}
 		}
-		done := map[string]bool{}
+		done := map[string]time.Time{} // key -> when its newest result was measured
 		old, err := ReadLocal(e.LocalRoot, j.Year, day)
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range old {
-			done[r.Key] = true
+			if r.At.After(done[r.Key]) {
+				done[r.Key] = r.At
+			}
 		}
 		ins, errs := e.Inputs.List(j.Year, day)
 		if len(errs) > 0 {
@@ -196,8 +199,11 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 					en := &entry{member: me, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan,
 						exeVer: exeVer, commit: commit,
 						key: Key(code, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
-					if !j.Force && done[en.key] {
+					if at, ok := done[en.key]; ok && !j.Force {
 						sum.Cached++
+						if at.After(sum.Reused) {
+							sum.Reused = at
+						}
 						continue
 					}
 					switch {

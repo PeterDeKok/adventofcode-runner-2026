@@ -240,7 +240,8 @@ type dayView struct {
 	Code     bool   `json:"code"`
 	BenchJob string `json:"bench_job,omitempty"`
 	// BenchStatus is that benchmark in detail: its place in the queue, its
-	// progress, or why it failed (a failure stays a day, or until the next).
+	// progress, why it failed, or that it reused an earlier result (cached;
+	// either stays a day, or until the next).
 	BenchStatus *benchStatus `json:"bench_status,omitempty"`
 	// CodeHash is the day's code as it is now (repofiles.DayHash): runs
 	// with the same code field ran this code.
@@ -399,7 +400,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		v.Benchmarks = bench.History(rs, 5)
 		benched = bench.Sightings(rs)
 	}
-	if v.BenchStatus = s.mineJobStatus(year, day); v.BenchStatus != nil && v.BenchStatus.State != "failed" {
+	if v.BenchStatus = s.mineJobStatus(year, day); v.BenchStatus != nil && (v.BenchStatus.State == bench.Queued || v.BenchStatus.State == bench.Running) {
 		v.BenchJob = v.BenchStatus.State
 	}
 
