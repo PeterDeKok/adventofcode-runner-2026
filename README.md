@@ -867,9 +867,9 @@ never). That is HEAD's version, so a later `fix` or `perf` commit counts as
 committed. `aoc status` has a `COMMIT` column (when the repo is a git
 repository), a mark per solved or committed part: `✓` committed, `~`
 committed and changed since, `–` not committed. The dashboard's day card
-has a `commit` row (`p1 ✓ 3b9a1c2 · p2 not committed`, then `· changed
-since`), and the year overview's table a column per part with the same
-marks.
+has a `commit` row (`not committed`, `✓ 3b9a1c2` when one commit has
+both parts, else `p1 ✓ 3b9a1c2 · p2 –`; then `· changed since`), and the
+year overview's table a column per part with the same marks.
 
 #### Trailers
 

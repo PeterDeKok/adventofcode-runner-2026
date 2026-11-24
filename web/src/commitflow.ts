@@ -112,16 +112,19 @@ export function commitMark(s: CommitStatus | null | undefined, part: number): st
 }
 
 /**
- * The day card's commit row: `p1 ✓ 3b9a1c2 · p2 not committed`, then
- * `· changed since` when the day's code differs from what git has.
+ * The day card's commit row, short enough for the card: `not committed`,
+ * `✓ 3b9a1c2` (both parts in one commit, the usual), or per part
+ * `p1 ✓ 3b9a1c2 · p2 –`; then `· changed since` when the day's code
+ * differs from what git has.
  */
 export function commitRow(s: CommitStatus): { text: string; changed: boolean } {
-  const parts = [1, 2].map((p) => {
-    const hash = s.parts[p - 1];
-    return hash ? `p${p} ✓ ${hash}` : `p${p} not committed`;
-  });
-  const changed = !!s.changed && s.parts.some((h) => !!h);
-  return { text: parts.join(" · ") + (changed ? " · changed since" : ""), changed };
+  const [h1, h2] = s.parts;
+  const changed = !!s.changed && (!!h1 || !!h2);
+  let text: string;
+  if (!h1 && !h2) text = "not committed";
+  else if (h1 === h2) text = `✓ ${h1}`;
+  else text = [h1, h2].map((h, i) => `p${i + 1} ${h ? `✓ ${h}` : "–"}`).join(" · ");
+  return { text: text + (changed ? " · changed since" : ""), changed };
 }
 
 /** The catch-up button's label ("" hides it): the solved parts waiting, and the skeleton when the repo has no commits. */

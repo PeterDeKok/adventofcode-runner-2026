@@ -130,10 +130,12 @@ describe("the commit status", () => {
   it("marks each part and words the day card's row", () => {
     const one = { day: 3, parts: ["3b9a1c2", ""] as [string, string] };
     expect([commitMark(one, 1), commitMark(one, 2), commitMark(undefined, 1)]).toEqual(["✓", "–", "–"]);
-    expect(commitRow(one)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 not committed", changed: false });
+    expect(commitRow(one)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 –", changed: false });
+    expect(commitRow({ day: 4, parts: ["", ""] })).toEqual({ text: "not committed", changed: false });
+    expect(commitRow({ day: 4, parts: ["3b9a1c2", "3b9a1c2"], changed: true })).toEqual({ text: "✓ 3b9a1c2 · changed since", changed: true });
     const changed = { ...one, changed: true };
     expect(commitMark(changed, 1)).toBe("~");
-    expect(commitRow(changed)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 not committed · changed since", changed: true });
+    expect(commitRow(changed)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 – · changed since", changed: true });
     expect(commitRow({ day: 4, parts: ["", ""], changed: true }).changed).toBe(false);
   });
 });
