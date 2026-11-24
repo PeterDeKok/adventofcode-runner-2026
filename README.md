@@ -268,7 +268,8 @@ overview: box plots of the runtimes per part (log scale; every part a dot,
 click to open its day) and a table per day. A part's runtime is your
 benchmark median where there is one (marked b; b! when its runs gave
 different answers, so the time is unreliable), else its fastest correct run
-(r); main solution, your input. The same table lists each star's solve
+in `speed` (r; a debug or draw run times its logging and drawing too); main
+solution, your input. The day's "best" is the same fastest speed run. The same table lists each star's solve
 times (see [Solve times](#solve-times)).
 
 ### A stars and times table in your README
@@ -523,6 +524,9 @@ they differ. It never runs anything by itself to find out.
   the current code, runs that code once more the normal way (`aoc run DAY
   -p P`, samples first). Its answer joins the comparison like any run's.
   Nothing is ever re-run without you asking.
+- **Across modes:** a debug or draw run is compared with speed runs of the
+  same code, since debug code must not change the answer. Where the runs'
+  modes differ, each says its mode: `#4 speed 8305 · #6 debug 8306`.
 - Only differences are reported. The same answer twice proves nothing, so
   there is no "deterministic" mark anywhere.
 - Runs from before code hashes, and failed or timed-out runs (no answer),

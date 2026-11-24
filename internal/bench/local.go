@@ -105,7 +105,7 @@ func Sightings(rs []LocalResult) []runs.Sighting {
 		order, n := r.answerCounts()
 		for _, a := range order {
 			out = append(out, runs.Sighting{Code: r.Code, Input: r.Input, Personal: r.Personal, Part: r.Part, Solution: r.Solution,
-				Answer: a, At: r.At, Count: n[a]})
+				Answer: a, At: r.At, Count: n[a], Variant: contract.ModeSpeed})
 		}
 	}
 	return out

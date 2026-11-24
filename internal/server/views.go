@@ -188,12 +188,14 @@ func (s *Server) ready() readyView {
 	return rv
 }
 
-// bestWall is the fastest correct personal run (part 0: either part).
+// bestWall is the fastest correct personal run (part 0: either part) in
+// speed: a debug or draw run's time includes its logging and drawing, so it
+// says nothing about the solution. Runs from before modes count as speed.
 func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
 	var best *int64
 	answers := map[string]inputs.Answers{}
 	for _, r := range recs {
-		if !r.Personal || (part != 0 && r.Part != part) || r.Metrics.WallNS == nil {
+		if !r.Personal || (part != 0 && r.Part != part) || r.Metrics.WallNS == nil || contract.RunMode(r.Variant) != contract.ModeSpeed {
 			continue
 		}
 		a, ok := answers[r.Input]

@@ -92,3 +92,31 @@ func TestBenchSightingsAndRefCap(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Modes are compared with each other (debug code must not change the
+// answer), and where they differ each run says its mode; runs without one
+// ran as speed. Within one mode nothing extra is said.
+func TestDisagreementsAcrossModes(t *testing.T) {
+	log := []Record{
+		rec(1, "c1", "8305", Unverified), // #1, before modes: speed
+		rec(2, "c1", "8305", Unverified), // #2
+		rec(3, "c1", "8306", Unverified), // #3
+		rec(4, "c1", "8305", Unverified), // #4
+	}
+	log[1].Variant, log[2].Variant, log[3].Variant = "speed", "debug", "draw"
+	d := Disagreements(Sightings(log))[Group{Code: "c1", Input: "in", Part: 1}]
+	if got := d.Text(" · "); got != "#1 #2 speed #4 draw 8305 · #3 debug 8306" {
+		t.Fatalf("%q", got)
+	}
+	log[2].Variant, log[3].Variant = "", ""
+	d = Disagreements(Sightings(log))[Group{Code: "c1", Input: "in", Part: 1}]
+	if got := d.Text(" · "); got != "#1 #2 #4 8305 · #3 8306" {
+		t.Fatalf("one mode: %q", got)
+	}
+	// A benchmark is speed: a debug run beside it is labelled.
+	ss := []Sighting{{Code: "c1", Input: "in", Part: 1, Answer: "1", Seq: 6, Count: 1, Variant: "debug"},
+		{Code: "c1", Input: "in", Part: 1, Answer: "2", Count: 3, Variant: "speed"}}
+	if got := Disagreements(ss)[Group{Code: "c1", Input: "in", Part: 1}].Text(", "); got != "#6 debug 1, bench×3 2" {
+		t.Fatalf("with a benchmark: %q", got)
+	}
+}

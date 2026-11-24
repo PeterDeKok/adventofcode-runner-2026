@@ -316,6 +316,12 @@ func TestWarnNondeterministic(t *testing.T) {
 	if codes(p.Warnings) != WarnNondeterministic || texts(p.Warnings) != "this code gave different answers on your input (#3 1234, #4 1235)" {
 		t.Fatalf("%+v", p.Warnings)
 	}
+	// Across modes it is the same finding (debug code changed the answer),
+	// and each run says its mode.
+	dbg := r.run(runs.Record{Answer: "1236", Verdict: runs.Unverified, Code: "c1", Variant: "debug"}) // #5
+	if p := r.preview(1, "1236", dbg); texts(p.Warnings) != "this code gave different answers on your input (#3 speed 1234, #4 speed 1235, #5 debug 1236)" {
+		t.Fatalf("across modes: %+v", p.Warnings)
+	}
 	// Typed: the current code's runs are what it is judged by.
 	if p := r.preview(1, "1234", ""); codes(p.Warnings) != WarnTyped+","+WarnNondeterministic {
 		t.Fatalf("typed: %+v", p.Warnings)
