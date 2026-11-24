@@ -286,6 +286,8 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .replay-screen { max-height: 560px; overflow: auto; white-space: pre; margin: 0; line-height: 1.2; }
 
 /* AOC_OUT files */
+.draw-panel { white-space: normal; }
+.draw-panel .drawing + .drawing { margin-top: 14px; }
 .run-files { margin-top: 10px; white-space: normal; }
 .run-files .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .run-files .thumbs img { max-height: 140px; max-width: 220px; border: 1px solid var(--line); background: var(--deep); image-rendering: pixelated; }

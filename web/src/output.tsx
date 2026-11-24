@@ -1,5 +1,5 @@
 import { clampPos, defaultPace, frameIndexes, paces, splitFrames, step, termSize } from "./replay";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
 import { Term, type Cell } from "./term";
@@ -26,15 +26,24 @@ export function AnsiText(props: { text: string; className?: string }) {
   );
 }
 
-type Tab = "all" | "err" | "out" | "logs" | "replay";
+type Tab = "draw" | "all" | "err" | "out" | "logs" | "replay";
 
 const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /warn/.test(l) ? "warn" : /debug|trace/.test(l) ? "muted" : "");
 
-/** What a run printed: everything, one stream, or the structured log lines. */
-export function RunOutput(props: { id: string; load: (id: string) => Promise<Chunk[]> }) {
+/**
+ * What a run printed: everything, one stream, or the structured log lines;
+ * with draw (the run's frames files), a draw tab first, open by default.
+ */
+export function RunOutput(props: { id: string; load: (id: string) => Promise<Chunk[]>; draw?: ReactNode }) {
   const [chunks, setChunks] = useState<Chunk[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("all");
+  const [tab, setTabState] = useState<Tab>(props.draw ? "draw" : "all");
+  // The drawings load after the output: open on them when they arrive,
+  // unless a tab was picked meanwhile.
+  const picked = useRef(false);
+  const setTab = (t: Tab) => { picked.current = true; setTabState(t); };
+  const hasDraw = !!props.draw;
+  useEffect(() => { if (hasDraw && !picked.current) setTabState("draw"); }, [hasDraw]);
   const [level, setLevel] = useState("");
   const { id, load } = props;
   useEffect(() => {
@@ -63,11 +72,12 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
 
   if (err) return <div className="bad">output: {err}</div>;
   if (!chunks) return <div className="muted">loading output…</div>;
-  if (chunks.length === 0) return <div className="muted">nothing was printed</div>;
+  if (chunks.length === 0 && !props.draw) return <div className="muted">nothing was printed</div>;
   const shown = tab === "all" || tab === "err" || tab === "out" ? texts[tab] : tab === "logs" ? texts.all : null;
   return (
     <div className="run-output">
       <div className="tabs">
+        {props.draw && <button className={"link-btn" + (tab === "draw" ? " on" : "")} onClick={() => setTab("draw")}>[draw]</button>}
         {(["all", "err", "out"] as Tab[]).map((t) => (
           <button key={t} className={"link-btn" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>
             [{t === "all" ? "output" : t === "err" ? "stderr" : "stdout"}]
@@ -83,7 +93,9 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
       {build && (
         <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
       )}
-      {tab === "replay" ? (
+      {tab === "draw" && props.draw ? (
+        props.draw
+      ) : tab === "replay" ? (
         <Replay chunks={chunks} />
       ) : tab !== "logs" ? (
         <pre className="snippet out-text"><AnsiText text={shown?.text || "(empty)"} /></pre>

@@ -3,7 +3,7 @@ import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem
 import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
-import { RunFiles } from "./files";
+import { DrawPanel, RunFiles, useDrawings } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
@@ -356,6 +356,19 @@ function ModeSwitch(props: { mode?: ModeChoice; onMode?: () => void }) {
   return <><button className="link-btn" onClick={props.onMode} title={modeTitle(props.mode)}>[mode: {props.mode}]</button>{" · "}</>;
 }
 
+/**
+ * A run's output and drawings: the output's tabs, with a draw tab first
+ * when the run wrote frames files (one player per file), open by default.
+ */
+function RunViews(props: { r: Run; api?: Api; day?: number; loadOutput?: (id: string) => Promise<Chunk[]> }) {
+  const { r } = props;
+  const found = useDrawings(props.api, props.day, r.id, r.files ?? 0);
+  const draw = found ? <DrawPanel drawings={found} /> : undefined;
+  if (r.output && props.loadOutput) return <RunOutput id={r.id} load={props.loadOutput} draw={draw} />;
+  if (!draw) return null;
+  return <div className="run-output"><div className="tabs"><span className="link-btn on">[draw]</span></div>{draw}</div>;
+}
+
 /** The day's watcher (re-run on save): its toggle and status, by the runs header. */
 function WatchHead(props: { watch?: WatchStatus; part: number; solution: string; mode?: ModeChoice; onToggle?: () => void; onSamplesOnly?: () => void }) {
   const w = props.watch;
@@ -408,7 +421,7 @@ export function Runs(props: {
           `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
           `input: ${r.input.slice(0, 16)}…`,
         ].filter(Boolean).join("\n")}
-        {r.output && props.loadOutput && <RunOutput id={r.id} load={props.loadOutput} />}
+        <RunViews r={r} api={props.api} day={props.day} loadOutput={props.loadOutput} />
         {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} />}
       </td>
     </tr>

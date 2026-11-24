@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { parseData, ticks, type Frames, type Points } from "./viz";
+import { drawCandidates, drawings, parseData, ticks, type Drawing, type Frames, type Points } from "./viz";
 
 // Categorical order, validated for the dark surface (dataviz reference
 // palette, dark steps): identity follows the series, never its rank.
@@ -15,6 +15,42 @@ function size(n: number): string {
 }
 
 interface FileList { base: string; files: { name: string; size: number }[] }
+
+/**
+ * The run's drawings, loaded when it wrote files (count > 0): null while
+ * loading or when there are none to look at, so the details only switch to
+ * the draw tab once there is something to play.
+ */
+export function useDrawings(api: Api | undefined, day: number | undefined, id: string, count: number): Drawing[] | null {
+  const [got, setGot] = useState<Drawing[] | null>(null);
+  useEffect(() => {
+    setGot(null);
+    if (!api || !day || count <= 0) return;
+    let live = true;
+    (async () => {
+      const list = await api.runFiles(day, id);
+      const names = drawCandidates(list.files);
+      const texts = await Promise.all(names.map(async (name) => ({ name, text: await api.runFile(day, id, name) })));
+      if (live) setGot(drawings(texts));
+    })().catch(() => { /* the files list says what went wrong */ });
+    return () => { live = false; };
+  }, [api, day, id, count]);
+  return got && got.length > 0 ? got : null;
+}
+
+/** The draw tab: one player per frames file, named. */
+export function DrawPanel(props: { drawings: Drawing[] }): ReactNode {
+  return (
+    <div className="draw-panel">
+      {props.drawings.map((d) => (
+        <div key={d.name} className="drawing">
+          <div className="muted"><code>{d.name}</code> · {d.data.frames.length} frame{d.data.frames.length === 1 ? "" : "s"}{d.data.skipped > 0 ? ` · ${d.data.skipped} line(s) skipped` : ""}</div>
+          <FramesPlayer data={d.data} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * What a run wrote to AOC_OUT. Images and pages load from the files origin

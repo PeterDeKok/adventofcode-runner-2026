@@ -368,6 +368,10 @@ yours, and aoc keeps it:
   - `{"x": 3, "y": 17, "series": "queue"}` per line: a line chart, one line
     per series;
   - `{"frame": ["#..", ".#."], "label": "step 3"}` per line: frames to play.
+
+  A run that wrote frames files opens its details on a **draw** tab, first
+  among the tabs: one player per frames file (the output, logs and replay
+  are where they were).
 - **Never for benchmarks:** benchmark runs are neither streamed nor
   recorded, and get no `$AOC_OUT`.
 

@@ -38,6 +38,28 @@ export function parseData(text: string): Points | Frames | null {
   return null;
 }
 
+/** A drawing: a frames file among a run's files, parsed. */
+export interface Drawing { name: string; data: Frames }
+
+// Data files bigger than this are not loaded for the draw tab (the files
+// list can still draw them on request): a browser tab parses them whole.
+const DRAW_MAX = 16 << 20;
+
+/** The run's data files worth loading for the draw tab, in name order. */
+export function drawCandidates(files: { name: string; size: number }[]): string[] {
+  return files.filter((f) => /\.(jsonl|ndjson)$/i.test(f.name) && f.size <= DRAW_MAX).map((f) => f.name).sort();
+}
+
+/** Of the loaded data files, the frames files: one player each. Points files are charts, not drawings. */
+export function drawings(texts: { name: string; text: string }[]): Drawing[] {
+  const out: Drawing[] = [];
+  for (const t of texts) {
+    const d = parseData(t.text);
+    if (d?.kind === "frames" && d.frames.length > 0) out.push({ name: t.name, data: d });
+  }
+  return out;
+}
+
 /** Nice axis bounds and ticks for a range. */
 export function ticks(lo: number, hi: number, n = 5): number[] {
   if (lo === hi) { lo -= 1; hi += 1; }
