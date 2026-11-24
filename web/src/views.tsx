@@ -9,6 +9,7 @@ import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
+import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
 
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
@@ -333,7 +334,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () 
   const { r } = props;
   return (
     <tr className={props.sel ? "selected" : undefined} onClick={props.onClick}>
-      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}</td>
+      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
       <td>{clock(r.at)}</td>
       {props.solutions && <td>{r.solution ?? "main"}</td>}
       <td>{r.label}</td>
@@ -349,17 +350,26 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () 
   );
 }
 
+/** The run mode switch: what r, t and the watcher run in. */
+function ModeSwitch(props: { mode?: ModeChoice; onMode?: () => void }) {
+  if (!props.mode || !props.onMode) return null;
+  return <><button className="link-btn" onClick={props.onMode} title={modeTitle(props.mode)}>[mode: {props.mode}]</button>{" · "}</>;
+}
+
 /** The day's watcher (re-run on save): its toggle and status, by the runs header. */
-function WatchHead(props: { watch?: WatchStatus; part: number; solution: string; onToggle?: () => void; onSamplesOnly?: () => void }) {
+function WatchHead(props: { watch?: WatchStatus; part: number; solution: string; mode?: ModeChoice; onToggle?: () => void; onSamplesOnly?: () => void }) {
   const w = props.watch;
   if (!props.onToggle) return null;
   if (!w) {
     return <><button className="link-btn" onClick={props.onToggle} title="re-run on every save: samples, then your input">[watch: off]</button> <kbd>w</kbd></>;
   }
+  // Another mode: aoc run -watch -mode set it since.
+  const wm = asMode(w.mode);
   const other = w.part !== props.part || (w.solution || "main") !== props.solution;
+  const extra = [other && `part ${w.part}${w.solution ? ` · ${w.solution}` : ""}`, props.mode && wm !== props.mode && wm].filter(Boolean).join(" · ");
   return (
     <>
-      <button className="link-btn" onClick={props.onToggle} title="stop re-running on save">[watch: on{other ? ` (part ${w.part}${w.solution ? ` · ${w.solution}` : ""})` : ""}]</button> <kbd>w</kbd>
+      <button className="link-btn" onClick={props.onToggle} title="stop re-running on save">[watch: on{extra ? ` (${extra})` : ""}]</button> <kbd>w</kbd>
       {" · "}<button className="link-btn" onClick={props.onSamplesOnly} title="for slow solutions: run only the samples on save">[samples only: {w.samples_only ? "on" : "off"}]</button>
     </>
   );
@@ -370,6 +380,7 @@ export function Runs(props: {
   loadOutput?: (id: string) => Promise<Chunk[]>;
   api?: Api; day?: number;
   watch?: WatchStatus; part?: number; solution?: string; onWatch?: () => void; onSamplesOnly?: () => void;
+  mode?: ModeChoice; onMode?: () => void; // the run mode switch
   limit?: number; onMore?: () => void; // a page at a time: the newest `limit` runs
 }) {
   const cols = props.solutions ? 11 : 10;
@@ -389,6 +400,7 @@ export function Runs(props: {
           r.reason && `reason: ${r.reason}`,
           r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
           `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
+          `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}`,
           r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
           r.code && `code: ${r.code}`,
           r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
@@ -414,7 +426,8 @@ export function Runs(props: {
       <div className="sec-head runs-head">
         <span>-- runs --{props.watch && <span className={`watch-status ${props.watch.state === "idle" ? "" : "warn"}`} role="status"> {statusText(props.watch)}</span>}</span>
         <span className="keys">
-          <WatchHead watch={props.watch} part={props.part ?? 1} solution={props.solution ?? "main"} onToggle={props.onWatch} onSamplesOnly={props.onSamplesOnly} />
+          <ModeSwitch mode={props.mode} onMode={props.onMode} />
+          <WatchHead watch={props.watch} part={props.part ?? 1} solution={props.solution ?? "main"} mode={props.mode} onToggle={props.onWatch} onSamplesOnly={props.onSamplesOnly} />
         </span>
       </div>
       {disagree.map((d) => (
@@ -451,7 +464,7 @@ export function Runs(props: {
           )}
         </div>
       )}
-      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save)</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work)</div>
     </section>
   );
 }

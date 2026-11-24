@@ -69,6 +69,7 @@ export interface Run {
   trigger?: "watch"; // absent: a run someone asked for (aoc run, r, t)
   refused?: "known wrong" | "out of bounds"; // submitting this answer would be refused
   differs?: string; // runs or benchmarks of this code on this input gave different answers: "#4 7291 · #6 7290"
+  variant?: "speed" | "debug" | "draw"; // the run mode (absent: older runs, which count as speed)
 }
 /** One watch run after a save (internal/watch Result). */
 export interface WatchResult {
@@ -79,6 +80,7 @@ export interface WatchResult {
 /** A day's watcher: re-runs on save (internal/watch Status). */
 export interface WatchStatus {
   year: number; day: number; part: number; solution?: string; samples_only?: boolean; repo: string;
+  mode?: string; // the mode choice it runs with (absent: auto)
   state: "idle" | "queued" | "samples" | "input"; started: string; last_save?: string; runs: number;
   last?: WatchResult; dashboard: boolean; clients: number; how: string; idle_ns: number;
   /** The last check ran nothing: the code is what it was last checked against. */
@@ -351,10 +353,10 @@ export class Api {
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   }
-  /** Turns the day's watcher on (with these settings) or off. */
-  watch(day: number, on: boolean, part: number, solution: string, samplesOnly: boolean): Promise<{ watch: WatchStatus | null }> {
+  /** Turns the day's watcher on (with these settings, mode: the dashboard's switch) or off. */
+  watch(day: number, on: boolean, part: number, solution: string, samplesOnly: boolean, mode = "auto"): Promise<{ watch: WatchStatus | null }> {
     return this.call(`/api/watch${this.q()}`, {
-      method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, on }),
+      method: "POST", body: JSON.stringify({ day, part, solution: solution === "main" ? "" : solution, samples_only: samplesOnly, mode: mode === "auto" ? "" : mode, on }),
     });
   }
   /** Reports a key press, click or scroll on an unlocked day: it starts the day (solve times; the first start wins). */

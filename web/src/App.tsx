@@ -7,6 +7,7 @@ import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, limitFor, nextAnswer, watchToast } from "./watchfold";
 import { runAgainLine } from "./determinism";
+import { loadMode, modeFlag, nextMode, saveMode, type ModeChoice } from "./runmode";
 import { earlyBanner, showChecklist, SKIP_KEY, skipTarget } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
@@ -122,6 +123,9 @@ export function App(props: { token: string }) {
   const keyTimer = useRef<number | undefined>(undefined);
   const [jump, setJump] = useState<string | null>(null); // a g jump waiting for digits (shown in the footer)
   const [overview, setOverview] = useState<YearOverview | null>(null);
+  // The run mode r, t and the watcher use: the runs header's switch, kept
+  // per browser (runmode.ts).
+  const [runMode, setRunMode] = useState<ModeChoice>(() => { try { return loadMode(localStorage); } catch { return "auto"; } });
   const [ovOpen, setOvOpen] = useState(() => { try { return localStorage.getItem("aoc.overview") === "1"; } catch { return false; } });
   const toggleOverview = useCallback(() => setOvOpen((o) => {
     try { localStorage.setItem("aoc.overview", o ? "0" : "1"); } catch { /* per-viewer convenience */ }
@@ -335,7 +339,7 @@ export function App(props: { token: string }) {
   const curPart = part ?? (view?.parts[0]?.accepted ? 2 : 1);
   // The selected solution, if the day still has it (days differ).
   const curSol = view?.solutions?.includes(solution) ? solution : "main";
-  const solFlag = curSol === "main" ? "" : ` -s ${curSol}`;
+  const solFlag = (curSol === "main" ? "" : ` -s ${curSol}`) + modeFlag(runMode);
   const partView = view?.parts.find((p) => p.part === curPart);
 
   // On demand: a day that is open for a moment, unlocked and not stored is
@@ -566,13 +570,29 @@ export function App(props: { token: string }) {
     const w = view.watch;
     const on = samplesOnly !== undefined || !w;
     try {
-      await api.watch(view.day, on, on && samplesOnly !== undefined && w ? w.part : curPart, on && samplesOnly !== undefined && w ? (w.solution || "main") : curSol, samplesOnly ?? false);
+      await api.watch(view.day, on, on && samplesOnly !== undefined && w ? w.part : curPart, on && samplesOnly !== undefined && w ? (w.solution || "main") : curSol, samplesOnly ?? false, runMode);
       setToast({ ok: true, text: !on ? `watch off: day ${view.day}` : samplesOnly !== undefined ? `watch: samples only ${samplesOnly ? "on" : "off"}` : `watching day ${view.day} part ${curPart}${curSol !== "main" ? ` (${curSol})` : ""}: every save runs the samples, then your input`, more: false });
     } catch (e) {
       setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
     }
     await loadDay(view.day);
-  }, [api, curPart, curSol, loadDay, view]);
+  }, [api, curPart, curSol, loadDay, runMode, view]);
+
+  // The mode switch: the next mode for r, t and, when it runs, the watcher
+  // (which then checks the code again in the new mode).
+  const cycleMode = useCallback(async () => {
+    const m = nextMode(runMode);
+    setRunMode(m);
+    try { saveMode(localStorage, m); } catch { /* this tab remembers */ }
+    const w = view?.watch;
+    if (!view || !w) return;
+    try {
+      await api.watch(view.day, true, w.part, w.solution || "main", !!w.samples_only, m);
+    } catch (e) {
+      setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
+    }
+    await loadDay(view.day);
+  }, [api, loadDay, runMode, view]);
 
   // The strip around an unlock (readystrip.ts). Going to the day after its
   // unlock is the visit it waits for; the notification before it is sent
@@ -611,8 +631,8 @@ export function App(props: { token: string }) {
           await new Api(props.token, mv.off.year).watch(mv.off.day, false, 1, "main", false);
           const there = new Api(props.token, mv.on.year);
           let sol = mv.on.solution;
-          try { await there.watch(mv.on.day, true, mv.on.part, sol, false); }
-          catch (e) { if (sol === "main") throw e; sol = "main"; await there.watch(mv.on.day, true, mv.on.part, sol, false); }
+          try { await there.watch(mv.on.day, true, mv.on.part, sol, false, runMode); }
+          catch (e) { if (sol === "main") throw e; sol = "main"; await there.watch(mv.on.day, true, mv.on.part, sol, false, runMode); }
           setToast({ ok: true, more: false, text: `watching day ${mv.on.day} part 1${sol !== "main" ? ` (${sol})` : ""} instead of day ${mv.off.day}` });
         } catch (e) {
           setToast({ ok: false, more: false, text: String(e instanceof Error ? e.message : e) });
@@ -622,7 +642,7 @@ export function App(props: { token: string }) {
         return;
       }
     }
-  }, [api, day, loadDay, loadState, props.token, runCommand, up]);
+  }, [api, day, loadDay, loadState, props.token, runCommand, runMode, up]);
 
   const days = state?.days.length ?? 0;
   const locked = view?.locked ?? true;
@@ -790,7 +810,8 @@ export function App(props: { token: string }) {
                     loadOutput={loadOutput} api={api} day={view.day}
                     watch={view.watch} part={curPart} solution={curSol}
                     onWatch={view.code ? () => void toggleWatch() : undefined}
-                    onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)} />
+                    onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)}
+                    mode={runMode} onMode={() => void cycleMode()} />
                   <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
                 </>
               )}

@@ -401,10 +401,16 @@ debug and drawing code costs nothing when it is not wanted:
 - **Defaults:** samples run in `debug`, your input in `speed`.
   `aoc run -mode speed|debug|draw` runs everything in one mode, and
   `-mode auto` is the defaults. `aoc test` runs in `debug`.
+- **Dashboard:** `[mode: auto]` in the runs header cycles auto → speed →
+  debug → draw. `r`, `t` and the watcher follow it (a running watcher
+  switches at once and checks the code again in the new mode). The choice
+  is kept per browser.
 - **Benchmarks** always build and run in `speed`, whatever is chosen.
 - **Recorded:** each run records its mode (`variant` in the run log; runs
   from before modes count as `speed`), `aoc runs` has a `MODE` column, and
-  `aoc run` marks timings taken with debug code in them (`[debug]`).
+  `aoc run` marks timings taken with debug code in them (`[debug]`). The
+  dashboard's run list tags debug and draw runs (speed has no tag), and
+  their details say the mode.
 
 ### Re-run on save
 
