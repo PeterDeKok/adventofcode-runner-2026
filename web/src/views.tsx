@@ -4,7 +4,7 @@ import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { DrawPanel, RunFiles, useDrawings } from "./files";
-import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
+import { bytes, clock, countdown, cpu, duration, pad2, printedLine, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { submitButton } from "./submitflow";
@@ -334,7 +334,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () 
   const { r } = props;
   return (
     <tr className={props.sel ? "selected" : undefined} onClick={props.onClick}>
-      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
+      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{r.printed?.cut_at_ns !== undefined && <span className="vmark cut" title={r.output_note}>cut</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
       <td>{clock(r.at)}</td>
       {props.solutions && <td>{r.solution ?? "main"}</td>}
       <td>{r.label}</td>
@@ -414,6 +414,9 @@ export function Runs(props: {
           r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
           `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
           `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}`,
+          r.output_note,
+          r.printed && !r.output_note && `printed: ${printedLine(r.printed)}`,
+          r.files_note && `files: ${r.files_note}`,
           r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
           r.code && `code: ${r.code}`,
           r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
@@ -422,7 +425,7 @@ export function Runs(props: {
           `input: ${r.input.slice(0, 16)}…`,
         ].filter(Boolean).join("\n")}
         <RunViews r={r} api={props.api} day={props.day} loadOutput={props.loadOutput} />
-        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} />}
+        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} note={r.files_note} />}
       </td>
     </tr>
   );
@@ -477,7 +480,7 @@ export function Runs(props: {
           )}
         </div>
       )}
-      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work)</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work) · cut: its output went past the recording cap</div>
     </section>
   );
 }

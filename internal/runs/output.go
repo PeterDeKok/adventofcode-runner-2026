@@ -107,6 +107,9 @@ type Recorder struct {
 	n        int
 	cut      bool
 	err      error
+	// Counted whether kept or not: what printing cost.
+	counts map[string]int64
+	cutAt  time.Duration
 }
 
 // NewRecorder returns a recorder for a run that keeps up to max bytes of
@@ -115,13 +118,14 @@ func NewRecorder(root string, year, day int, id string, limit int) *Recorder {
 	if limit <= 0 {
 		limit = OutputMax
 	}
-	return &Recorder{path: OutputPath(root, year, day, id), id: id, max: limit}
+	return &Recorder{path: OutputPath(root, year, day, id), id: id, max: limit, counts: map[string]int64{}}
 }
 
-// Write records one chunk.
+// Write records one chunk; past the cap it only counts it.
 func (r *Recorder) Write(stream string, at time.Duration, p []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.counts[stream] += int64(len(p))
 	if r.err != nil || r.cut || len(p) == 0 {
 		return
 	}
@@ -145,9 +149,26 @@ func (r *Recorder) Write(stream string, at time.Duration, p []byte) {
 		r.n += len(p)
 	}
 	if r.cut {
+		r.cutAt = at
 		line, _ := json.Marshal([]any{int64(at), "cut", ""})
 		r.w.Write(append(line, '\n'))
 	}
+}
+
+// Printed is what was written to the recorder, kept or not; nil when
+// nothing was.
+func (r *Recorder) Printed() *OutputCost {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := &OutputCost{Out: r.counts[StreamOut], Err: r.counts[StreamErr], Build: r.counts[StreamBuild]}
+	if r.cut {
+		at := int64(r.cutAt)
+		p.CutAtNS, p.Cap = &at, int64(r.max)
+	}
+	if p.Total() == 0 {
+		return nil
+	}
+	return p
 }
 
 // Close finishes the recording and reports whether there is one.

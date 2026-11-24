@@ -93,6 +93,35 @@ type Record struct {
 	Output             bool    `json:"output,omitempty" doc:"what the run printed is recorded (runs/<year>/d<DD>/<id>.out.jsonl)"`
 	Files              int     `json:"files,omitempty" doc:"files the run wrote to AOC_OUT, kept in runs/<year>/d<DD>/<id>.files/"`
 	FilesCut           bool    `json:"files_cut,omitempty" doc:"some AOC_OUT files were dropped (over 1000 files or 64 MiB, or links)"`
+	// Printed and FilesDropped say what the output and files cost, kept or
+	// not: a run that prints in a hot loop shows it here.
+	Printed      *OutputCost   `json:"printed,omitempty" doc:"what the run printed, recorded or not (absent: nothing, or older runs)"`
+	FilesDropped *FilesDropped `json:"files_dropped,omitempty" doc:"AOC_OUT files that were not kept (absent: none, or older runs)"`
+}
+
+// OutputCost counts the bytes a run printed per stream, including what the
+// recording cap cut (counted, never stored).
+type OutputCost struct {
+	Out   int64 `json:"out,omitempty" doc:"bytes on stdout"`
+	Err   int64 `json:"err,omitempty" doc:"bytes on stderr"`
+	Build int64 `json:"build,omitempty" doc:"bytes of build output"`
+	// CutAtNS is when the recording reached its cap, since that phase
+	// started; Cap the cap then (it can differ per run).
+	CutAtNS *int64 `json:"cut_at_ns,omitempty" doc:"when the recording reached its cap, ns since its phase started (absent: not cut)"`
+	Cap     int64  `json:"cap,omitempty" doc:"the recording cap in bytes, when it cut"`
+	// More: a VM sends only the first 16 MiB of each stream, so the run
+	// printed more than was counted.
+	More bool `json:"more,omitempty" doc:"a VM sent only the first 16 MiB of a stream: the run printed more than counted"`
+}
+
+// Total is every byte counted.
+func (p OutputCost) Total() int64 { return p.Out + p.Err + p.Build }
+
+// FilesDropped is what a run wrote to AOC_OUT that was not kept.
+type FilesDropped struct {
+	Files int      `json:"files" doc:"files not kept"`
+	Bytes int64    `json:"bytes,omitempty" doc:"their size (counted, never stored)"`
+	Why   []string `json:"why,omitempty" doc:"the limits: 1000-file limit, 64 MiB limit, not regular files"`
 }
 
 // Metrics are best effort: a nil field was not available.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, countdown, duration, elapsed, quote, unlockText, zoneAbbr } from "./format";
+import { bytes, countdown, duration, elapsed, quote, unlockText, zoneAbbr, printedLine } from "./format";
 import { flushPending, handleKey } from "./keys";
 
 describe("format", () => {
@@ -61,5 +61,13 @@ describe("time zones", () => {
   });
   it("formats the unlock line like the design", () => {
     expect(unlockText(unlock, "Europe/Amsterdam")).toBe("Mon Dec 7 · 00:00 EST · 06:00 CET");
+  });
+});
+
+describe("printedLine", () => {
+  it("names each stream that printed, in binary units", () => {
+    expect(printedLine({ out: 3, err: 1572864, build: 12288 })).toBe("stdout 3 B · stderr 1.5 MiB · build 12 KiB");
+    expect(printedLine({ err: 2254857830 })).toBe("stderr 2.1 GiB");
+    expect(printedLine({})).toBe("");
   });
 });

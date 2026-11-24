@@ -306,6 +306,10 @@ type runView struct {
 	// input gave different answers: who printed what, "#4 7291 · #6 7290"
 	// (runs.Disagreement). Agreement is never shown: it proves nothing.
 	Differs string `json:"differs,omitempty"`
+	// OutputNote and FilesNote say what printing and AOC_OUT cost when
+	// something was cut or dropped (runs.Record.OutputNote, FilesNote).
+	OutputNote string `json:"output_note,omitempty"`
+	FilesNote  string `json:"files_note,omitempty"`
 }
 
 type partView struct {
@@ -414,7 +418,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 				byID[rec.Input] = ans
 			}
 		}
-		rv := runView{Record: runs.Rejudge(rec, ans), Seq: i + 1}
+		rv := runView{Record: runs.Rejudge(rec, ans), Seq: i + 1, OutputNote: rec.OutputNote(), FilesNote: rec.FilesNote()}
 		switch {
 		case rec.Personal:
 			rv.Label = "personal"

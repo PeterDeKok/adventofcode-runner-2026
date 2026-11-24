@@ -227,26 +227,26 @@ type RunOptions struct {
 
 // collectFiles copies a run's AOC_OUT out of the VM into dir, within the
 // executor's limits.
-func collectFiles(ctx context.Context, sess *Session, dir string) (int, bool, error) {
+func collectFiles(ctx context.Context, sess *Session, dir string) (int, executor.Dropped, error) {
 	pr, pw := io.Pipe()
 	type res struct {
 		n   int
-		cut bool
+		d   executor.Dropped
 		err error
 	}
 	done := make(chan res, 1)
 	go func() {
-		n, cut, err := executor.CollectTar(pr, dir)
-		io.Copy(io.Discard, pr) // the rest past the limits
-		done <- res{n, cut, err}
+		n, d, err := executor.CollectTar(pr, dir)
+		io.Copy(io.Discard, pr) // after an error: let the sender finish
+		done <- res{n, d, err}
 	}()
 	gerr := sess.Get(ctx, executor.GuestOut, pw)
 	pw.CloseWithError(gerr)
 	r := <-done
 	if gerr != nil {
-		return r.n, r.cut, fmt.Errorf("collecting AOC_OUT: %w", gerr)
+		return r.n, r.d, fmt.Errorf("collecting AOC_OUT: %w", gerr)
 	}
-	return r.n, r.cut, r.err
+	return r.n, r.d, r.err
 }
 
 // StartRun boots a run VM with the workspace of s's build (s.Executor,
@@ -315,7 +315,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 	}
 	r = toResult(res, wall)
 	if x.OutDir != "" {
-		if r.Files, r.FilesCut, err = collectFiles(ctx, v.sess, o.Files); err != nil {
+		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, o.Files); err != nil {
 			return r, err
 		}
 	}
@@ -330,7 +330,8 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 func (v *RunVM) Close() error { return v.sess.Close() }
 
 func toResult(a agent.Result, wall time.Duration) executor.Result {
-	r := executor.Result{Stdout: a.Stdout, Stderr: a.Stderr, ExitCode: a.ExitCode, TimedOut: a.TimedOut, Wall: wall, Instructions: a.Instructions, MetricsNote: a.MetricsErr}
+	r := executor.Result{Stdout: a.Stdout, Stderr: a.Stderr, ExitCode: a.ExitCode, TimedOut: a.TimedOut, Wall: wall, Instructions: a.Instructions, MetricsNote: a.MetricsErr,
+		OutputCut: a.OutputCut}
 	if a.WallNS != nil {
 		r.ProcWall = time.Duration(*a.WallNS)
 	}

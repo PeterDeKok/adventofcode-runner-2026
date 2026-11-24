@@ -402,3 +402,33 @@ run = "echo \"run $AOC_MODE {mode}\" >&2; echo 42"
 		t.Fatal("an unknown mode must be refused")
 	}
 }
+
+// A run records what it printed past the recording cap (counted, not
+// stored) and when the cap was reached, and what AOC_OUT lost.
+func TestRunRecordsOutputAndFilesCost(t *testing.T) {
+	f := newFixture(t)
+	f.r.OutputMax = 1 << 20
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte(`schema = 1
+executor = "go"
+run = "head -c 3145728 /dev/zero | tr '\\\\0' x >&2; i=0; while [ $i -lt 1002 ]; do : > $AOC_OUT/f$i; i=$((i+1)); done; echo 42"
+`), 0o644)
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	if err != nil || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out.Main, err)
+	}
+	rec := out.Main[0]
+	if p := rec.Printed; p == nil || p.Err != 3<<20 || p.Out != 3 || p.CutAtNS == nil || p.Cap != 1<<20 {
+		t.Fatalf("printed %+v", rec.Printed)
+	}
+	if !strings.HasPrefix(rec.OutputNote(), "output cut at 1 MiB after ") || !strings.HasSuffix(rec.OutputNote(), " · 3 MiB printed") {
+		t.Fatalf("note %q", rec.OutputNote())
+	}
+	if d := rec.FilesDropped; rec.Files != 1000 || !rec.FilesCut || d == nil || d.Files != 2 || rec.FilesNote() != "2 files dropped (1000-file limit)" {
+		t.Fatalf("files %d %+v %q", rec.Files, d, rec.FilesNote())
+	}
+	recs, _, _ := f.r.Runs.Read(year, day)
+	if last := recs[len(recs)-1]; last.Printed == nil || last.FilesDropped == nil {
+		t.Fatalf("not in the log: %+v", last)
+	}
+}

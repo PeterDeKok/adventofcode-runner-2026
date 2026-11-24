@@ -96,13 +96,16 @@ type GuestPaths interface {
 type Result struct {
 	Stdout []byte
 	Stderr []byte // tail only
-	// Files counts what the run left in AOC_OUT (Spec.Files); FilesCut says
-	// some was dropped (limits, links).
-	Files    int
-	FilesCut bool
-	ExitCode int
-	TimedOut bool
-	Err      error // the phase could not run or did not exit cleanly
+	// Files counts what the run left in AOC_OUT (Spec.Files); Dropped is
+	// what was not kept (limits, links).
+	Files   int
+	Dropped Dropped
+	// OutputCut: a VM sent only the first agent.StreamMax bytes of a
+	// stream, so what the run printed is more than Output received.
+	OutputCut bool
+	ExitCode  int
+	TimedOut  bool
+	Err       error // the phase could not run or did not exit cleanly
 
 	Wall, User, Sys time.Duration
 	// ProcWall is the process's own wall time, measured next to it (VM
@@ -260,7 +263,7 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	}
 	r.Self, r.HasSelf = SelfTiming(r.Stderr)
 	if s.Files != "" {
-		r.Files, r.FilesCut = TrimFiles(s.Files)
+		r.Files, r.Dropped = TrimFiles(s.Files)
 	}
 	return r
 }

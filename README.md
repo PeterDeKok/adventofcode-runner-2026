@@ -349,6 +349,12 @@ yours, and aoc keeps it:
   limits come first: a run that prints more than 16 MiB on stdout is
   stopped, and in the dev VM stderr is sent on only up to 16 MiB, so a
   bigger recording takes stderr from a native run.
+- **What printing cost:** every byte a run prints is counted per stream,
+  also past the cap (counted, not stored), with the moment the cap was
+  reached. A cut run says so in `aoc run`, in its details and with a small
+  `cut` mark in the run list: `output cut at 4 MiB after 49 ms · 2.1 GiB
+  printed` (in a VM, past 16 MiB of a stream: "more than …"). Printing in
+  a hot loop is the usual way a solution gets slow unnoticed.
 - **Replay:** a run that redraws its state can be replayed in its details:
   a small terminal emulator shows the screen at any point, plays it frame
   by frame at 2 to 30 frames a second (the default when it has frames: a
@@ -362,7 +368,8 @@ yours, and aoc keeps it:
 - **Files:** each run gets an empty folder named in `$AOC_OUT`. What the run
   writes there (images, GIFs, CSV, standalone HTML, data) is kept with the
   run in `runs/<year>/dDD/<run id>.files/` (up to 1000 files and 64 MiB;
-  regular files only), and `aoc run` says where. A run's details in the
+  regular files only), and `aoc run` says where. What did not fit is
+  counted the same way: `3 files dropped (64 MiB limit) · 12 MiB`. A run's details in the
   dashboard show images inline, HTML pages in a sandboxed frame or a new
   tab, and JSON-lines data drawn:
   - `{"x": 3, "y": 17, "series": "queue"}` per line: a line chart, one line

@@ -397,7 +397,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 	}
 	r = toResult(res, wall)
 	if x.OutDir != "" {
-		if r.Files, r.FilesCut, err = collectFiles(ctx, v.sess, s.Files); err != nil {
+		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, s.Files); err != nil {
 			return r, err
 		}
 	}

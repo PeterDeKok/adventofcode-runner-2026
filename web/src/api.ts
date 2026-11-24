@@ -70,6 +70,10 @@ export interface Run {
   refused?: "known wrong" | "out of bounds"; // submitting this answer would be refused
   differs?: string; // runs or benchmarks of this code on this input gave different answers: "#4 7291 · #6 7290"
   variant?: "speed" | "debug" | "draw"; // the run mode (absent: older runs, which count as speed)
+  printed?: { out?: number; err?: number; build?: number; cut_at_ns?: number; cap?: number; more?: boolean }; // bytes printed, kept or not
+  files_dropped?: { files: number; bytes?: number; why?: string[] }; // AOC_OUT files not kept
+  output_note?: string; // "output cut at 4 MiB after 49 ms · 2.1 GiB printed" (absent: nothing cut)
+  files_note?: string; // "3 files dropped (64 MiB limit)" (absent: none)
 }
 /** One watch run after a save (internal/watch Result). */
 export interface WatchResult {

@@ -17,6 +17,18 @@ export function bytes(b?: number | null): string {
   return `${(b / (1 << 30)).toFixed(2)} GB`;
 }
 
+/** What a run printed, per stream: "stdout 3 B · stderr 1.5 MiB · build 12 KiB" (Go: runs.HumanBytes). */
+export function printedLine(p: { out?: number; err?: number; build?: number }): string {
+  const human = (n: number) => {
+    if (n < 1024) return `${n} B`;
+    let f = n, unit = "B";
+    for (const u of ["KiB", "MiB", "GiB", "TiB"]) { if (f < 1024) break; f /= 1024; unit = u; }
+    return `${f >= 100 ? f.toFixed(0) : f.toFixed(1).replace(/\.0$/, "")} ${unit}`;
+  };
+  return ([["stdout", p.out], ["stderr", p.err], ["build", p.build]] as const)
+    .filter(([, n]) => (n ?? 0) > 0).map(([k, n]) => `${k} ${human(n!)}`).join(" · ");
+}
+
 export function cpu(user?: number, sys?: number): string {
   if (user == null || sys == null) return "–";
   return duration(user + sys);

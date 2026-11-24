@@ -245,7 +245,8 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		return rec
 	}
 	out, done := b.output(&rec)
-	defer done()
+	more := false // a VM sent only part of a stream
+	defer func() { done(more) }()
 	if plan.Build != "" {
 		res, ok := b.built[plan.BuildKey]
 		if !ok {
@@ -271,7 +272,10 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
 		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant})
-	rec.Files, rec.FilesCut = res.Files, res.FilesCut
+	rec.Files, rec.FilesCut, more = res.Files, res.Dropped.Files > 0, res.OutputCut
+	if d := res.Dropped; d.Files > 0 {
+		rec.FilesDropped = &runs.FilesDropped{Files: d.Files, Bytes: d.Bytes, Why: d.Why}
+	}
 	if files != "" && res.Files == 0 {
 		os.RemoveAll(files) // nothing written: no empty directory left behind
 	}
@@ -306,8 +310,9 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 
 // output is the sink for a run's output (build output arrives as stream
 // 0): recorded next to the runs log and passed to Live. done closes the
-// recording and marks the record when there is one.
-func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func()) {
+// recording, marks the record when there is one, and records what was
+// printed, kept or not (more: the executor saw only part of it).
+func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func(more bool)) {
 	var live executor.OutputFunc
 	if b.r.Live != nil {
 		live = b.r.Live(*rec)
@@ -317,7 +322,7 @@ func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func()) {
 		recd = runs.NewRecorder(b.r.DataDir, rec.Year, rec.Day, rec.ID, b.r.OutputMax)
 	}
 	if live == nil && recd == nil {
-		return nil, func() {}
+		return nil, func(bool) {}
 	}
 	out := func(s executor.Stream, at time.Duration, p []byte) {
 		if recd != nil {
@@ -334,10 +339,13 @@ func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func()) {
 			live(s, at, p)
 		}
 	}
-	return out, func() {
+	return out, func(more bool) {
 		if recd != nil {
 			if ok, _ := recd.Close(); ok {
 				rec.Output = true
+			}
+			if rec.Printed = recd.Printed(); rec.Printed != nil {
+				rec.Printed.More = more
 			}
 		}
 	}

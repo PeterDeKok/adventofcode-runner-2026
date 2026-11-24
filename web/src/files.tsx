@@ -57,7 +57,7 @@ export function DrawPanel(props: { drawings: Drawing[] }): ReactNode {
  * What a run wrote to AOC_OUT. Images and pages load from the files origin
  * (sandboxed, no network); data files in a known shape are drawn here.
  */
-export function RunFiles(props: { api: Api; day: number; id: string; cut?: boolean }) {
+export function RunFiles(props: { api: Api; day: number; id: string; cut?: boolean; note?: string }) {
   const { api, day, id } = props;
   const [list, setList] = useState<FileList | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -73,7 +73,7 @@ export function RunFiles(props: { api: Api; day: number; id: string; cut?: boole
   const images = list.files.filter((f) => imageExt.test(f.name));
   return (
     <div className="run-files">
-      <div className="muted">files from $AOC_OUT{props.cut ? " (some were dropped: over 1000 files or 64 MiB, or links)" : ""}</div>
+      <div className="muted">files from $AOC_OUT{props.note ? ` (${props.note})` : props.cut ? " (some were dropped: over 1000 files or 64 MiB, or links)" : ""}</div>
       {images.length > 0 && list.base && (
         <div className="thumbs">
           {images.map((f) => (

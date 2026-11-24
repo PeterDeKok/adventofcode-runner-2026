@@ -48,3 +48,61 @@ func TestOutputCapSetting(t *testing.T) {
 		}
 	}
 }
+
+// Past the cap, output is still counted per stream (never stored), and the
+// moment of the cut is kept: what printing cost, in a line.
+func TestRecorderCountsPastItsCap(t *testing.T) {
+	r := NewRecorder(t.TempDir(), 2026, 1, "r1", 1<<20)
+	r.Write(StreamBuild, 0, []byte("compiling\n"))
+	chunk := []byte(strings.Repeat("x", 64<<10))
+	for i := 0; i < 100; i++ { // 6.25 MiB on stderr, 1 MiB kept
+		r.Write(StreamErr, time.Duration(i)*time.Millisecond, chunk)
+	}
+	r.Write(StreamOut, time.Second, []byte("42\n"))
+	r.Close()
+	p := r.Printed()
+	if p == nil || p.Err != 100*64<<10 || p.Out != 3 || p.Build != 10 || p.CutAtNS == nil || p.Cap != 1<<20 {
+		t.Fatalf("%+v", p)
+	}
+	if *p.CutAtNS != int64(15*time.Millisecond) { // the build output and 16 chunks cross 1 MiB
+		t.Fatalf("cut at %v", time.Duration(*p.CutAtNS))
+	}
+	rec := Record{Printed: p}
+	if got := rec.OutputNote(); got != "output cut at 1 MiB after 15 ms · 6.3 MiB printed" {
+		t.Fatalf("%q", got)
+	}
+	p.More = true
+	if got := rec.OutputNote(); !strings.Contains(got, "more than 6.3 MiB printed") {
+		t.Fatalf("%q", got)
+	}
+	// Not cut: nothing to say; nothing printed: nothing counted.
+	small := NewRecorder(t.TempDir(), 2026, 1, "r2", 0)
+	small.Write(StreamOut, 0, []byte("1\n"))
+	if p := small.Printed(); p == nil || p.CutAtNS != nil || (Record{Printed: p}).OutputNote() != "" {
+		t.Fatalf("small: %+v", p)
+	}
+	if NewRecorder(t.TempDir(), 2026, 1, "r3", 0).Printed() != nil {
+		t.Fatal("silent run counted")
+	}
+}
+
+func TestFilesNote(t *testing.T) {
+	for _, c := range []struct {
+		rec  Record
+		want string
+	}{
+		{Record{}, ""},
+		{Record{FilesCut: true}, "some files dropped (over 1000 files or 64 MiB, or links)"},
+		{Record{FilesCut: true, FilesDropped: &FilesDropped{Files: 3, Bytes: 3 << 20, Why: []string{"64 MiB limit"}}}, "3 files dropped (64 MiB limit) · 3 MiB"},
+		{Record{FilesCut: true, FilesDropped: &FilesDropped{Files: 1, Why: []string{"not regular files"}}}, "1 file dropped (not regular files)"},
+	} {
+		if got := c.rec.FilesNote(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.rec.FilesDropped, got, c.want)
+		}
+	}
+	for n, want := range map[int64]string{512: "512 B", 1536: "1.5 KiB", 4 << 20: "4 MiB", 2254857830: "2.1 GiB", 150 << 20: "150 MiB"} {
+		if got := HumanBytes(n); got != want {
+			t.Errorf("HumanBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
