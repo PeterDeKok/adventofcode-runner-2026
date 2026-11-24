@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPos, defaultPace, frameIndexes, splitFrames, step } from "./replay";
+import { clampPos, defaultPace, frameIndexes, splitFrames, step, termSize } from "./replay";
 
 describe("replay pacing", () => {
   const at = [0, 10, 20, 30, 40, 50]; // ns apart: real time is instant
@@ -43,5 +43,17 @@ describe("frames within writes", () => {
   it("leaves writes without frames alone", () => {
     const w = [{ at_ns: 1, data: "plain\n" }];
     expect(splitFrames(w)).toEqual(w);
+  });
+});
+
+describe("the replay terminal's size", () => {
+  const H = "\x1b[H";
+  it("fits the largest frame, colours not counted, within limits", () => {
+    const grid = (n: number, w: number) => H + Array.from({ length: n }, () => "\x1b[32m" + "#".repeat(w) + "\x1b[0m").join("\n") + "\n";
+    const steps = [{ data: grid(10, 20) }, { data: grid(120, 300) }];
+    expect(termSize(steps, [0, 1])).toEqual({ cols: 300, rows: 122 });
+    expect(termSize([{ data: grid(5, 5) }], [0])).toEqual({ cols: 160, rows: 60 });
+    expect(termSize([{ data: grid(2000, 1) }], [0]).rows).toBe(1000);
+    expect(termSize([{ data: "x".repeat(400) }], [])).toEqual({ cols: 160, rows: 60 }); // no frames: the default
   });
 });

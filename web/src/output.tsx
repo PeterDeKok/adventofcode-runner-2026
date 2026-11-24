@@ -1,4 +1,4 @@
-import { clampPos, defaultPace, frameIndexes, paces, splitFrames, step } from "./replay";
+import { clampPos, defaultPace, frameIndexes, paces, splitFrames, step, termSize } from "./replay";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
@@ -142,18 +142,20 @@ export function Replay(props: { chunks: Chunk[] }) {
   const [streams, setStreams] = useState<"all" | "err" | "out">("all");
   // Steps: the writes, split at each frame start (one write often holds many).
   const writes = useMemo(() => splitFrames(props.chunks.filter((c) => (streams === "all" ? c.stream === "err" || c.stream === "out" : c.stream === streams))), [props.chunks, streams]);
+  const frames = useMemo(() => frameIndexes(writes), [writes]);
+  // Sized to the output: a grid taller than a 60-line window redraws in place.
+  const size = useMemo(() => termSize(writes, frames), [writes, frames]);
   // Snapshots of the terminal before write k*every.
   const every = snapEvery(writes.length);
   const snaps = useMemo(() => {
-    const t = new Term(160, 60);
+    const t = new Term(size.cols, size.rows);
     const out: Term[] = [];
     writes.forEach((w, i) => {
       if (i % every === 0) out.push(t.clone());
       t.write(w.data);
     });
     return out;
-  }, [writes, every]);
-  const frames = useMemo(() => frameIndexes(writes), [writes]);
+  }, [writes, every, size]);
   const [rawPos, setPos] = useState(0); // writes applied
   // Switching to one stream shortens writes before the effect below resets
   // the position: clamp, or the screen reads past the end (a blank page).
@@ -168,11 +170,11 @@ export function Replay(props: { chunks: Chunk[] }) {
 
   const screen = useMemo(() => {
     const k = Math.min(Math.floor(pos / every), snaps.length - 1);
-    if (k < 0) return new Term(160, 60);
+    if (k < 0) return new Term(size.cols, size.rows);
     const t = snaps[k].clone();
     for (let i = k * every; i < pos; i++) t.write(writes[i].data);
     return t;
-  }, [pos, snaps, writes, every]);
+  }, [pos, snaps, writes, every, size]);
 
   const times = useMemo(() => writes.map((w) => w.at_ns), [writes]);
   useEffect(() => {

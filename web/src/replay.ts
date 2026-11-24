@@ -71,3 +71,23 @@ export function splitFrames<T extends { at_ns: number; data: string }>(writes: T
 export function frameIndexes(writes: { data: string }[]): number[] {
   return writes.map((w, i) => (frameStart.test(w.data) ? i : -1)).filter((i) => i >= 0);
 }
+
+const escapes = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b[78c=>]|\x1b\][^\x07]*\x07/g;
+
+/**
+ * The replay terminal's size: big enough for the largest frame (lines from
+ * one frame start to the next) and the widest line, so a grid taller than
+ * the default window still redraws in place instead of scrolling over
+ * itself. At least the default (160×60), at most 1000×1000.
+ */
+export function termSize(steps: { data: string }[], frames: number[]): { cols: number; rows: number } {
+  let cols = 160, rows = 60;
+  if (frames.length === 0) return { cols, rows };
+  for (let f = 0; f < frames.length; f++) {
+    const text = steps.slice(frames[f], frames[f + 1] ?? steps.length).map((s) => s.data).join("").replace(escapes, "");
+    const lines = text.split("\n");
+    rows = Math.max(rows, lines.length + 1);
+    for (const l of lines) cols = Math.max(cols, l.replace(/\r/g, "").length);
+  }
+  return { cols: Math.min(cols, 1000), rows: Math.min(rows, 1000) };
+}
