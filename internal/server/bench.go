@@ -269,6 +269,9 @@ func (s *Server) mineJobStatus(year, day int) *benchStatus {
 			if sm := j.Summary; sm != nil && sm.Ran == 0 && sm.Cached > 0 {
 				st := mk(j, "cached")
 				st.Finished, st.Reused = j.Finished, sm.Reused
+				if st.Reused.IsZero() {
+					st.Reused = s.newestMine(year, day, st.Part, j.Started)
+				}
 				return st
 			}
 			return nil
@@ -278,6 +281,20 @@ func (s *Server) mineJobStatus(year, day int) *benchStatus {
 		return st
 	}
 	return nil
+}
+
+// newestMine is when the newest of your own results for the day (and part,
+// when set) measured before a time was measured: what a cached job from
+// before jobs recorded Summary.Reused reused. Zero: none.
+func (s *Server) newestMine(year, day, part int, before time.Time) time.Time {
+	rs, _ := bench.ReadLocal(s.App.DataDir(), year, day)
+	var at time.Time
+	for _, r := range rs {
+		if (part == 0 || r.Part == part) && !r.At.After(before) && r.At.After(at) {
+			at = r.At
+		}
+	}
+	return at
 }
 
 // handleBenchJob queues a manual job and starts the worker.

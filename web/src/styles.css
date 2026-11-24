@@ -105,6 +105,8 @@ kbd {
 .runs-head { flex-wrap: wrap; row-gap: 4px; }
 .runs-head > * { white-space: nowrap; }
 .sec-head .keys { font-size: 13px; }
+/* A section's status line under its header (the Benchmarks notice). */
+.bench-line { font-size: 13px; margin: -4px 0 8px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .line { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }
 /* the at-unlock checklist: mark, step, time, detail */
