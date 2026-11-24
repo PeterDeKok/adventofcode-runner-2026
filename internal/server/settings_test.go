@@ -90,6 +90,11 @@ func TestDashboardSettings(t *testing.T) {
 	if p.Contact != "me@example.invalid" || p.Update.Mode != "notify" || p.Secret.Store != "file" || !p.NotifyUnlock || p.OutputCap != 16 {
 		t.Fatalf("profile: %+v", p)
 	}
+	// The default year changes only as its own setting, never as a side
+	// effect of a save.
+	if p.Year != 2026 || p.Years != nil {
+		t.Fatalf("a save changed the default year or a year's repo: %+v", p)
+	}
 	if st, _, _, _ := r.s.keeper.snapshot(); st != CookieUnlocked {
 		t.Fatalf("keeper: %s", st)
 	}
@@ -105,6 +110,23 @@ func TestDashboardSettings(t *testing.T) {
 	}
 	if strings.Contains(r.do("GET", "/api/settings", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, nil).Body.String(), settingsCookie[:20]) {
 		t.Fatal("the cookie is served back")
+	}
+
+	r.api("PUT", "/api/settings", map[string]any{"values": map[string]string{"default_year": "current"}}, &resp)
+	if resp.Error != "" || !resp.Restarting {
+		t.Fatalf("default year: %+v", resp)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no restart after the default year changed")
+	}
+	b, _ = os.ReadFile(r.s.App.Config.ProfilePath())
+	if p = (config.Profile{}); tomlx.Unmarshal(b, &p) != nil || p.Year != 0 || p.Contact != "me@example.invalid" {
+		t.Fatalf("default year current: %+v", p)
+	}
+	if w := r.do("PUT", "/api/settings", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]any{"values": map[string]string{"default_year": "1999"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("default year 1999: %d", w.Code)
 	}
 
 	// Not while a command runs.

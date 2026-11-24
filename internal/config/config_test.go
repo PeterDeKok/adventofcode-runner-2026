@@ -73,3 +73,54 @@ func TestRepoFor(t *testing.T) {
 		t.Errorf("unknown year: %q", got)
 	}
 }
+
+// SetRepoFor is RepoFor the other way round: another year's repo becomes a
+// [years.YYYY] repo, the profile repo only changes for its own year, and
+// a repo RepoFor already gives is not written.
+func TestSetRepoFor(t *testing.T) {
+	now := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	owner := func() Config {
+		return Config{Profile: Profile{Repo: "~/aoc/adventofcode-2026", Years: map[string]YearConfig{"2024": {Repo: "/old/2024", Days: 25}}}}
+	}
+	orig := owner()
+	c := owner()
+	c.SetRepoFor(2015, "/x/aoc-2015", "/h", now)
+	if c.Profile.Repo != "~/aoc/adventofcode-2026" || c.Profile.Years["2015"].Repo != "/x/aoc-2015" {
+		t.Fatalf("another year: %+v", c.Profile)
+	}
+	if len(orig.Profile.Years) != 1 {
+		t.Fatal("the original's years map was changed")
+	}
+	c = owner()
+	c.SetRepoFor(2024, "/new/2024", "/h", now)
+	if y := c.Profile.Years["2024"]; y.Repo != "/new/2024" || y.Days != 25 || c.Profile.Repo != orig.Profile.Repo {
+		t.Fatalf("an override: %+v", c.Profile)
+	}
+	c = owner()
+	c.SetRepoFor(2015, "~/aoc/adventofcode-2015", "/h", now)
+	if _, ok := c.Profile.Years["2015"]; ok {
+		t.Fatal("the default name was written")
+	}
+	c = owner()
+	c.SetRepoFor(2026, "~/aoc/adventofcode-2026-b", "/h", now)
+	if c.Profile.Repo != "~/aoc/adventofcode-2026-b" || len(c.Profile.Years) != 1 {
+		t.Fatalf("the profile repo's own year: %+v", c.Profile)
+	}
+	// A name without a year and no profile year: the default year's.
+	c = Config{Profile: Profile{Repo: "/r/solutions"}}
+	c.SetRepoFor(2026, "/r/sol", "/h", now)
+	if c.Profile.Repo != "/r/sol" {
+		t.Fatalf("default year: %+v", c.Profile)
+	}
+	c = Config{Profile: Profile{Repo: "/r/solutions"}}
+	c.SetRepoFor(2015, "/r/sol-2015", "/h", now)
+	if c.Profile.Repo != "/r/solutions" || c.Profile.Years["2015"].Repo != "/r/sol-2015" {
+		t.Fatalf("another year, no year in the name: %+v", c.Profile)
+	}
+	// No profile repo yet: it becomes the profile repo.
+	c = Config{}
+	c.SetRepoFor(2015, "~/adventofcode-2015", "/h", now)
+	if c.Profile.Repo != "~/adventofcode-2015" || c.Profile.Years != nil {
+		t.Fatalf("first: %+v", c.Profile)
+	}
+}

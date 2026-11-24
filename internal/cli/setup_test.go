@@ -566,3 +566,116 @@ func TestNewCarriesSharedCode(t *testing.T) {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
 }
+
+// ownerProfile is a profile like the owner's: default year 0 (the current
+// event), the profile repo named after 2026, and [years.2024]/[years.2025]
+// repos elsewhere. Each repo is an older managed repo without {tags}.
+func ownerProfile(t *testing.T, h *harness) (home string, repos map[int]string) {
+	t.Helper()
+	home = h.env["HOME"]
+	repos = map[int]string{
+		2026: filepath.Join(home, "aoc", "adventofcode-2026"),
+		2015: filepath.Join(home, "aoc", "adventofcode-2015"),
+		2024: filepath.Join(home, "old", "aoc24"),
+		2025: filepath.Join(home, "old", "aoc25"),
+	}
+	for _, r := range repos {
+		os.MkdirAll(r, 0o755)
+		os.WriteFile(filepath.Join(r, "aoc.toml"), []byte(oldManagedToml), 0o644)
+	}
+	prof := "schema = 1\ncontact = \"me@example.invalid\"\nrepo = \"~/aoc/adventofcode-2026\"\nlevel = \"managed\"\nlang = \"go\"\nlayout = \"d{dd}\"\n" +
+		"[years.2024]\nrepo = \"~/old/aoc24\"\n[years.2025]\nrepo = \"~/old/aoc25\"\n[gateway]\nmin_interval = \"10ms\"\n"
+	os.WriteFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "profile.toml"), []byte(prof), 0o600)
+	return home, repos
+}
+
+const oldManagedToml = "schema = 1\nlayout = \"d{dd}\"\nexecutor = \"go\"\nbuild = \"go build -o bin/{bin} ./{dir}\"\nrun = \"bin/{bin} {part} {input}\"\ntest = \"go test ./{dir}\"\n"
+
+// -year picks which year's repo setup works on, resolved as runs resolve
+// it; it never becomes the default year, and the profile repo stays.
+func TestSetupYearPicksTheYearsRepo(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	_, repos := ownerProfile(t, h)
+	out, e, code := h.run("setup", "-yes", "-build-tags", "yes", "-shared", "lib", "-year", "2015")
+	if code != 0 {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	if !strings.HasPrefix(out, "setup: 2015's repo ~/aoc/adventofcode-2015 (named after the year, next to the profile repo); default year current (2026)\n") {
+		t.Fatalf("does not say what it works on first:\n%s", out)
+	}
+	b, _ := os.ReadFile(filepath.Join(repos[2015], "aoc.toml"))
+	if !strings.Contains(string(b), `-tags \"{tags}\"`) || !strings.Contains(string(b), "[shared]") {
+		t.Fatalf("2015's repo not set up:\n%s\n%s", b, out)
+	}
+	for _, y := range []int{2026, 2024, 2025} {
+		if b, _ := os.ReadFile(filepath.Join(repos[y], "aoc.toml")); string(b) != oldManagedToml {
+			t.Fatalf("%d's repo changed:\n%s", y, b)
+		}
+	}
+	p := h.profile()
+	if p.Year != 0 || p.Repo != "~/aoc/adventofcode-2026" || len(p.Years) != 2 || p.Years["2024"].Repo != "~/old/aoc24" {
+		t.Fatalf("profile: %+v", p)
+	}
+
+	// A [years.2024] repo is honoured.
+	out, e, code = h.run("setup", "-yes", "-build-tags", "yes", "-year", "2024")
+	if code != 0 || !strings.Contains(out, "2024's repo ~/old/aoc24 ([years.2024] repo)") {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repos[2024], "aoc.toml")); !strings.Contains(string(b), `-tags \"{tags}\"`) {
+		t.Fatalf("2024's repo not changed:\n%s", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repos[2026], "aoc.toml")); string(b) != oldManagedToml {
+		t.Fatalf("2026's repo changed:\n%s", b)
+	}
+	if p := h.profile(); p.Year != 0 {
+		t.Fatalf("default year: %d", p.Year)
+	}
+}
+
+// -default-year is the one way to change the default year.
+func TestSetupDefaultYear(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	ownerProfile(t, h)
+	if out, e, code := h.run("setup", "-yes", "-default-year", "2015"); code != 0 || h.profile().Year != 2015 {
+		t.Fatalf("%d %+v\n%s\n%s", code, h.profile(), out, e)
+	}
+	if p := h.profile(); p.Repo != "~/aoc/adventofcode-2026" || len(p.Years) != 2 {
+		t.Fatalf("repos changed: %+v", p)
+	}
+	if out, e, code := h.run("setup", "-yes", "-default-year", "current"); code != 0 || h.profile().Year != 0 {
+		t.Fatalf("%d %+v\n%s\n%s", code, h.profile(), out, e)
+	}
+	for _, bad := range []string{"1999", "2027", "soon"} {
+		if _, e, code := h.run("setup", "-yes", "-default-year", bad); code != 2 || !strings.Contains(e, "-default-year") {
+			t.Fatalf("%s: %d %s", bad, code, e)
+		}
+	}
+}
+
+// -repo with another year's -year is that year's [years.YYYY] repo.
+func TestSetupRepoForAnotherYear(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	home, repos := ownerProfile(t, h)
+	out, e, code := h.run("setup", "-yes", "-year", "2015", "-repo", "~/elsewhere/aoc15", "-day", "1")
+	if code != 0 {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	p := h.profile()
+	if p.Years["2015"].Repo != "~/elsewhere/aoc15" || p.Repo != "~/aoc/adventofcode-2026" || p.Year != 0 || p.Years["2024"].Repo != "~/old/aoc24" {
+		t.Fatalf("profile: %+v", p)
+	}
+	if _, err := os.Stat(filepath.Join(home, "elsewhere", "aoc15", "aoc.toml")); err != nil {
+		t.Fatalf("the new repo was not started: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repos[2015], "aoc.toml")); string(b) != oldManagedToml {
+		t.Fatal("the default-name repo was changed")
+	}
+	// The profile repo's own year still sets the profile repo.
+	if _, e, code := h.run("setup", "-yes", "-year", "2026", "-repo", "~/aoc/adventofcode-2026"); code != 0 {
+		t.Fatal(e)
+	}
+	if p := h.profile(); p.Years["2026"].Repo != "" || p.Repo != "~/aoc/adventofcode-2026" {
+		t.Fatalf("own year: %+v", p)
+	}
+}

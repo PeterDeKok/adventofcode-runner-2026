@@ -27,7 +27,7 @@ import (
 func init() {
 	register(&Command{
 		Name: "setup", Summary: "write the profile, prepare the solution repo and scaffold a day (asks; every answer is also a flag)",
-		Usage: "[-contact ADDR] [-repo DIR] [-level managed|assisted|byo] [-lang go|node] [-day N] [-yes]",
+		Usage: "[-year Y] [-default-year Y|current] [-contact ADDR] [-repo DIR] [-level managed|assisted|byo] [-lang go|node] [-day N] [-yes]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			var o setupOpts
 			fs.StringVar(&o.contact, "contact", "", "contact address sent in the User-Agent to adventofcode.com (required)")
@@ -39,7 +39,8 @@ func init() {
 			fs.StringVar(&o.carryShared, "carry-shared", "", "yes|no: a new repo starts with a copy of the previous year's [shared] code (tracked files; never overwrites; default yes)")
 			fs.StringVar(&o.buildTags, "build-tags", "", "yes|no: add -tags \"{tags}\" to an older managed repo's go build and go test, so the run mode reaches the compiler (asked; never done silently)")
 			fs.StringVar(&o.outputCap, "output-cap", "", "MiB of each run's output to record, 1 to 64 (default 4)")
-			fs.StringVar(&o.repo, "repo", "", "solution repo directory (default ~/adventofcode-YEAR; created if missing)")
+			fs.StringVar(&o.repo, "repo", "", "the year's solution repo (default: as runs find it, else ~/adventofcode-YEAR; created if missing); for a year other than the profile repo's it is saved as [years.YEAR] repo")
+			fs.StringVar(&o.defaultYear, "default-year", "", "YEAR|current: the default event year in the profile (current: the current or upcoming event); -year only picks which year's repo setup works on")
 			fs.StringVar(&o.level, "level", "", "handholding: managed (scaffolded days), assisted (your commands), byo (existing aoc.toml or Makefile)")
 			fs.StringVar(&o.lang, "lang", "", "managed: template language, go or node")
 			fs.StringVar(&o.layout, "layout", "", "managed: day directory pattern (default d{dd})")
@@ -185,7 +186,7 @@ type setupOpts struct {
 	contact, repo, level, lang, layout string
 	github, readme, earlyCode          string
 	notifyUnlock, outputCap, buildTags string
-	shared, carryShared                string
+	shared, carryShared, defaultYear   string
 	executor, build, run, test         string
 	cookieFile                         string
 	store, agentKey                    string
@@ -248,7 +249,7 @@ func setup(c *Ctx, o setupOpts) error {
 	}
 	// Flags set fields first, in field order (the level decides what the
 	// repo has to look like).
-	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "build_tags": o.buildTags, "shared": o.shared, "carry_shared": o.carryShared, "contact": o.contact, "level": o.level, "repo": o.repo, "lang": o.lang,
+	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "build_tags": o.buildTags, "shared": o.shared, "carry_shared": o.carryShared, "contact": o.contact, "default_year": o.defaultYear, "level": o.level, "repo": o.repo, "lang": o.lang,
 		"executor": o.executor, "build": o.build, "run": o.run, "test": o.test, "store": o.store, "agent_key": o.agentKey}
 	for _, f := range Fields() {
 		if v := flags[f.Key]; v != "" {
@@ -278,6 +279,12 @@ func setup(c *Ctx, o setupOpts) error {
 		}
 	}
 
+	// The year and the repo every repo question and edit applies to (the
+	// terminal UI and the line-by-line questions put it in their title).
+	interactive := !o.yes && (c.TUI != nil || c.Ask != nil)
+	if !interactive {
+		c.Printf("setup: %s\n", d.Target())
+	}
 	switch {
 	case !o.yes && c.TUI != nil:
 		t, done, err := c.TUI()
@@ -336,7 +343,7 @@ func plainQuestions(c *Ctx, d *Draft) error {
 	if c.TUI != nil {
 		st = tui.NewStyle(c.Getenv)
 	}
-	c.Printf("%s\n\n", st.Bold(title(d)))
+	c.Printf("%s\n%s\n\n", st.Bold(title(d)), st.Dim(d.Target()))
 	all := Fields()
 	for i := 0; i < len(all); i++ {
 		f := all[i]

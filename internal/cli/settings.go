@@ -142,9 +142,80 @@ func serviceInstalled(c *Ctx) bool {
 	return err == nil
 }
 
+// cfg is the config with the draft's profile.
+func (d *Draft) cfg() config.Config {
+	cfg := d.a.Config
+	cfg.Profile = d.P
+	return cfg
+}
+
+// repoAbs is the repo setup works on: the draft year's, resolved the way
+// runs resolve it (config.RepoFor).
 func (d *Draft) repoAbs() string {
-	abs, _ := filepath.Abs(d.a.Config.RepoDir(d.P.Repo, d.c.home()))
+	abs, _ := filepath.Abs(d.cfg().RepoFor(d.Year, "", d.c.home()))
 	return abs
+}
+
+// RepoSetting is the year's repo as the profile says it: its [years.YYYY]
+// repo, the profile repo when it is that year's, else the name RepoFor
+// gives (~ for the home directory); the default for a first run.
+func (d *Draft) RepoSetting() string {
+	if y, ok := d.P.Years[strconv.Itoa(d.Year)]; ok && y.Repo != "" {
+		return y.Repo
+	}
+	if d.P.Repo == "" {
+		return fmt.Sprintf("~/adventofcode-%d", d.Year)
+	}
+	if r := d.cfg().RepoFor(d.Year, "", d.c.home()); filepath.Clean(r) != filepath.Clean(d.cfg().RepoDir("", d.c.home())) {
+		return tildeHome(r, d.c.home())
+	}
+	return d.P.Repo
+}
+
+// RepoWhere says where the year's repo comes from.
+func (d *Draft) RepoWhere() string {
+	switch y, ok := d.P.Years[strconv.Itoa(d.Year)]; {
+	case ok && y.Repo != "":
+		return fmt.Sprintf("[years.%d] repo", d.Year)
+	case d.P.Repo == "":
+		return "new"
+	case filepath.Clean(d.cfg().RepoFor(d.Year, "", d.c.home())) == filepath.Clean(d.cfg().RepoDir("", d.c.home())):
+		return "the profile repo"
+	}
+	return "named after the year, next to the profile repo"
+}
+
+// Target is what setup works on, shown before anything is asked.
+func (d *Draft) Target() string {
+	repo := tildeHome(d.repoAbs(), d.c.home())
+	if d.RepoWhere() == "new" {
+		repo = d.RepoSetting()
+	}
+	return fmt.Sprintf("%d's repo %s (%s); default year %s", d.Year, repo, d.RepoWhere(), defaultYearShown(d))
+}
+
+func tildeHome(p, home string) string {
+	if home != "" && home != "/" {
+		if rel, err := filepath.Rel(home, p); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return filepath.Join("~", rel)
+		}
+	}
+	return p
+}
+
+// currentYear is the current or upcoming event year (what default year 0
+// means).
+func (d *Draft) currentYear() int {
+	cfg := d.a.Config
+	cfg.Profile.Year = 0
+	return cfg.DefaultYear(d.a.Clock.Now())
+}
+
+func defaultYearShown(d *Draft) string {
+	if d.P.Year == 0 {
+		return fmt.Sprintf("current (%d)", d.currentYear())
+	}
+	return strconv.Itoa(d.P.Year)
 }
 
 func (d *Draft) agentSocket() string {
@@ -209,6 +280,23 @@ func Fields() []Field {
 			},
 		},
 		{
+			Key: "default_year", Section: "You", Title: "Default year", Kind: KindText,
+			Help: "The event year commands and the dashboard use without -year: a year, or current for the current or upcoming event (it moves on each November). " +
+				"aoc setup -year YEAR only picks which year's repo setup works on; this is the one setting that changes the default.",
+			Get: func(d *Draft) string {
+				return map[bool]string{true: "current", false: strconv.Itoa(d.P.Year)}[d.P.Year == 0]
+			},
+			Display: defaultYearShown,
+			Set: func(d *Draft, v string) error {
+				y, err := parseDefaultYear(v, d.currentYear())
+				if err != nil {
+					return err
+				}
+				d.P.Year = y
+				return nil
+			},
+		},
+		{
 			Key: "level", CLIOnly: true, Section: "Solutions", Title: "Handholding", Kind: KindChoice, First: true,
 			Help: "How much aoc does in your solution repo.",
 			Options: func(*Draft) []tui.Option {
@@ -229,10 +317,8 @@ func Fields() []Field {
 		},
 		{
 			Key: "repo", CLIOnly: true, Section: "Solutions", Title: "Solution repo", Kind: KindText, First: true,
-			Help: "The directory with your code (created if missing). Only code goes there: inputs and puzzle text stay in aoc's data directory.",
-			Get: func(d *Draft) string {
-				return orStr(d.P.Repo, fmt.Sprintf("~/adventofcode-%d", d.Year))
-			},
+			Help: "The directory with this year's code (created if missing); one repo per year, so another year's is set with aoc setup -year YEAR and saved as its [years.YEAR] repo. Only code goes there: inputs and puzzle text stay in aoc's data directory.",
+			Get:  func(d *Draft) string { return d.RepoSetting() },
 			Status: func(d *Draft) string {
 				abs := d.repoAbs()
 				if c, err := contract.Load(abs); err == nil {
@@ -247,7 +333,9 @@ func Fields() []Field {
 				if err := required("a directory")(v); err != nil {
 					return err
 				}
-				d.P.Repo = strings.TrimSpace(v)
+				cfg := d.cfg()
+				cfg.SetRepoFor(d.Year, strings.TrimSpace(v), d.c.home(), d.a.Clock.Now())
+				d.P = cfg.Profile
 				if d.P.Level == config.LevelBYO {
 					if _, err := contract.Find(d.repoAbs()); err != nil {
 						return fmt.Errorf("byo needs an aoc.toml or a Makefile in %s", d.repoAbs())
@@ -266,10 +354,11 @@ func Fields() []Field {
 				return ""
 			},
 			Says: func(d *Draft) string {
-				if d.repoAbs() == d.P.Repo {
-					return ""
+				w := fmt.Sprintf("%d, %s", d.Year, d.RepoWhere())
+				if d.repoAbs() == d.RepoSetting() {
+					return w
 				}
-				return d.repoAbs()
+				return w + ": " + d.repoAbs()
 			},
 		},
 		{
@@ -760,6 +849,20 @@ func (d *Draft) applyShared(repo, lang string, fresh bool, ok, warn func(string,
 	}
 }
 
+// parseDefaultYear reads a default year: current (or 0) is 0, the current
+// or upcoming event; else an event year up to that one.
+func parseDefaultYear(v string, current int) (int, error) {
+	v = strings.TrimSpace(v)
+	if v == "current" || v == "0" {
+		return 0, nil
+	}
+	y, err := strconv.Atoi(v)
+	if err != nil || y < 2015 || y > current {
+		return 0, fmt.Errorf("an event year, 2015 to %d, or current", current)
+	}
+	return y, nil
+}
+
 func orStr(v, def string) string {
 	if v == "" {
 		return def
@@ -917,10 +1020,9 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 		ok("cookie re-encrypted for the new agent key")
 	}
 
-	if d.c.YearFlag() != 0 {
-		p.Year = d.Year
-	}
+	// -year only picks the repo; the default year is its own setting.
 	before := a.Config.Profile
+	beforeRepo, _ := filepath.Abs(a.Config.RepoFor(d.Year, "", d.c.home()))
 	if err := a.Config.WriteProfile(p); err != nil {
 		return out, err
 	}
@@ -928,7 +1030,7 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 	a.Secrets = newSecrets
 	ok("settings written to %s", a.Config.ProfilePath())
 
-	if (d.FirstRun || before.Repo != p.Repo) && !d.InDaemon {
+	if (d.FirstRun || beforeRepo != repo) && !d.InDaemon {
 		day := d.Day
 		if day == 0 {
 			day = latestUnlocked(a, d.Year)

@@ -102,15 +102,15 @@ func TestSetupSettingsList(t *testing.T) {
 	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-repo", repo, "-lang", "go"); code != 0 {
 		t.Fatal(e)
 	}
-	// Language is the fourth row: change it to node and save; then change
+	// Language is the fifth row: change it to node and save; then change
 	// the contact, quit, and discard that.
 	term := tui.NewFake()
-	term.Press(tui.KeyDown, tui.KeyDown, tui.KeyDown, tui.KeyEnter). // Language
-										Press(tui.KeyDown, tui.KeyEnter). // node
-										Type("s").Type(" ").              // save, results
-										Press(tui.KeyUp, tui.KeyUp, tui.KeyUp, tui.KeyEnter, tui.KeyCtrlU).Type("other@example.invalid").Press(tui.KeyEnter).
-										Type("q").                                    // unsaved: asks
-										Press(tui.KeyDown, tui.KeyDown, tui.KeyEnter) // discard
+	term.Press(tui.KeyDown, tui.KeyDown, tui.KeyDown, tui.KeyDown, tui.KeyEnter). // Language
+											Press(tui.KeyDown, tui.KeyEnter). // node
+											Type("s").Type(" ").              // save, results
+											Press(tui.KeyUp, tui.KeyUp, tui.KeyUp, tui.KeyUp, tui.KeyEnter, tui.KeyCtrlU).Type("other@example.invalid").Press(tui.KeyEnter).
+											Type("q").                                    // unsaved: asks
+											Press(tui.KeyDown, tui.KeyDown, tui.KeyEnter) // discard
 	out, e, code := h.runTUI(term, "setup")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s\n%s", code, out, e, term.Last())

@@ -51,6 +51,23 @@ repo, scheduled benchmarks, code before unlock and start-at-login. Those stay `a
 minutes before each day's unlock (off by default).
 
 Every question is also a flag: `aoc setup -h`. Use `-yes` for no questions.
+
+Setup works on one year's repo, and says which (the year, the repo and where
+that repo comes from) before it asks or changes anything: the default year's,
+or with `-year YEAR` that year's, found the way runs find it (see "One repo per
+year" below). The repo questions and edits (`-build-tags`, `-shared`, the
+templates, `git init`, the copy of last year's shared code) apply to that repo
+only. `-year` never changes the default year; `-default-year YEAR` does, and
+`-default-year current` puts it back to the current or upcoming event (the
+"Default year" setting, also in the dashboard). `-repo DIR` with `-year` is
+saved as that year's `[years.YEAR] repo`, unless the year is the profile
+repo's own, which sets the profile `repo`:
+
+```sh
+aoc setup -year 2015 -build-tags yes     # 2015's repo; the default year stays
+aoc setup -year 2015 -repo ~/old/aoc15   # writes [years.2015] repo
+aoc setup -default-year current          # the default year follows the event again
+```
 Without a terminal (a pipe), or with `AOC_PLAIN=1`, setup asks the same
 questions line by line. `NO_COLOR` turns colours off.
 
@@ -247,8 +264,11 @@ that, the overview says why there is no rank.
 One repo per year. The profile's `repo` is its own year's (the year in its
 name, e.g. `adventofcode-2026`); another year's repo sits next to it, named
 after that year (`adventofcode-2015`), unless `[years.2015] repo = "…"` says
-otherwise. Every command with `-year` uses that year's repo, and so does the
-dashboard for the year shown.
+otherwise. Every command with `-year` uses that year's repo, `aoc setup -year`
+included (`aoc setup -year 2015 -repo DIR` writes `[years.2015] repo`), and
+so does the dashboard for the year shown. Which year is the default is a
+setting of its own (`year` in the profile, `aoc setup -default-year`), never
+changed by `-year`.
 
 ```sh
 aoc new -year 2015 1     # the first day of a year also creates its repo (git init)

@@ -20,7 +20,14 @@ func setupScreens(c *Ctx, d *Draft, t tui.Terminal, st tui.Style) error {
 	return settingsList(c, d, t, st)
 }
 
-func title(d *Draft) string { return fmt.Sprintf("aoc setup · Advent of Code %d", d.Year) }
+// title names the year and the repo setup works on, on every screen.
+func title(d *Draft) string {
+	repo := tildeHome(d.repoAbs(), d.c.home())
+	if d.RepoWhere() == "new" {
+		repo = d.RepoSetting()
+	}
+	return fmt.Sprintf("aoc setup · %d · %s", d.Year, repo)
+}
 
 // doneLine shows an answered field: ✓ Title  value  (what it does).
 func doneLine(st tui.Style, d *Draft, f Field) string {

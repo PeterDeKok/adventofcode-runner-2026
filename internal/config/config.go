@@ -319,8 +319,6 @@ func (c Config) DefaultYear(now time.Time) int {
 	return now.Year() - 1
 }
 
-// RepoDir returns the solution repo to use: explicit, else the profile's,
-// else the current directory.
 // RepoFor is the solution repo for a year: one repo per year. An explicit
 // repo wins, then [years.YYYY] repo, then the profile repo when it is that
 // year's (its name holds the year, else the profile year, else it serves
@@ -338,17 +336,63 @@ func (c Config) RepoFor(year int, explicit, home string) string {
 		return base
 	}
 	name := filepath.Base(filepath.Clean(base))
-	own := c.Profile.Year
-	if m := yearInName.FindString(name); m != "" {
-		own, _ = strconv.Atoi(m)
-	}
-	switch {
+	switch own := c.RepoYear(); {
 	case own == 0 || own == year:
 		return base
 	case yearInName.MatchString(name):
 		return filepath.Join(filepath.Dir(base), yearInName.ReplaceAllLiteralString(name, strconv.Itoa(year)))
 	}
 	return filepath.Join(filepath.Dir(base), name+"-"+strconv.Itoa(year))
+}
+
+// RepoYear is the year whose repo the profile repo is: the year in its name,
+// else the profile year; 0 when it has neither (it then serves every year
+// without a [years.YYYY] repo).
+func (c Config) RepoYear() int {
+	if c.Profile.Repo == "" {
+		return 0
+	}
+	if m := yearInName.FindString(filepath.Base(filepath.Clean(c.Profile.Repo))); m != "" {
+		y, _ := strconv.Atoi(m)
+		return y
+	}
+	return c.Profile.Year
+}
+
+// SetRepoFor records repo as the year's solution repo in the profile, the
+// other way round from RepoFor: a [years.YYYY] repo is replaced; the
+// profile repo is set when there is none yet, or when it is that year's
+// (RepoYear, else the default year at now); any other year gets a
+// [years.YYYY] repo, so the profile repo and every other year's stay as
+// they are. A repo RepoFor already resolves to is not written.
+func (c *Config) SetRepoFor(year int, repo, home string, now time.Time) {
+	key := strconv.Itoa(year)
+	yc, has := c.Profile.Years[key]
+	switch {
+	case has && yc.Repo != "":
+	case c.Profile.Repo == "":
+		c.Profile.Repo = repo
+		return
+	case filepath.Clean(c.RepoDir(repo, home)) == filepath.Clean(c.RepoFor(year, "", home)):
+		return
+	case orInt(c.RepoYear(), c.DefaultYear(now)) == year:
+		c.Profile.Repo = repo
+		return
+	}
+	years := make(map[string]YearConfig, len(c.Profile.Years)+1)
+	for k, v := range c.Profile.Years {
+		years[k] = v
+	}
+	yc.Repo = repo
+	years[key] = yc
+	c.Profile.Years = years
+}
+
+func orInt(v, def int) int {
+	if v == 0 {
+		return def
+	}
+	return v
 }
 
 // yearInName finds an event year in a repo's name.
