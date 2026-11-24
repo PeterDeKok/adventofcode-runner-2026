@@ -146,8 +146,9 @@ type Session struct {
 	set       Settings
 	st        Status
 	subs      map[chan Event]struct{}
-	sums      map[string]string // code files' content hashes at the last save
-	scope     func(rel string) bool
+	sums      map[string]string  // code files' content hashes at the last save
+	c         *contract.Contract // the day's code: repofiles.DayScope
+	day       int
 	kick      chan struct{}
 	stopOnce  sync.Once
 	cancel    context.CancelFunc
@@ -155,31 +156,14 @@ type Session struct {
 	stoppedBy string
 }
 
-// Watched is what a day's watcher looks at: the day's directory and its
-// solutions' directories, and the repo's contract and module files.
+// Watched is what a day's watcher looks at: the whole repo, except what
+// the day's code hash leaves out (repofiles.WatchSkip: other days'
+// directories, ignored build output; and hidden directories, such as .git
+// and editor state). Which saves count is decided by the same hash's scope
+// (repofiles.DayScope), so a save that changes the hash is a save the
+// watcher sees: shared code anywhere outside other days' directories too.
 func Watched(c *contract.Contract, day int) Spec {
-	spec := Spec{Root: c.Dir, Files: []string{"aoc.toml", "Makefile", "go.mod", "package.json"}}
-	seen := map[string]bool{}
-	add := func(d string) {
-		d = filepath.ToSlash(filepath.Clean(d))
-		if d == "." || seen[d] {
-			return
-		}
-		for s := range seen { // a solution inside the day directory is covered
-			if strings.HasPrefix(d, s+"/") {
-				return
-			}
-		}
-		seen[d] = true
-		spec.Dirs = append(spec.Dirs, d)
-	}
-	add(c.DayDir(day))
-	if sols, err := c.Solutions(day); err == nil {
-		for _, s := range sols {
-			add(c.SolutionDir(day, s))
-		}
-	}
-	return spec
+	return Spec{Root: c.Dir, Dirs: []string{""}, Skip: repofiles.WatchSkip(c, day)}
 }
 
 // Start begins watching the settings' repo and day. It checks the code at
@@ -193,8 +177,8 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 		return nil, err
 	}
 	spec := Watched(c, set.Day)
-	if st, err := os.Stat(filepath.Join(c.Dir, filepath.FromSlash(spec.Dirs[0]))); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("%w: %s does not exist (aoc new %d)", ErrNoCode, spec.Dirs[0], set.Day)
+	if dd := c.DayDir(set.Day); !isDir(filepath.Join(c.Dir, filepath.FromSlash(dd))) {
+		return nil, fmt.Errorf("%w: %s does not exist (aoc new %d)", ErrNoCode, dd, set.Day)
 	}
 	if o.Debounce <= 0 {
 		o.Debounce = DefaultDebounce
@@ -215,7 +199,7 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 	s := &Session{
 		cycle: cycle, now: o.Now, root: c.Dir, turn: o.Turn, baseline: o.Baseline, set: set, subs: map[chan Event]struct{}{},
 		kick: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
-		scope: inSpec(spec),
+		c: c, day: set.Day,
 	}
 	s.st = Status{Settings: set, State: StateIdle, Started: o.Now().UTC(), How: how, IdleNS: int64(o.Idle)}
 	s.sums = s.codeSums(nil)
@@ -257,29 +241,19 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 	return s, nil
 }
 
-// inSpec reports whether a relative path is inside what spec watches.
-func inSpec(spec Spec) func(string) bool {
-	return func(rel string) bool {
-		for _, f := range spec.Files {
-			if rel == f {
-				return true
-			}
-		}
-		for _, d := range spec.Dirs {
-			if strings.HasPrefix(rel, d+"/") {
-				return true
-			}
-		}
-		return false
-	}
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }
 
-// codeSums hashes the watched code files (all of them when paths is nil).
+// codeSums hashes the day's code files (all of them when only is nil): the
+// files its code hash covers (repofiles.DayScope), so the watcher and the
+// hash agree on what the day's code is.
 func (s *Session) codeSums(only map[string]bool) map[string]string {
 	files, _ := repofiles.List(s.root)
 	out := map[string]string{}
-	for _, f := range files {
-		if s.scope(f) && (only == nil || only[f]) {
+	for _, f := range repofiles.DayScope(s.c, s.day, files) {
+		if only == nil || only[f] {
 			if sum := repofiles.FileSum(filepath.Join(s.root, filepath.FromSlash(f))); sum != "" {
 				out[f] = sum
 			}

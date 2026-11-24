@@ -436,9 +436,11 @@ debug and drawing code costs nothing when it is not wanted:
 
 `aoc run 3 -watch [-p P] [-s NAME] [-samples] [-mode M]` (or `w` on the dashboard, or
 its runs section's `[watch: off]` toggle) runs the part's samples, then your input
-when they pass, every time you save the day's code: the day's directory
-and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
-`go.mod` and `package.json`.
+when they pass, every time you save the day's code. The day's code is what
+its hash covers (below): every file of the repo except other days'
+directories and the top-level Markdown, so shared code (helpers, the
+module files, `aoc.toml`) counts wherever it lives. Ignored build output
+and hidden directories are not watched.
 
 - **Only code that changed since it was last checked:** turning watch on,
   and every save, compares the day's code (its hash, as runs record it)

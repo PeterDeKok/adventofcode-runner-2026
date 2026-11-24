@@ -15,8 +15,10 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 )
@@ -65,24 +67,11 @@ const MaxDays = 25
 // days' directories and the repo's top-level Markdown (the README, whose
 // stats table aoc rewrites after benchmarks and submits). Shared code and the
 // module files stay in, because a change there changes what the day's
-// solutions do.
+// solutions do. It is the one definition of "this day's code": the hash runs
+// record, and what the watcher looks at (WatchSkip).
 func DayScope(c *contract.Contract, day int, files []string) []string {
-	mine := map[string]bool{}
-	dirs := []string{filepath.ToSlash(c.DayDir(day))}
-	if sols, err := c.Solutions(day); err == nil {
-		for _, s := range sols {
-			dirs = append(dirs, filepath.ToSlash(c.SolutionDir(day, s)))
-		}
-	}
-	for _, d := range dirs {
-		mine[d] = true
-	}
-	var other []string
-	for d := 1; d <= MaxDays; d++ {
-		if dd := filepath.ToSlash(c.DayDir(d)); d != day && !mine[dd] {
-			other = append(other, dd)
-		}
-	}
+	dirs := DayDirs(c, day)
+	other := otherDays(c, day, dirs)
 	var out []string
 	for _, f := range files {
 		if !strings.Contains(f, "/") && strings.EqualFold(path.Ext(f), ".md") {
@@ -94,6 +83,79 @@ func DayScope(c *contract.Contract, day int, files []string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// DayDirs are the day's own directories, relative and slash-separated: its
+// directory, then its solutions' that are not inside it.
+func DayDirs(c *contract.Contract, day int) []string {
+	out := []string{filepath.ToSlash(filepath.Clean(c.DayDir(day)))}
+	if sols, err := c.Solutions(day); err == nil {
+		for _, s := range sols {
+			d := filepath.ToSlash(filepath.Clean(c.SolutionDir(day, s)))
+			if d != "." && !slices.Contains(out, d) && !under(d, out) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// otherDays are the other days' directories that are not one of the day's
+// own (mine).
+func otherDays(c *contract.Contract, day int, mine []string) []string {
+	var other []string
+	for d := 1; d <= MaxDays; d++ {
+		if dd := filepath.ToSlash(c.DayDir(d)); d != day && !slices.Contains(mine, dd) {
+			other = append(other, dd)
+		}
+	}
+	return other
+}
+
+// WatchSkip says which directories hold nothing of the day's code
+// (DayScope), so a watcher need not look inside them: other days'
+// directories (unless one of the day's own is inside), and directories git
+// ignores (build output). Directories with code are known from List at the
+// start; any other one, such as a directory created later, is asked of git
+// once. rel is relative and slash-separated.
+func WatchSkip(c *contract.Contract, day int) func(rel string) bool {
+	mine := DayDirs(c, day)
+	other := otherDays(c, day, mine)
+	live := map[string]bool{}
+	if files, err := List(c.Dir); err == nil {
+		for _, f := range files {
+			for d := path.Dir(f); d != "." && !live[d]; d = path.Dir(d) {
+				live[d] = true
+			}
+		}
+	}
+	var mu sync.Mutex
+	ignored := map[string]bool{}
+	return func(rel string) bool {
+		if rel == "" || rel == "." {
+			return false
+		}
+		// The day's own directories, and any directory that holds one.
+		holdsMine := slices.Contains(mine, rel) || under(rel, mine)
+		for _, m := range mine {
+			holdsMine = holdsMine || strings.HasPrefix(m, rel+"/")
+		}
+		if !holdsMine && (slices.Contains(other, rel) || under(rel, other)) {
+			return true
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if live[rel] {
+			return false
+		}
+		ig, ok := ignored[rel]
+		if !ok {
+			// Exit 0: ignored; 1: not; anything else (no git): not.
+			ig = exec.Command("git", "-C", c.Dir, "check-ignore", "-q", "--", rel+"/").Run() == nil
+			ignored[rel] = ig
+		}
+		return ig
+	}
 }
 
 func under(f string, dirs []string) bool {
@@ -229,12 +291,7 @@ func TemplateDayHash(c *contract.Contract, day int, files map[string][]byte) str
 	if err != nil {
 		return ""
 	}
-	dirs := []string{filepath.ToSlash(c.DayDir(day))}
-	if sols, err := c.Solutions(day); err == nil {
-		for _, s := range sols {
-			dirs = append(dirs, filepath.ToSlash(c.SolutionDir(day, s)))
-		}
-	}
+	dirs := DayDirs(c, day)
 	var rest []string
 	for _, f := range DayScope(c, day, all) {
 		if !under(f, dirs) {

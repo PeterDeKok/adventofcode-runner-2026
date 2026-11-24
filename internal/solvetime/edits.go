@@ -215,7 +215,7 @@ func (e *Edits) scan(base map[int]string) (sc editScan, ok bool) {
 	sc.spec.Root = c.Dir
 	sc.dirs = map[int][]string{}
 	for _, d := range waiting {
-		dirs := watch.Watched(c, d).Dirs
+		dirs := repofiles.DayDirs(c, d)
 		sc.dirs[d] = dirs
 		exists := false
 		for _, dir := range dirs {
@@ -309,7 +309,7 @@ func dayHashes(c *contract.Contract, day int) (own, full string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	dirs := watch.Watched(c, day).Dirs
+	dirs := repofiles.DayDirs(c, day)
 	var mine, scope []string
 	for _, f := range repofiles.DayScope(c, day, files) {
 		if !under(f, dirs) {

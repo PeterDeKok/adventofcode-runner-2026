@@ -10,18 +10,22 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
 // Spec is what to watch, relative to Root: directories with everything
-// below them, and single files directly in Root (the contract and module
-// files; the rest of Root, such as build output, is never watched).
+// below them ("" is Root itself), and single files directly in Root.
 type Spec struct {
 	Root  string
 	Dirs  []string
 	Files []string
+	// Skip, if set, names directories below Dirs not to watch, nor
+	// anything under them (relative, slash-separated): a day's watcher
+	// skips other days and ignored build output (repofiles.WatchSkip).
+	Skip func(rel string) bool
 }
 
 // Overflow is sent instead of a path when changes were lost (the kernel's
@@ -52,16 +56,24 @@ func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules"
 }
 
-// walkDirs calls fn for every directory at or below the spec's directories
-// (relative, slash-separated), skipping the ones skipDir names.
-func walkDirs(root string, rel string, fn func(rel string)) {
-	filepath.WalkDir(filepath.Join(root, filepath.FromSlash(rel)), func(p string, d fs.DirEntry, err error) error {
+// skips reports whether a directory below a watched one is left out: by
+// name (skipDir), or by the spec's Skip.
+func (s Spec) skips(rel string) bool {
+	return skipDir(path.Base(rel)) || (s.Skip != nil && s.Skip(rel))
+}
+
+// walkDirs calls fn for every directory at or below rel ("" is the root;
+// relative, slash-separated), skipping the ones the spec leaves out.
+func walkDirs(spec Spec, rel string, fn func(rel string)) {
+	filepath.WalkDir(filepath.Join(spec.Root, filepath.FromSlash(rel)), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		r, _ := filepath.Rel(root, p)
-		r = filepath.ToSlash(r)
-		if r != rel && skipDir(d.Name()) {
+		r, _ := filepath.Rel(spec.Root, p)
+		if r = filepath.ToSlash(r); r == "." {
+			r = ""
+		}
+		if r != rel && spec.skips(r) {
 			return filepath.SkipDir
 		}
 		fn(r)
@@ -88,11 +100,11 @@ func snapshot(spec Spec) map[string]fileState {
 		add(f)
 	}
 	for _, d := range spec.Dirs {
-		walkDirs(spec.Root, d, func(dir string) {
+		walkDirs(spec, d, func(dir string) {
 			ents, _ := os.ReadDir(filepath.Join(spec.Root, filepath.FromSlash(dir)))
 			for _, e := range ents {
 				if !e.IsDir() {
-					add(dir + "/" + e.Name())
+					add(path.Join(dir, e.Name()))
 				}
 			}
 		})

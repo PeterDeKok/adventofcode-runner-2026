@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -22,18 +23,19 @@ func inotifyWatch(ctx context.Context, spec Spec) (<-chan string, error) {
 	if err != nil {
 		return nil, errNoInotify
 	}
-	w := &inotify{fd: fd, root: spec.Root, dirs: map[int32]string{}, files: map[string]bool{}}
+	w := &inotify{fd: fd, spec: spec, root: spec.Root, dirs: map[int32]string{}, files: map[string]bool{}}
 	for _, f := range spec.Files {
 		w.files[f] = true
 	}
-	if len(spec.Files) > 0 {
+	w.rootAll = slices.Contains(spec.Dirs, "")
+	if len(spec.Files) > 0 && !w.rootAll {
 		if err := w.add(""); err != nil {
 			unix.Close(fd)
 			return nil, err
 		}
 	}
 	for _, d := range spec.Dirs {
-		walkDirs(spec.Root, d, func(rel string) { w.add(rel) })
+		walkDirs(spec, d, func(rel string) { w.add(rel) })
 	}
 	ch := make(chan string, 64)
 	go w.loop(ctx, ch)
@@ -41,10 +43,13 @@ func inotifyWatch(ctx context.Context, spec Spec) (<-chan string, error) {
 }
 
 type inotify struct {
-	fd    int
-	root  string
-	dirs  map[int32]string // watch descriptor → directory, relative ("" is the root)
-	files map[string]bool  // root files to report
+	fd   int
+	spec Spec
+	// rootAll: the root is watched whole, not only for its named files.
+	rootAll bool
+	root    string
+	dirs    map[int32]string // watch descriptor → directory, relative ("" is the root)
+	files   map[string]bool  // root files to report
 }
 
 func (w *inotify) add(rel string) error {
@@ -102,16 +107,16 @@ func (w *inotify) loop(ctx context.Context, ch chan<- string) {
 				continue // an event on the directory itself
 			}
 			rel := path.Join(dir, name)
-			if dir == "" {
+			if dir == "" && !w.rootAll {
 				if ev.Mask&unix.IN_ISDIR != 0 || !w.files[name] {
 					continue // the root: only its named files
 				}
 			} else if ev.Mask&unix.IN_ISDIR != 0 {
-				if ev.Mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 && !skipDir(name) {
+				if ev.Mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 && !w.spec.skips(rel) {
 					// A new directory: watch it and everything below, and
 					// report what is already in it (written before the
 					// watch existed).
-					walkDirs(w.root, rel, func(sub string) {
+					walkDirs(w.spec, rel, func(sub string) {
 						w.add(sub)
 						ents, _ := os.ReadDir(filepath.Join(w.root, filepath.FromSlash(sub)))
 						for _, e := range ents {
