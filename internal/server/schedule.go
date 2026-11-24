@@ -60,13 +60,14 @@ type scheduler struct {
 	jobs    []Job
 	last    map[string]time.Time
 	running map[string]bool
+	again   map[string]bool // asked to run while running: runs once more after
 	errs    map[string]string
 	kick    chan struct{}
 }
 
 func newScheduler(dataDir string, clk clock.Clock) *scheduler {
 	s := &scheduler{path: filepath.Join(dataDir, "daemon", "schedule.json"), clock: clk,
-		last: map[string]time.Time{}, running: map[string]bool{}, errs: map[string]string{}, kick: make(chan struct{}, 1)}
+		last: map[string]time.Time{}, running: map[string]bool{}, again: map[string]bool{}, errs: map[string]string{}, kick: make(chan struct{}, 1)}
 	if b, err := os.ReadFile(s.path); err == nil {
 		var f scheduleFile
 		if json.Unmarshal(b, &f) == nil && f.Schema == scheduleSchema && f.Last != nil {
@@ -90,8 +91,10 @@ func (s *scheduler) Now() {
 	}
 }
 
-// RunNow runs a job immediately (unless it is running) regardless of its
-// interval.
+// RunNow runs a job immediately regardless of its interval. A job that is
+// running runs once more when it ends: what it was asked for may have come
+// too late for the run in progress (a benchmark queued just as the worker
+// found the queue empty).
 func (s *scheduler) RunNow(ctx context.Context, name string) bool {
 	s.mu.Lock()
 	var job *Job
@@ -100,7 +103,12 @@ func (s *scheduler) RunNow(ctx context.Context, name string) bool {
 			job = &s.jobs[i]
 		}
 	}
-	if job == nil || s.running[name] {
+	if job == nil {
+		s.mu.Unlock()
+		return false
+	}
+	if s.running[name] {
+		s.again[name] = true
 		s.mu.Unlock()
 		return false
 	}
@@ -146,6 +154,10 @@ func (s *scheduler) run(ctx context.Context, j Job) {
 	s.running[j.Name] = false
 	if ctx.Err() != nil {
 		return // interrupted: not a run
+	}
+	if s.again[j.Name] {
+		s.again[j.Name], s.running[j.Name] = false, true
+		go s.run(ctx, j)
 	}
 	s.last[j.Name] = s.clock.Now().UTC()
 	s.errs[j.Name] = ""

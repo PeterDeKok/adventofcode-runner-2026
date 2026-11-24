@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/daycode"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
@@ -64,7 +65,10 @@ type Server struct {
 	events    broker
 	team      teamSyncer
 	bench     benchRunner
-	ctx       context.Context // the serve context (nil in tests)
+	// benchEngine builds the worker's engine (nil: App.BenchEngine; tests
+	// substitute the machine).
+	benchEngine func(log io.Writer) *bench.Engine
+	ctx         context.Context // the serve context (nil in tests)
 
 	fetches fetchQueue  // on-demand fetches of days not stored yet
 	origins originCache // repos' origin remotes, for the leaderboard rank

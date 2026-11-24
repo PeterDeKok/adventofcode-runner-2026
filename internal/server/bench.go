@@ -25,6 +25,49 @@ type benchRunner struct {
 	note    string   // e.g. another worker holds the queue
 	log     []string // tail of the worker's log
 	subs    map[chan string]bool
+
+	// While the worker runs: how to stop it (stopBench), closed when it
+	// has stopped, and its benchmark mode (to switch off if it does not).
+	cancel context.CancelCauseFunc
+	done   chan struct{}
+	mode   bench.Mode
+	// prog is where the running job is (nil: between jobs).
+	prog *bench.Progress
+	// events throttles the progress events.
+	events throttle
+}
+
+// benchEventEvery is the least time between two progress events: a
+// benchmark of fast code finishes a round every few milliseconds.
+var benchEventEvery = 500 * time.Millisecond
+
+// throttle calls fire at most once per every; a call inside that time is
+// not lost but deferred to its end (the newest state always goes out).
+type throttle struct {
+	mu      sync.Mutex
+	last    time.Time
+	pending bool
+}
+
+func (t *throttle) do(every time.Duration, fire func()) {
+	t.mu.Lock()
+	now := time.Now()
+	if wait := every - now.Sub(t.last); wait > 0 {
+		if !t.pending {
+			t.pending = true
+			time.AfterFunc(wait, func() {
+				t.mu.Lock()
+				t.pending, t.last = false, time.Now()
+				t.mu.Unlock()
+				fire()
+			})
+		}
+		t.mu.Unlock()
+		return
+	}
+	t.last = now
+	t.mu.Unlock()
+	fire()
 }
 
 // follow returns a channel with every log line from now on, and a function
@@ -126,12 +169,101 @@ func mineJobState(q bench.Queue, year, day int) string {
 	for _, st := range []string{bench.Running, bench.Queued} {
 		js, _ := q.List(st)
 		for _, j := range js {
-			if j.Mine != nil && j.Year == year && len(j.Days) == 1 && j.Days[0] == day {
+			if isMineFor(j, year, day) {
 				return st
 			}
 		}
 	}
 	return ""
+}
+
+// benchStatus is the day view's benchmark of your own code: the one queued
+// or running for the day, else the last one when it failed.
+type benchStatus struct {
+	Job   string `json:"job"`
+	State string `json:"state"` // queued | running | failed
+	Part  int    `json:"part,omitempty"`
+	// Solution is the job's solution ("" main, "all": every one).
+	Solution string `json:"solution,omitempty"`
+	// Queued: its place in line (1: next), and why it waits, when it went
+	// back in the queue; Retry is the worker's next pass.
+	Position int       `json:"position,omitempty"`
+	Deferred string    `json:"deferred,omitempty"`
+	Retry    time.Time `json:"retry,omitzero"`
+	// Running: the phase, rounds done of total, and the median so far.
+	Phase   string `json:"phase,omitempty"`
+	Done    int    `json:"done,omitempty"`
+	Total   int    `json:"total,omitempty"`
+	SoFarNS int64  `json:"so_far_ns,omitempty"`
+	// Failed: why, and when.
+	Error    string    `json:"error,omitempty"`
+	Finished time.Time `json:"finished,omitzero"`
+}
+
+// failedBenchShown is how long a failed benchmark stays in the day view
+// (until then, or until the next one is queued).
+const failedBenchShown = 24 * time.Hour
+
+func isMineFor(j bench.Job, year, day int) bool {
+	return j.Mine != nil && j.Year == year && len(j.Days) == 1 && j.Days[0] == day
+}
+
+// mineJobStatus is the status of the benchmark of your own code for a day
+// (nil: none to show).
+func (s *Server) mineJobStatus(year, day int) *benchStatus {
+	q := s.App.BenchQueue()
+	mk := func(j bench.Job, state string) *benchStatus {
+		st := &benchStatus{Job: j.ID, State: state}
+		if len(j.Mine.Parts) == 1 {
+			st.Part = j.Mine.Parts[0]
+		}
+		if len(j.Mine.Solutions) == 1 {
+			st.Solution = j.Mine.Solutions[0]
+		}
+		return st
+	}
+	running, _ := q.List(bench.Running)
+	for _, j := range running {
+		if isMineFor(j, year, day) {
+			st := mk(j, bench.Running)
+			st.Phase = bench.PhaseStarting
+			s.bench.mu.Lock()
+			if p := s.bench.prog; p != nil && p.Job == j.ID {
+				st.Phase, st.Done, st.Total, st.SoFarNS = p.Phase, p.Done, p.Total, p.SoFarNS
+			}
+			s.bench.mu.Unlock()
+			return st
+		}
+	}
+	queued, _ := q.List(bench.Queued)
+	for i, j := range queued {
+		if isMineFor(j, year, day) {
+			st := mk(j, bench.Queued)
+			st.Position, st.Deferred = i+1, j.Deferred
+			if j.Deferred != "" {
+				for _, js := range s.sched.states() {
+					if js.Name == "bench" && !js.Running {
+						st.Retry = js.NextRun
+					}
+				}
+			}
+			return st
+		}
+	}
+	done, _ := q.List(bench.Done)
+	for i := len(done) - 1; i >= 0; i-- {
+		j := done[i]
+		if !isMineFor(j, year, day) {
+			continue
+		}
+		if j.Error == "" || j.Error == "cancelled" || s.App.Clock.Now().Sub(j.Finished) > failedBenchShown {
+			return nil
+		}
+		st := mk(j, "failed")
+		st.Error, st.Finished = j.Error, j.Finished
+		return st
+	}
+	return nil
 }
 
 // handleBenchJob queues a manual job and starts the worker.
@@ -208,23 +340,48 @@ func (s *Server) StartBenchWorker() {
 	}
 }
 
+// errDaemonRestart is why a restart interrupts the benchmark worker: the
+// job's note in the queue says so.
+var (
+	errDaemonRestart = errors.New("daemon restart")
+	errDaemonStop    = errors.New("daemon stop")
+)
+
 // workBench works the queue until it is empty (the scheduler's "bench" job:
-// one run at a time).
+// one run at a time). stopBench interrupts it.
 func (s *Server) workBench(ctx context.Context) error {
 	if queued, _ := s.App.BenchQueue().List(bench.Queued); len(queued) == 0 {
 		return nil
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	e := s.newBenchEngine(&s.bench)
 	s.bench.mu.Lock()
 	s.bench.running, s.bench.note, s.bench.log = true, "", nil
+	s.bench.cancel, s.bench.done, s.bench.mode, s.bench.prog = cancel, done, e.Mode, nil
 	s.bench.mu.Unlock()
 	defer func() {
+		cancel(nil)
 		s.bench.mu.Lock()
-		s.bench.running = false
+		s.bench.running, s.bench.cancel, s.bench.mode, s.bench.prog = false, nil, nil, nil
 		s.bench.mu.Unlock()
+		close(done) // after Work returned: benchmark mode is off again
 		s.events.publish(`{"kind":"bench","day":0}`)
 	}()
-	e := s.App.BenchEngine(&s.bench)
+	e.OnProgress = func(p bench.Progress) {
+		s.bench.mu.Lock()
+		s.bench.prog = &p
+		s.bench.mu.Unlock()
+		if p.Phase == bench.PhaseStarting {
+			s.events.publish(`{"kind":"bench","day":0}`) // queued -> running: never held back
+			return
+		}
+		s.bench.events.do(benchEventEvery, func() { s.events.publish(`{"kind":"bench","day":0}`) })
+	}
 	err := e.Work(ctx, s.App.BenchQueue(), func(j bench.Job) {
+		s.bench.mu.Lock()
+		s.bench.prog = nil
+		s.bench.mu.Unlock()
 		// Your own benchmark done: the year's README table, when kept.
 		if j.Mine != nil && j.Deferred == "" && s.App.Config.Profile.ReadmeStats {
 			if _, err := s.App.UpdateReadme(j.Year); err != nil {
@@ -240,6 +397,68 @@ func (s *Server) workBench(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// newBenchEngine is the engine the worker uses (tests substitute a
+// machine and mode).
+func (s *Server) newBenchEngine(log io.Writer) *bench.Engine {
+	if s.benchEngine != nil {
+		return s.benchEngine(log)
+	}
+	return s.App.BenchEngine(log)
+}
+
+// stopBench interrupts the benchmark worker, if it runs, and waits up to
+// grace for it: its job goes back in the queue as if never started, and
+// benchmark mode goes off. A worker that does not stop in time (a VM that
+// does not answer) is left to the exec or exit that follows, and its job
+// and benchmark mode are seen to here: the process holds the worker lock,
+// so every running job is that worker's.
+func (s *Server) stopBench(cause error, grace time.Duration) {
+	s.bench.mu.Lock()
+	cancel, done, mode := s.bench.cancel, s.bench.done, s.bench.mode
+	s.bench.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel(cause)
+	select {
+	case <-done:
+		return
+	case <-s.App.Clock.After(grace):
+	}
+	fmt.Fprintf(&s.bench, "the benchmark worker did not stop within %s\n", grace)
+	s.App.BenchQueue().Requeue("interrupted (" + cause.Error() + ")")
+	if mode != nil {
+		ctx, c := context.WithTimeout(context.Background(), 10*time.Second)
+		defer c()
+		if err := mode.Off(ctx); err != nil {
+			fmt.Fprintf(&s.bench, "benchmark mode: %v\n", err)
+		}
+	}
+}
+
+// recoverBench puts back in the queue the jobs a previous daemon left
+// running (it was killed, or restarted by an older version that did not
+// stop its worker). It runs at start, before the worker can.
+func (s *Server) recoverBench() []bench.Job {
+	js, err := s.App.BenchQueue().Recover("interrupted (daemon restart)")
+	if err != nil {
+		return nil // a worker outside this daemon holds the queue: they are its
+	}
+	for _, j := range js {
+		s.App.Log.Info("bench: job put back in the queue", "job", j.ID, "was", "running without a worker")
+	}
+	return js
+}
+
+// runningBench names the job the worker runs ("" none), e.g. "2015 day 1".
+func (s *Server) runningBench() string {
+	js, _ := s.App.BenchQueue().List(bench.Running)
+	if len(js) == 0 {
+		return ""
+	}
+	return js[0].Label()
 }
 
 // waitBench hands a queued job to the worker and relays the worker's log to

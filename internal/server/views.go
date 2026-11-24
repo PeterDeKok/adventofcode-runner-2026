@@ -232,13 +232,16 @@ type dayView struct {
 	Bench       string               `json:"bench,omitempty"` // the team board's solution (pin, else main)
 	// Benchmarks is the history of benchmarks of your own code (newest
 	// version first per solution and part); BenchJob is "queued" or
-	// "running" while one for this day is.
+	// "running" while one for this day is (BenchStatus has the details).
 	Benchmarks []bench.Version `json:"benchmarks"`
 	// Repo is the year's solutions repo; Code says the day has code there
 	// (else the dashboard offers to start it: aoc new).
 	Repo     string `json:"repo"`
 	Code     bool   `json:"code"`
 	BenchJob string `json:"bench_job,omitempty"`
+	// BenchStatus is that benchmark in detail: its place in the queue, its
+	// progress, or why it failed (a failure stays a day, or until the next).
+	BenchStatus *benchStatus `json:"bench_status,omitempty"`
 	// CodeHash is the day's code as it is now (repofiles.DayHash): runs
 	// with the same code field ran this code.
 	CodeHash string `json:"code_hash,omitempty"`
@@ -392,7 +395,9 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		v.Benchmarks = bench.History(rs, 5)
 		benched = bench.Sightings(rs)
 	}
-	v.BenchJob = mineJobState(a.BenchQueue(), year, day)
+	if v.BenchStatus = s.mineJobStatus(year, day); v.BenchStatus != nil && v.BenchStatus.State != "failed" {
+		v.BenchJob = v.BenchStatus.State
+	}
 
 	samples, _ := a.Inputs.Samples(year, day)
 	sort.Slice(samples, func(i, j int) bool { return samples[i].ID < samples[j].ID })

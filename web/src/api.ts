@@ -147,11 +147,19 @@ export interface DayView {
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
+  bench_status?: BenchStatus; // that benchmark in detail, or the last one when it failed
   repo: string; code: boolean; // the year's solutions repo; the day has code there
   auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
   code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
   early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
   start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
+}
+/** The day's benchmark of your own code: queued (place in line, why it waits), running (phase, rounds), or failed. */
+export interface BenchStatus {
+  job: string; state: "queued" | "running" | "failed"; part?: number; solution?: string;
+  position?: number; deferred?: string; retry?: string;
+  phase?: "starting" | "building" | "qualifying" | "warming up" | "measuring"; done?: number; total?: number; so_far_ns?: number;
+  error?: string; finished?: string;
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime {
@@ -410,6 +418,11 @@ export class Api {
   }
   events(onChange: (day: number, kind: string) => void): () => void {
     const es = new EventSource(`/api/events?token=${this.token}`);
+    // Events sent while the connection was down (a daemon restart, a
+    // suspend) are lost: after a reconnect, reload as for a change to all.
+    let lost = false;
+    es.onerror = () => { lost = true; };
+    es.onopen = () => { if (lost) { lost = false; onChange(0, "reconnect"); } };
     es.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data) as { day: number; kind: string };

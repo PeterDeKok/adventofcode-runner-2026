@@ -148,6 +148,14 @@ daemon keeps it in memory only, never hands it out over its API, cannot be
 core-dumped or attached to by your other processes, and on `restart` passes it
 to its own new executable through an inherited descriptor.
 
+A benchmark in progress does not survive a restart or stop: the daemon
+interrupts it first (`restart` says so: `a benchmark is running (2015 day 1);
+it goes back in the queue`), puts the job back in the queue as if it never
+started, and switches benchmark mode off, also when the worker does not stop
+within 10 s. The new daemon runs it again right away. A job a killed daemon
+left running is put back in the queue when the next one starts (`interrupted
+(daemon restart)`).
+
 ### Code before unlock
 
 With `early_code` on (`aoc setup -early-code yes`, managed repos; a change
@@ -701,7 +709,12 @@ The same protocol as team benchmarks: the working tree is copied once (later
 edits change nothing), built in a build VM, then each part and input gets
 1 qualifying run, 2 warmups and 10 measured runs, each in a fresh run VM. `b`
 on a day in the dashboard does the same for the selected part and solution,
-and the day shows the history under its runs.
+and the day shows the history under its runs. While a benchmark of the day
+is queued or runs, its header says where it is, live: `queued · 2nd in
+line`, `building`, `warming up 1/2`, `measuring 3/10 · 1.32 ms so far` (the
+median of the runs so far, when one part on one input is measured), or
+`deferred: <why> · retried 14:45`; a benchmark that failed says why, with
+`[retry]`, for a day or until the next one.
 
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you

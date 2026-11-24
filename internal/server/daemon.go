@@ -212,12 +212,14 @@ type DaemonStatus struct {
 	CookieWhy string     `json:"cookie_why,omitempty"`
 	Dashboard string     `json:"dashboard"`
 	Jobs      []JobState `json:"jobs"`
+	// Bench names the benchmark job in progress ("" none), e.g. "2015 day 1".
+	Bench string `json:"bench,omitempty"`
 }
 
 func (s *Server) daemonStatus() DaemonStatus {
 	st, why, store, _ := s.keeper.snapshot()
 	return DaemonStatus{PID: os.Getpid(), Version: version.String(), Started: s.started, Store: store, Cookie: st, CookieWhy: why,
-		Dashboard: s.DashboardURL, Jobs: s.sched.states()}
+		Dashboard: s.DashboardURL, Jobs: s.sched.states(), Bench: s.runningBench()}
 }
 
 func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.daemonStatus()) }

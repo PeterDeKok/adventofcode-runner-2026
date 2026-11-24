@@ -132,11 +132,14 @@ func init() {
 				Name: "restart", Summary: "restart the daemon in place with this binary (e.g. after make install); the cookie is handed over",
 				Flags: func(fs *flag.FlagSet, c *cli.Ctx) func([]string) error {
 					return func(args []string) error {
-						// The old image keeps answering while it stops its VMs
-						// (up to reExecGrace for a busy one), so "it answers" is
+						// The old image keeps answering while it stops its
+						// benchmark worker and VMs (up to reExecGrace each), so "it answers" is
 						// not "it restarted": wait for a newer start time.
 						var before DaemonStatus
 						cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &before, 5*time.Second)
+						if before.Bench != "" {
+							c.Printf("a benchmark is running (%s); it goes back in the queue\n", before.Bench)
+						}
 						ok, err := cli.DaemonCall(c.Getenv, "POST", "/api/daemon/restart", nil, nil, 5*time.Second)
 						if !ok {
 							return errors.New("the daemon is not running (aoc daemon start)")
@@ -144,7 +147,7 @@ func init() {
 						if err != nil {
 							return err
 						}
-						for deadline := time.Now().Add(reExecGrace + 20*time.Second); time.Now().Before(deadline); {
+						for deadline := time.Now().Add(2*reExecGrace + 20*time.Second); time.Now().Before(deadline); {
 							time.Sleep(200 * time.Millisecond)
 							var st DaemonStatus
 							if ok, err := cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &st, time.Second); ok && err == nil && st.Started.After(before.Started) {
@@ -194,6 +197,9 @@ func printStatus(c *cli.Ctx, st DaemonStatus) {
 	c.Printf("cookie:    %s (store: %s)\n", cookie, st.Store)
 	if st.Dashboard != "" {
 		c.Printf("dashboard: %s\n", st.Dashboard)
+	}
+	if st.Bench != "" {
+		c.Printf("benchmark: %s (running)\n", st.Bench)
 	}
 	for _, j := range st.Jobs {
 		next := "on demand"
@@ -368,6 +374,13 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 
 	s.sched = newScheduler(a.DataDir(), a.Clock)
 	s.addJobs(ctx, year)
+	// Whatever way the daemon ends, its benchmark job goes back in the
+	// queue and benchmark mode goes off; what an ending it did not see
+	// left running is put back now.
+	defer s.stopBench(errDaemonStop, reExecGrace)
+	if len(s.recoverBench()) > 0 {
+		s.sched.RunNow(ctx, "bench")
+	}
 	cli.DaemonKick = func(job string) { s.sched.RunNow(ctx, job) }
 	cli.DaemonBenchWait = s.waitBench
 	go s.sched.loop(ctx, 30*time.Second)
@@ -451,6 +464,9 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 // restart kills them (a run in progress holds its VM until it ends).
 const reExecGrace = 10 * time.Second
 
+// execSelf replaces the process (tests stand in for it).
+var execSelf = syscall.Exec
+
 // reExec restarts the daemon in place with the current executable, handing
 // over the cookie and the dashboard's token.
 func reExec(s *Server, token string) error {
@@ -479,11 +495,14 @@ func reExec(s *Server, token string) error {
 		}
 		args = append(args, os.Args[i])
 	}
+	// The benchmark worker first: its job goes back in the queue (the new
+	// image starts it again) and benchmark mode goes off.
+	s.stopBench(errDaemonRestart, reExecGrace)
 	// No VM may outlive this image: the new one does not know them, so
 	// each would stay a defunct child once it exits (see vm.StopAll).
 	allowVMs := vm.StopAll(s.App.Close, reExecGrace)
 	os.Remove(controlSocket(s.App))
-	err = syscall.Exec(exe, args, env)
+	err = execSelf(exe, args, env)
 	// Only reached when the exec failed; until then keep held the pipe open.
 	allowVMs()
 	if keep != nil {

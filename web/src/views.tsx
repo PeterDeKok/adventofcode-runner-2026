@@ -7,6 +7,7 @@ import { DrawPanel, RunFiles, useDrawings } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, printedLine, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
+import { benchLine } from "./benchstatus";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
@@ -728,14 +729,17 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
   const { view } = props;
   const benchmarks = view.benchmarks ?? []; // a daemon from before benchmarks sends none
   const many = new Set(benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
-  const job = view.bench_job;
+  const line = benchLine(view.bench_status, view.bench_job, Date.now());
+  const busy = !!view.bench_job;
+  const bench = <button className="link-btn" onClick={props.onBench}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
   return (
     <section>
       <div className="sec-head">
         <span>-- benchmarks --</span>
         <span className="keys">
-          {job ? <span className="warn">{job === "running" ? "measuring…" : "queued…"}</span>
-            : <button className="link-btn" onClick={props.onBench}>[bench part {props.part}{props.solution !== "main" ? ` · ${props.solution}` : ""}]</button>} <kbd>b</kbd>
+          {line && <span className={line.tone}>{line.text}</span>}
+          {line && !busy && " · "}
+          {!busy && bench} <kbd>b</kbd>
         </span>
       </div>
       {benchmarks.length === 0 ? (

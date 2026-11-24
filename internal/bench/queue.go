@@ -174,14 +174,43 @@ func (q Queue) Lock() (*Worker, error) {
 	if l == nil {
 		return nil, ErrBusy
 	}
+	q.Requeue("requeued: its worker stopped")
+	return &Worker{q: q, lock: l}, nil
+}
+
+// Requeue puts every running job back in the queue with the note, as if
+// never started, and returns them. Only the holder of the worker lock may
+// call it (Lock, Recover; or a daemon whose own worker did not stop).
+func (q Queue) Requeue(why string) []Job {
 	stale, _ := q.List(Running)
+	var out []Job
 	for _, j := range stale {
-		j.Deferred = "requeued: its worker stopped"
+		j.Deferred, j.Started = why, time.Time{}
 		if err := q.write(Queued, j); err == nil {
 			os.Remove(q.path(Running, j.ID))
+			out = append(out, j)
 		}
 	}
-	return &Worker{q: q, lock: l}, nil
+	return out
+}
+
+// Recover puts jobs that no live worker holds back in the queue with the
+// note: a worker that holds the lock is alive, so with the lock free every
+// running job is an orphan (its worker's process ended). It returns ErrBusy
+// when a worker runs, and the jobs it put back.
+func (q Queue) Recover(why string) ([]Job, error) {
+	if err := os.MkdirAll(q.Root, 0o755); err != nil {
+		return nil, err
+	}
+	l, err := store.TryLockFile(filepath.Join(q.Root, "worker.lock"))
+	if err != nil {
+		return nil, err
+	}
+	if l == nil {
+		return nil, ErrBusy
+	}
+	defer l.Unlock()
+	return q.Requeue(why), nil
 }
 
 // Unlock releases the worker lock.
@@ -268,4 +297,25 @@ func (j Job) String() string {
 		}
 	}
 	return fmt.Sprintf("%s  %-6s %d  %s, %s", j.ID, j.Trigger, j.Year, scope, days)
+}
+
+// Label names what a job measures in a few words: "2015 day 1" for your own
+// code, "2026 days 1,2 (team)" for members' code.
+func (j Job) Label() string {
+	var ds []string
+	for _, d := range j.Days {
+		ds = append(ds, fmt.Sprint(d))
+	}
+	s := fmt.Sprintf("%d all days", j.Year)
+	switch len(ds) {
+	case 0:
+	case 1:
+		s = fmt.Sprintf("%d day %s", j.Year, ds[0])
+	default:
+		s = fmt.Sprintf("%d days %s", j.Year, strings.Join(ds, ","))
+	}
+	if j.Mine == nil {
+		s += " (team)"
+	}
+	return s
 }

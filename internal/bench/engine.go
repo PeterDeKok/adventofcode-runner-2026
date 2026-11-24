@@ -78,6 +78,11 @@ type Engine struct {
 	// LocalRoot is the data dir: results of your own benchmarks go to
 	// bench/mine/ there.
 	LocalRoot string
+	// OnProgress, when set, is told where the running job is: when it
+	// starts, at each phase and after every round of runs.
+	OnProgress func(Progress)
+
+	job string // the job Do runs (for OnProgress)
 }
 
 // ErrDeferred means a scheduled job waits: the benchmark gate failed.
@@ -157,6 +162,7 @@ type unit struct {
 // Do runs one job. A scheduled job whose gate fails returns ErrDeferred.
 func (e *Engine) Do(ctx context.Context, j Job) (Summary, error) {
 	e.defaults()
+	e.job = j.ID
 	if j.Mine != nil {
 		return e.doMine(ctx, j)
 	}
@@ -400,10 +406,19 @@ func safeName(s string) string {
 
 // build runs each unit's build once, in a build VM.
 func (e *Engine) build(ctx context.Context, units []*unit) error {
+	total := 0
+	for _, u := range units {
+		if u.plan.Build != "" && anyLive(u.entries) {
+			total++
+		}
+	}
+	done := 0
 	for _, u := range units {
 		if u.plan.Build == "" || !anyLive(u.entries) {
 			continue
 		}
+		e.progress(Progress{Phase: PhaseBuilding, Done: done, Total: total})
+		done++
 		e.logf("build %s day %d: %s\n", u.member.Handle, u.entries[0].day, u.plan.Build)
 		res := e.Machine.Build(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, Command: u.plan.Build,
 			Timeout: e.BuildTimeout, Phase: "build", BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed})
@@ -440,7 +455,12 @@ func anyLive(es []*entry) bool {
 // each in randomized order across units and, within a unit, across entries.
 func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration) error {
 	rounds := 1 + e.Warmups + e.Reps
+	var all []*entry
+	for _, u := range units {
+		all = append(all, u.entries...)
+	}
 	for round := 0; round < rounds; round++ {
+		e.progress(e.roundProgress(round, all))
 		order := append([]*unit(nil), units...)
 		e.Rand.Shuffle(len(order), func(a, b int) { order[a], order[b] = order[b], order[a] })
 		for _, u := range order {
@@ -453,6 +473,7 @@ func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration
 		}
 		e.logf("round %d of %d done\n", round+1, rounds)
 	}
+	e.progress(e.roundProgress(rounds, all))
 	for _, u := range units {
 		for _, en := range u.entries {
 			if en.live {
@@ -464,6 +485,29 @@ func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration
 		}
 	}
 	return nil
+}
+
+// roundProgress is the progress before round (rounds: all done).
+func (e *Engine) roundProgress(round int, all []*entry) Progress {
+	var p Progress
+	switch {
+	case round == 0:
+		p = Progress{Phase: PhaseQualifying, Done: 0, Total: 1}
+	case round <= e.Warmups:
+		p = Progress{Phase: PhaseWarming, Done: round - 1, Total: e.Warmups}
+	default:
+		p = Progress{Phase: PhaseMeasuring, Done: round - 1 - e.Warmups, Total: e.Reps}
+	}
+	var measured []*entry
+	for _, en := range all {
+		if en.live || len(en.walls) > 0 {
+			measured = append(measured, en)
+		}
+	}
+	if len(measured) == 1 {
+		p.SoFarNS = team.Median(measured[0].walls)
+	}
+	return p
 }
 
 func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Duration) error {

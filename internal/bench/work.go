@@ -8,6 +8,11 @@ import (
 // Work runs queued jobs, oldest first, until none is left. Jobs that must
 // wait (the benchmark gate failed) go back to the queue and are skipped for
 // the rest of this pass. It returns ErrBusy when another worker runs.
+//
+// Cancelling ctx puts the job in progress back in the queue, as if never
+// started; a cancel cause (context.WithCancelCause) becomes part of its
+// note: "interrupted (daemon restart)". Benchmark mode is switched off on
+// every way out.
 func (e *Engine) Work(ctx context.Context, q Queue, onJob func(Job)) error {
 	e.defaults()
 	w, err := q.Lock()
@@ -39,10 +44,11 @@ func (e *Engine) Work(ctx context.Context, q Queue, onJob func(Job)) error {
 			return err
 		}
 		e.logf("job %s\n", j)
+		e.progress(Progress{Job: j.ID, Phase: PhaseStarting})
 		sum, err := e.Do(ctx, j)
 		if ctx.Err() != nil {
 			// Interrupted: back in the queue, as if never started.
-			w.Defer(j, "interrupted")
+			w.Defer(j, interrupted(ctx))
 			return ctx.Err()
 		}
 		if errors.Is(err, ErrDeferred) {
@@ -67,4 +73,44 @@ func (e *Engine) Work(ctx context.Context, q Queue, onJob func(Job)) error {
 			onJob(j)
 		}
 	}
+}
+
+// interrupted is the note of a job whose worker was cancelled.
+func interrupted(ctx context.Context) string {
+	if c := context.Cause(ctx); c != nil && c != ctx.Err() {
+		return "interrupted (" + c.Error() + ")"
+	}
+	return "interrupted"
+}
+
+// Phases of a running job, in order (Progress.Phase).
+const (
+	PhaseStarting   = "starting"   // taken from the queue: copying, checking out, planning
+	PhaseBuilding   = "building"   // a build VM per build
+	PhaseQualifying = "qualifying" // the first run, judged before any timing
+	PhaseWarming    = "warming up" // warmup runs, not timed
+	PhaseMeasuring  = "measuring"  // the measured runs
+)
+
+// Progress is where a running job is. Done and Total count rounds of the
+// phase: one run of every entry still measured.
+type Progress struct {
+	Job   string `json:"job"`
+	Phase string `json:"phase"`
+	Done  int    `json:"done"`
+	Total int    `json:"total"`
+	// SoFarNS is the median of the measured runs so far, when the job
+	// measures a single entry (one part on one input): a median across
+	// entries would mean nothing.
+	SoFarNS int64 `json:"so_far_ns,omitempty"`
+}
+
+func (e *Engine) progress(p Progress) {
+	if e.OnProgress == nil {
+		return
+	}
+	if p.Job == "" {
+		p.Job = e.job
+	}
+	e.OnProgress(p)
 }
