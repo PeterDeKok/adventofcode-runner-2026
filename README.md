@@ -719,7 +719,13 @@ median of the runs so far, when one part on one input is measured), or
 
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you
-  can compare versions. The same code is not measured twice (`-force` does).
+  can compare versions. The same code is not measured twice (`-force` does):
+  a benchmark of code that was measured already finishes at once, and the
+  day says so, `already benchmarked: same code as the 22:45 result ·
+  [measure again] B` (a toast too, after `b`), for a day or until the next
+  one. `B` on the dashboard is `b` with `-force`. A forced result is kept
+  beside the earlier one; the history, the year overview and commit
+  trailers use the newest.
   Each result also keeps what every run printed and the day's code hash
   (the one runs record), and never sends either to the team.
 - **Nondeterministic:** when a benchmark's runs printed different answers,
@@ -913,7 +919,7 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
-`w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `j`/`k` runs, `v` next view (Mine, Team,
+`w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `b` benchmark (`B` measures the same code again), `j`/`k` runs, `v` next view (Mine, Team,
 Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status

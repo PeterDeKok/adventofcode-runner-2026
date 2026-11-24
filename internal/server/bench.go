@@ -178,10 +178,11 @@ func mineJobState(q bench.Queue, year, day int) string {
 }
 
 // benchStatus is the day view's benchmark of your own code: the one queued
-// or running for the day, else the last one when it failed.
+// or running for the day, else the last one when it failed or found
+// nothing to measure (cached: the same code was measured already).
 type benchStatus struct {
 	Job   string `json:"job"`
-	State string `json:"state"` // queued | running | failed
+	State string `json:"state"` // queued | running | failed | cached
 	Part  int    `json:"part,omitempty"`
 	// Solution is the job's solution ("" main, "all": every one).
 	Solution string `json:"solution,omitempty"`
@@ -195,13 +196,16 @@ type benchStatus struct {
 	Done    int    `json:"done,omitempty"`
 	Total   int    `json:"total,omitempty"`
 	SoFarNS int64  `json:"so_far_ns,omitempty"`
-	// Failed: why, and when.
+	// Failed: why, and when (also when a cached one finished).
 	Error    string    `json:"error,omitempty"`
 	Finished time.Time `json:"finished,omitzero"`
+	// Cached: every entry had a result with the same key, so nothing was
+	// measured; Reused is when the newest of those results was measured.
+	Reused time.Time `json:"reused,omitzero"`
 }
 
-// failedBenchShown is how long a failed benchmark stays in the day view
-// (until then, or until the next one is queued).
+// failedBenchShown is how long a failed (or cached) benchmark stays in the
+// day view (until then, or until the next one is queued).
 const failedBenchShown = 24 * time.Hour
 
 func isMineFor(j bench.Job, year, day int) bool {
@@ -256,7 +260,17 @@ func (s *Server) mineJobStatus(year, day int) *benchStatus {
 		if !isMineFor(j, year, day) {
 			continue
 		}
-		if j.Error == "" || j.Error == "cancelled" || s.App.Clock.Now().Sub(j.Finished) > failedBenchShown {
+		if j.Error == "cancelled" || s.App.Clock.Now().Sub(j.Finished) > failedBenchShown {
+			return nil
+		}
+		if j.Error == "" {
+			// Nothing measured, because this code was measured already:
+			// said, or the day view would show nothing at all.
+			if sm := j.Summary; sm != nil && sm.Ran == 0 && sm.Cached > 0 {
+				st := mk(j, "cached")
+				st.Finished, st.Reused = j.Finished, sm.Reused
+				return st
+			}
 			return nil
 		}
 		st := mk(j, "failed")

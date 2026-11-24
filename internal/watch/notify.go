@@ -39,7 +39,17 @@ var errNoInotify = errors.New("inotify is not available here")
 // spec until ctx ends. It uses inotify where it can, else polls every poll;
 // how says which. Paths can repeat and include files that are not code
 // (editor swap files): callers filter.
+//
+// A symlinked Root is followed (paths stay relative to it); symlinks below
+// it are not: like the code hash and the VM's repo tar, a link is a file of
+// its own, whose target is what changes, not the tree it points to.
 func Notify(ctx context.Context, spec Spec, poll time.Duration, forcePoll bool) (ch <-chan string, how string, err error) {
+	// Walking does not follow a symlinked root (filepath.WalkDir Lstats
+	// it): resolve it once, so neither inotify nor polling sees an empty
+	// tree.
+	if r, err := filepath.EvalSymlinks(spec.Root); err == nil {
+		spec.Root = r
+	}
 	if !forcePoll {
 		if ch, err := inotifyWatch(ctx, spec); err == nil {
 			return ch, "inotify", nil

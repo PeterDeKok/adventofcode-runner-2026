@@ -7,6 +7,7 @@ import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, limitFor, nextAnswer, watchToast } from "./watchfold";
 import { runAgainLine } from "./determinism";
+import { cachedText } from "./benchstatus";
 import { loadMode, modeFlag, nextMode, saveMode, type ModeChoice } from "./runmode";
 import { earlyBanner, showChecklist, SKIP_KEY, skipTarget } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
@@ -411,6 +412,16 @@ export function App(props: { token: string }) {
   }, [partView?.default_answer]);
   useEffect(() => { const def = partView?.default_answer ?? ""; setAnswer(def); lastDefault.current = def; }, [day, curPart]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A toast when the benchmark b queued measured nothing: this code was
+  // measured already (the Benchmarks line says so too).
+  const benchQueued = useRef<string | null>(null); // the job b queued
+  useEffect(() => {
+    const st = view?.bench_status;
+    if (!st || st.job !== benchQueued.current || st.state !== "cached") return;
+    benchQueued.current = null;
+    setToast({ ok: true, text: `${cachedText(st, Date.now())} · B measures again`, more: false });
+  }, [view?.bench_status]);
+
   // A toast when a watch run's result changes (fail→pass, another answer).
   const lastWatch = useRef<{ day: number; last?: NonNullable<DayView["watch"]>["last"] } | null>(null);
   useEffect(() => {
@@ -511,11 +522,13 @@ export function App(props: { token: string }) {
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
 
   // b: benchmark your own code for this day and part (the benchmark worker
-  // runs it; the day view follows it through bench events).
-  const benchMine = useCallback(async (d: number, p: number) => {
+  // runs it; the day view follows it through bench events). B (force)
+  // measures it even if this exact code was measured already.
+  const benchMine = useCallback(async (d: number, p: number, force = false) => {
     try {
-      await api.benchMine(d, p, curSol);
-      setToast({ ok: true, text: `benchmark queued: day ${d} part ${p}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
+      const j = await api.benchMine(d, p, curSol, force);
+      benchQueued.current = j.id;
+      setToast({ ok: true, text: `benchmark queued${force ? " (measured again)" : ""}: day ${d} part ${p}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
       await loadDay(d);
     } catch (e) {
       setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
@@ -711,7 +724,7 @@ export function App(props: { token: string }) {
         case "part": setPart(curPart === 1 ? 2 : 1); break;
         case "run": if (!locked) void runCommand(`run ${d} -p ${curPart}${solFlag}`); break;
         case "samples": if (!locked) void runCommand(`run ${d} -p ${curPart} -samples${solFlag}`); break;
-        case "bench": if (!locked) void benchMine(d, curPart); break;
+        case "bench": if (!locked) void benchMine(d, curPart, action.force); break;
         case "watch": if (!locked && view?.code) void toggleWatch(); break;
         // n on a locked day: only the one that unlocks next, while the strip says it has no code.
         case "new": if (view && !view.code && (!locked || (onUpDay && up?.problems.some((p) => p.code === "code")))) void runCommand(`new ${d}`); break;
@@ -819,7 +832,7 @@ export function App(props: { token: string }) {
                     onWatch={view.code ? () => void toggleWatch() : undefined}
                     onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)}
                     mode={runMode} onMode={() => void cycleMode()} />
-                  <Benchmarks view={view} part={curPart} solution={curSol} onBench={() => void benchMine(view.day, curPart)} />
+                  <Benchmarks view={view} part={curPart} solution={curSol} onBench={(force) => void benchMine(view.day, curPart, force)} />
                 </>
               )}
             </main>

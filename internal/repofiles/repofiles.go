@@ -39,7 +39,13 @@ func List(dir string) ([]string, error) {
 			}
 		}
 	} else {
-		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		// A symlinked dir is followed (WalkDir would list the link itself
+		// as the only file); symlinks below it are files.
+		root := dir
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			root = r
+		}
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -47,7 +53,7 @@ func List(dir string) ([]string, error) {
 				return filepath.SkipDir
 			}
 			if !d.IsDir() {
-				rel, _ := filepath.Rel(dir, p)
+				rel, _ := filepath.Rel(root, p)
 				files = append(files, filepath.ToSlash(rel))
 			}
 			return nil

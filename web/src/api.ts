@@ -148,19 +148,19 @@ export interface DayView {
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
-  bench_status?: BenchStatus; // that benchmark in detail, or the last one when it failed
+  bench_status?: BenchStatus; // that benchmark in detail, or the last one when it failed or measured nothing (cached)
   repo: string; code: boolean; // the year's solutions repo; the day has code there
   auto_fetch?: { state: "waiting" | "story" | "input"; at: string }; // the unlock watcher's progress
   code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
   early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
   start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
 }
-/** The day's benchmark of your own code: queued (place in line, why it waits), running (phase, rounds), or failed. */
+/** The day's benchmark of your own code: queued (place in line, why it waits), running (phase, rounds), failed, or cached (nothing measured: the same code was, at reused). */
 export interface BenchStatus {
-  job: string; state: "queued" | "running" | "failed"; part?: number; solution?: string;
+  job: string; state: "queued" | "running" | "failed" | "cached"; part?: number; solution?: string;
   position?: number; deferred?: string; retry?: string;
   phase?: "starting" | "building" | "qualifying" | "warming up" | "measuring"; done?: number; total?: number; so_far_ns?: number;
-  error?: string; finished?: string;
+  error?: string; finished?: string; reused?: string;
 }
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime {

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
@@ -216,5 +219,44 @@ func TestOlderBenchResultsAreNotCompared(t *testing.T) {
 	}
 	if (LocalResult{Answers: []string{"7", "7"}}).Nondeterministic() || (LocalResult{}).Nondeterministic() {
 		t.Fatal("agreeing runs are not nondeterministic")
+	}
+}
+
+// The same code again is cached (Reused says when it was measured); Force
+// measures it again. Both results are kept, and the history shows the
+// version once, with the newest result.
+func TestMineCachedAndForce(t *testing.T) {
+	r := newRig(t)
+	r.e.LocalRoot = t.TempDir()
+	mine := memberRepo(t)
+	job := func(force bool) Summary {
+		t.Helper()
+		sum, err := r.e.Do(context.Background(), Job{ID: "j", Trigger: TriggerManual, Year: 2026, Days: []int{1}, Force: force, Mine: &Mine{Repo: mine, Parts: []int{1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	if sum := job(false); sum.Ran != 2 || sum.Cached != 0 || !sum.Reused.IsZero() {
+		t.Fatalf("first: %+v", sum)
+	}
+	first, _ := ReadLocal(r.e.LocalRoot, 2026, 1)
+	r.e.Clock.(*clock.Fake).Advance(time.Hour)
+	if sum := job(false); sum.Ran != 0 || sum.Cached != 2 || !sum.Reused.Equal(first[0].At) {
+		t.Fatalf("again: %+v (first at %s)", sum, first[0].At)
+	}
+	if sum := job(true); sum.Ran != 2 || sum.Cached != 0 {
+		t.Fatalf("forced: %+v", sum)
+	}
+	rs, _ := ReadLocal(r.e.LocalRoot, 2026, 1)
+	if len(rs) != 4 || rs[0].Key != rs[2].Key && rs[0].Key != rs[3].Key || !rs[3].At.After(rs[0].At) {
+		t.Fatalf("both kept: %+v", rs)
+	}
+	if h := History(rs, 5); len(h) != 1 || !h[0].At.Equal(rs[3].At) {
+		t.Fatalf("history: %+v", h)
+	}
+	// The next cached job reuses the newest.
+	if sum := job(false); sum.Cached != 2 || !sum.Reused.Equal(rs[3].At) {
+		t.Fatalf("after force: %+v", sum)
 	}
 }
