@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
-import { foldText, foldWatch, splitRuns, statusText } from "./watchfold";
-import { benchUnreliable, differsLabel, foldDiffers } from "./determinism";
+import { RUNS_PAGE, foldText, foldWatch, splitRuns, statusText } from "./watchfold";
+import { benchUnreliable, differsLabel, differsSummary, foldDiffers } from "./determinism";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
@@ -340,7 +340,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () 
       <td>{r.part}</td>
       <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
       <td className="answer">{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
-        {r.differs && <span className="differs" title="runs (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one">{differsLabel(r)}</span>}</td>
+        {r.differs && <span className="differs-mark" title={`${differsLabel(r)}\nruns (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one`}>≠</span>}</td>
       <td className="num">{duration(r.metrics.wall_ns)}</td>
       <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
       <td className="num">{bytes(r.metrics.peak_rss)}</td>
@@ -370,9 +370,14 @@ export function Runs(props: {
   loadOutput?: (id: string) => Promise<Chunk[]>;
   api?: Api; day?: number;
   watch?: WatchStatus; part?: number; solution?: string; onWatch?: () => void; onSamplesOnly?: () => void;
+  limit?: number; onMore?: () => void; // a page at a time: the newest `limit` runs
 }) {
   const cols = props.solutions ? 11 : 10;
   const { main, older } = splitRuns(props.runs);
+  const limit = props.limit ?? RUNS_PAGE;
+  const shown = main.slice(0, limit);
+  const more = main.length - shown.length;
+  const disagree = differsSummary(props.runs);
   const [watchOpen, setWatchOpen] = useState(false);
   const [foldOpen, setFoldOpen] = useState<string | null>(null);
   const folds = watchOpen ? foldWatch(older) : [];
@@ -413,12 +418,15 @@ export function Runs(props: {
           <WatchHead watch={props.watch} part={props.part ?? 1} solution={props.solution ?? "main"} onToggle={props.onWatch} onSamplesOnly={props.onSamplesOnly} />
         </span>
       </div>
+      {disagree.map((d) => (
+        <div key={d.differs} className="differs-line">⚠ same code, different answers on {d.label === "personal" ? "your input" : d.label}: {d.differs}</div>
+      ))}
       {main.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input{props.onWatch && <>; <kbd>w</kbd> re-runs them on every save</>}</div> : (
         <div className="table-wrap">
           <table className="runs">
             {head}
             <tbody>
-              {main.map((r, i) => {
+              {shown.map((r, i) => {
                 const sel = i === props.selected;
                 return [
                   <RunRow key={r.id} r={r} sel={sel} solutions={props.solutions} onClick={() => props.onSelect(i)} />,
@@ -427,6 +435,9 @@ export function Runs(props: {
               })}
             </tbody>
           </table>
+          {more > 0 && (
+            <button className="link-btn runs-more" onClick={props.onMore}>[older: {Math.min(more, RUNS_PAGE)} more of {more} ▸]</button>
+          )}
         </div>
       )}
       {older.length > 0 && (
@@ -447,7 +458,7 @@ export function Runs(props: {
                         <td>{f.label}</td>
                         <td>{f.part}</td>
                         <td className={verdictClass(f.verdict)}>{foldText(f)}{f.runs[0].refused && <span className="refused">{f.runs[0].refused}</span>}
-                          {foldDiffers(f) && <span className="differs">{foldDiffers(f)}</span>}</td>
+                          {foldDiffers(f) && <span className="differs-mark" title={foldDiffers(f) ?? ""}>≠</span>}</td>
                       </tr>,
                       foldOpen === key && (
                         <tr key={key + "-d"} className="details">

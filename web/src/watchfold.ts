@@ -174,3 +174,11 @@ export function watchToast(prev: WatchResult | undefined, next: WatchResult): { 
 export function nextAnswer(current: string, prevDefault: string, newDefault: string): string {
   return current === "" || current === prevDefault ? newDefault : current;
 }
+
+/** Runs per page of the run list. */
+export const RUNS_PAGE = 20;
+
+/** The page limit that shows run i (0-based): whole pages, at least one. */
+export function limitFor(i: number, limit: number): number {
+  return Math.max(limit, Math.ceil((i + 1) / RUNS_PAGE) * RUNS_PAGE);
+}

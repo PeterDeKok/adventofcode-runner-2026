@@ -471,10 +471,12 @@ checks for it passively: it compares the answers that runs and benchmarks
 printed anyway, per code hash, input, part and solution, and says so when
 they differ. It never runs anything by itself to find out.
 
-- **The run list** marks each run of that code on that input
-  (samples too): `⚠ same code, different answers: #4 #6 8305 · #8 8306`
-  (`bench×10`: that many of a benchmark's runs). Folded watch rows carry the
-  mark of any run they fold.
+- **The run list** says it once, above the runs, per code and input
+  (samples too): `⚠ same code, different answers on your input: #4 #6 8305
+  · #8 8306` (`bench×10`: that many of a benchmark's runs). Each affected
+  run, and a folded watch row with one among it, gets a small `≠` with the
+  details on hover. The list shows 20 runs at a time: `[older: … ▸]` (or
+  `j` past the last one) shows the next 20.
 - **The submit box and `aoc submit`** give the `nondeterministic` warning:
   `this code gave different answers on your input (#4 7291, #6 7290)`. It
   is a warning, not a refusal: one more press, `-ack` as usual.

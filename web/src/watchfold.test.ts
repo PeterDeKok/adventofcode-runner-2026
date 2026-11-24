@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run, WatchResult } from "./api";
-import { foldText, foldWatch, nextAnswer, resultText, splitRuns, statusText, wallRange, watchToast } from "./watchfold";
+import { RUNS_PAGE, foldText, foldWatch, limitFor, nextAnswer, resultText, splitRuns, statusText, wallRange, watchToast } from "./watchfold";
 
 let seq = 100;
 function run(p: Partial<Run>): Run {
@@ -94,5 +94,14 @@ describe("keys", () => {
   it("w toggles watch", async () => {
     const { handleKey } = await import("./keys");
     expect(handleKey({ pending: null }, "w", 25).action).toEqual({ kind: "watch" });
+  });
+});
+
+describe("run list pages", () => {
+  it("grows by whole pages to show a selected run", () => {
+    expect(limitFor(0, RUNS_PAGE)).toBe(20);
+    expect(limitFor(19, 20)).toBe(20);
+    expect(limitFor(20, 20)).toBe(40);
+    expect(limitFor(5, 40)).toBe(40); // never shrinks
   });
 });

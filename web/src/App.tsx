@@ -5,7 +5,7 @@ import { Api, type YearOverview, type BenchView, type CommandResult, type DayVie
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
-import { nextAnswer, splitRuns, watchToast } from "./watchfold";
+import { RUNS_PAGE, limitFor, nextAnswer, splitRuns, watchToast } from "./watchfold";
 import { runAgainLine } from "./determinism";
 import { earlyBanner, showChecklist } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
@@ -102,6 +102,7 @@ export function App(props: { token: string }) {
   const [part, setPart] = useState<number | null>(null);
   const [solution, setSolution] = useState("main");
   const [sel, setSel] = useState(0);
+  const [runLimit, setRunLimit] = useState(RUNS_PAGE); // the run list shows a page at a time
   const [details, setDetails] = useState(false);
   const [cmd, setCmd] = useState<string | null>(null);
   const [last, setLast] = useState<CommandResult | null>(null);
@@ -258,6 +259,7 @@ export function App(props: { token: string }) {
     if (day === null) return;
     void loadDay(day);
     setSel(0);
+    setRunLimit(RUNS_PAGE);
     setDetails(false);
     setPart(null);
   }, [day, loadDay]);
@@ -707,7 +709,13 @@ export function App(props: { token: string }) {
           }
           break;
         }
-        case "select": setSel((i) => Math.max(0, Math.min(mainRuns - 1, i + action.delta))); break;
+        case "select": {
+          // j past the last shown run brings in the next page, so the keys never hit a wall.
+          const i = Math.max(0, Math.min(mainRuns - 1, sel + action.delta));
+          setSel(i);
+          setRunLimit((l) => limitFor(i, l));
+          break;
+        }
         case "details": setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
@@ -717,7 +725,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -773,6 +781,7 @@ export function App(props: { token: string }) {
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }}
+                    limit={runLimit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
                     loadOutput={loadOutput} api={api} day={view.day}
                     watch={view.watch} part={curPart} solution={curSol}
                     onWatch={view.code ? () => void toggleWatch() : undefined}

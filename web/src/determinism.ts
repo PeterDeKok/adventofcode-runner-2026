@@ -13,6 +13,22 @@ export function differsLabel(r: Pick<Run, "differs">): string | null {
 }
 
 /**
+ * The disagreements among the runs, once each, for the line above the run
+ * list: every affected run carries the same text, so repeating it under
+ * each answer filled the list. Keyed by the text (one per code and input).
+ */
+export function differsSummary(runs: Pick<Run, "differs" | "label">[]): { label: string; differs: string }[] {
+  const seen = new Set<string>();
+  const out: { label: string; differs: string }[] = [];
+  for (const r of runs) {
+    if (!r.differs || seen.has(r.differs)) continue;
+    seen.add(r.differs);
+    out.push({ label: r.label, differs: r.differs });
+  }
+  return out;
+}
+
+/**
  * A folded row of watch runs carries the mark of any run in it: a fold
  * spans code versions, so its newest run may be clean while an older one
  * (another code) disagreed with a run elsewhere in the list.

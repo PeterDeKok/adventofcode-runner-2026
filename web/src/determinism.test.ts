@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Part, PartTime, Run } from "./api";
-import { benchUnreliable, differsLabel, foldDiffers, runAgainLine, timeMark } from "./determinism";
+import { benchUnreliable, differsLabel, differsSummary, foldDiffers, runAgainLine, timeMark } from "./determinism";
 import { foldWatch } from "./watchfold";
 
 let seq = 100;
@@ -60,5 +60,20 @@ describe("[run again]", () => {
     expect(runAgainLine(3, { ...part, from_run_id: undefined }, "7291", [from])).toBeNull();
     expect(runAgainLine(3, part, "7291", [])).toBeNull();
     expect(runAgainLine(3, undefined, "7291", [from])).toBeNull();
+  });
+});
+
+describe("the disagreement summary", () => {
+  it("lists each disagreement once, with the input it was on", () => {
+    const runs = [
+      { label: "personal", differs: "#4 #6 8305 · #8 8306" },
+      { label: "personal", differs: "#4 #6 8305 · #8 8306" },
+      { label: "sample 1", differs: "#3 15 · #5 14" },
+      { label: "personal" },
+    ];
+    expect(differsSummary(runs)).toEqual([
+      { label: "personal", differs: "#4 #6 8305 · #8 8306" },
+      { label: "sample 1", differs: "#3 15 · #5 14" },
+    ]);
   });
 });
