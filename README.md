@@ -784,8 +784,8 @@ there only when its data exists. Inputs, answers and puzzle text never are.
 | `Peak-Memory` | integer, bytes | with Runtime |
 | `Runtime-Before` | Go duration: the `Runtime` of the part's newest commit that has one (same solution), from git history | perf |
 | `Speedup` | decimal, Runtime-Before / Runtime, at most two decimals (`3.2`) | perf |
-| `Solve-Time` | Go duration, unlock to star (the real value, never `>24h`) | solution |
-| `Solve-Time-Mine` | Go duration, your start to star | solution |
+| `Solve-Time` | Go duration to the second, unlock to star (the real value, never `>24h`) | solution |
+| `Solve-Time-Mine` | Go duration to the second, your start to star | solution |
 | `Wrong-Answers` | integer, only when above 0 | solution |
 | `Language` | the solution's executor (`go`, `node`) | solution |
 | `Solution` | the solution's name, only when not `main` | with Runtime |

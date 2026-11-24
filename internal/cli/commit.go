@@ -127,7 +127,11 @@ func printPlan(c *Ctx, repo string, p commit.Plan) {
 	}
 	c.Printf("day %d part %d · %s (%s)\n%s · plan %s\n", p.Day, p.Part, p.Type, why, repo, p.Fingerprint)
 	for i, cm := range p.Commits {
-		c.Printf("\n%d/%d %s\n", i+1, len(p.Commits), cm.Subject())
+		subject := cm.Subject()
+		if cm.Summary == "" {
+			subject += "(a summary is needed)"
+		}
+		c.Printf("\n%d/%d %s\n", i+1, len(p.Commits), subject)
 		if b := strings.TrimSpace(cm.Body); b != "" {
 			for _, l := range strings.Split(b, "\n") {
 				c.Printf("    %s\n", l)

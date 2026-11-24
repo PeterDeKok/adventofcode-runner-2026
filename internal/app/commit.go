@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
@@ -89,10 +90,17 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 		if l, ok := commit.Committed(hist, r.Day, p); ok {
 			pf.Committed = l.Hash
 		}
+		// Solve times to the second, AoC's own resolution: the star's
+		// moment is when its response arrived, and the nanoseconds of that
+		// say nothing about the solving.
 		for _, s := range stars {
 			if s.Part == p {
-				official := s.Official
-				pf.Official, pf.Yours = &official, s.Yours
+				official := s.Official.Truncate(time.Second)
+				pf.Official = &official
+				if s.Yours != nil {
+					yours := s.Yours.Truncate(time.Second)
+					pf.Yours = &yours
+				}
 			}
 		}
 		for _, s := range subs {
