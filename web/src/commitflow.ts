@@ -1,4 +1,4 @@
-import type { CommitPlan, PlannedCommit } from "./api";
+import type { CommitPlan, CommitStatus, PlannedCommit } from "./api";
 import { quote } from "./format";
 
 /** The dialog's choices, which the plan is asked for and the command repeats. */
@@ -72,9 +72,9 @@ export function commitButton(plan: CommitPlan | null, acked: string | null, benc
  * and no second question (-yes: the dialog was it).
  */
 export function commitLine(plan: CommitPlan, c: CommitChoice): string {
-  const args = [`commit ${plan.day} -p ${plan.part} -type ${plan.type}`];
+  const args = [plan.all ? "commit -all" : plan.type === "repo" && !plan.day ? "commit -type repo" : `commit ${plan.day} -p ${plan.part} -type ${plan.type}`];
   if (plan.solution) args.push(`-s ${quote(plan.solution)}`);
-  if (c.note.trim()) args.push(`-m ${quote(c.note.trim())}`);
+  if (c.note.trim() && !plan.all) args.push(`-m ${quote(c.note.trim())}`);
   if (c.lib.trim()) args.push(`-lib ${quote(c.lib.trim())}`);
   if (c.exclude.length) args.push(`-exclude ${quote(c.exclude.join(","))}`);
   if (plan.warnings.length) args.push(`-ack ${[...new Set(plan.warnings.map((w) => w.code))].join(",")}`);
@@ -82,7 +82,7 @@ export function commitLine(plan: CommitPlan, c: CommitChoice): string {
   return args.join(" ");
 }
 
-/** Keys 1..7 pick a type, in the order the plan offers them. */
+/** Keys 1..8 pick a type, in the order the plan offers them. */
 export function typeForKey(plan: CommitPlan | null, key: string): string | null {
   const i = Number(key) - 1;
   return plan && /^[1-9]$/.test(key) && i < plan.types.length ? plan.types[i].name : null;
@@ -98,3 +98,36 @@ export function filesNote(c: PlannedCommit): string {
   if (!c.empty) return c.files.map((f) => `${statusLetter[f.status]} ${f.path}`).join("\n");
   return c.type === "measure" ? "(no files: it only records the part's numbers)" : "(no files)";
 }
+
+/** Where a tickable path belongs, after its name ("" for the day's own). */
+export function choiceNote(f: CommitPlan["choices"][number]): string {
+  return f.shared ? " · shared" : f.repo ? " · repo" : "";
+}
+
+/** A part's commit state in one character: ✓ committed, ~ committed and the day's code changed since, – not committed. */
+export function commitMark(s: CommitStatus | null | undefined, part: number): string {
+  const hash = s?.parts[part - 1];
+  if (!hash) return "–";
+  return s?.changed ? "~" : "✓";
+}
+
+/**
+ * The day card's commit row: `p1 ✓ 3b9a1c2 · p2 not committed`, then
+ * `· changed since` when the day's code differs from what git has.
+ */
+export function commitRow(s: CommitStatus): { text: string; changed: boolean } {
+  const parts = [1, 2].map((p) => {
+    const hash = s.parts[p - 1];
+    return hash ? `p${p} ✓ ${hash}` : `p${p} not committed`;
+  });
+  const changed = !!s.changed && s.parts.some((h) => !!h);
+  return { text: parts.join(" · ") + (changed ? " · changed since" : ""), changed };
+}
+
+/** The catch-up button's label ("" hides it): the solved parts waiting, and the skeleton when the repo has no commits. */
+export function catchUpLabel(v: { uncommitted: number; unborn?: boolean; commits?: CommitStatus[] | null }): string {
+  if (!v.commits) return "";
+  if (v.uncommitted === 0) return v.unborn ? "[commit the skeleton]" : "";
+  return `[commit ${v.uncommitted} solved part${v.uncommitted === 1 ? "" : "s"}${v.unborn ? " + skeleton" : ""}]`;
+}
+

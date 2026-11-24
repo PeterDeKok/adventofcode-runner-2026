@@ -3,14 +3,16 @@ import type { BoxStats, PartTime, Solve, YearOverview } from "./api";
 import { solveCell } from "./solvetime";
 import { duration } from "./format";
 import { timeMark } from "./determinism";
+import { catchUpLabel, commitMark } from "./commitflow";
 
 // Validated dark categorical slots (dataviz reference palette): part 1, part 2.
 const PART = ["#3987e5", "#d95926"];
 const ALL = "#8a8aa0";
 
 /** One line above the calendar: stars, total, median, slowest; opens the overview. */
-export function YearStrip(props: { v: YearOverview; open: boolean; onToggle: () => void }) {
+export function YearStrip(props: { v: YearOverview; open: boolean; onToggle: () => void; onCatchUp: () => void }) {
   const { v } = props;
+  const catchUp = catchUpLabel(v);
   const all = v.all;
   return (
     <div className="year-strip">
@@ -26,6 +28,7 @@ export function YearStrip(props: { v: YearOverview; open: boolean; onToggle: () 
         <span className="muted">{v.stars ? "no correct runs yet" : "no stars yet"}</span>
       )}
       <button className="link-btn" onClick={props.onToggle}>[{props.open ? "hide overview" : "overview"}]</button> <kbd>o</kbd>
+      {catchUp && <button className="link-btn" title="aoc commit -all: a commit per day for every solved part without a solution commit" onClick={props.onCatchUp}>{catchUp}</button>}
     </div>
   );
 }
@@ -65,13 +68,18 @@ export function YearOverviewPanel(props: { v: YearOverview; onPick: (day: number
       <div className="table-wrap year-days">
         <table className="runs">
           <thead>
-            <tr><th></th><th className="num" colSpan={2}>solve time · yours</th><th className="num" colSpan={2}>runtime</th></tr>
-            <tr><th>day</th><th className="num">part 1</th><th className="num">part 2</th><th className="num">part 1</th><th className="num">part 2</th></tr>
+            <tr><th></th><th className="num" colSpan={2}>solve time · yours</th><th className="num" colSpan={2}>runtime</th>{v.commits && <th colSpan={2}>commit</th>}</tr>
+            <tr><th>day</th><th className="num">part 1</th><th className="num">part 2</th><th className="num">part 1</th><th className="num">part 2</th>{v.commits && <><th>p1</th><th>p2</th></>}</tr>
           </thead>
           <tbody>
             {[...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([d, e]) => (
               <tr key={d} onClick={() => props.onPick(d)} style={{ cursor: "pointer" }}>
                 <td>{String(d).padStart(2, "0")}</td>{solveTd(e.s1)}{solveTd(e.s2)}{cell(e.p1)}{cell(e.p2)}
+                {v.commits && [1, 2].map((p) => {
+                  const s = v.commits![d - 1];
+                  const m = commitMark(s, p);
+                  return <td key={p} className={m === "~" ? "warn" : m === "–" ? "muted" : undefined} title={s?.parts[p - 1] || "not committed"}>{m}</td>;
+                })}
               </tr>
             ))}
           </tbody>
@@ -80,6 +88,7 @@ export function YearOverviewPanel(props: { v: YearOverview; onPick: (day: number
       <div className="note">
         solve time: unlock to star · yours: from when you started the day (— not recorded){solves.some((s) => s.rank) ? " · #: your place on the private leaderboard" : ""}
         {v.rank_why && <span title={v.rank_why}> · no leaderboard rank: {v.rank_why}</span>}
+        {v.commits && <><br />commit: ✓ a solution commit in git · ~ the day's code changed since · – not committed</>}
         <br />b: your benchmark median (≈: gate failed, not comparable{v.times.some((t) => t.nondeterministic) ? "; !: unreliable, its runs printed different answers" : ""}) · r: fastest correct run · main solution, your input
       </div>
     </div>

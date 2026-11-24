@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, Chunk, CommitStatus, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
@@ -8,6 +8,7 @@ import { bytes, clock, countdown, cpu, duration, pad2, printedLine, unlockText }
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
+import { commitRow } from "./commitflow";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
@@ -508,10 +509,18 @@ export function DaySummary(props: { view: DayView }) {
         <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
         <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
         {code && <div><span>code</span><span title={code.title}>{code.text}</span></div>}
+        {view.commit && <CommitLine s={view.commit} />}
         <div><span>fetched</span><span><span className="nowrap">story {fetchedAt.story}</span> · <span className="nowrap">input <span className={view.input ? undefined : "warn"} title={view.input ? undefined : "not fetched"}>{fetchedAt.input}</span></span></span></div>
       </div>
     </section>
   );
+}
+
+/** The day's commits from git: each part's solution commit, and whether the code changed since (C commits). */
+function CommitLine({ s }: { s: CommitStatus }) {
+  const row = commitRow(s);
+  return <div><span>commit</span><span className={row.changed ? "warn" : undefined}
+    title={row.changed ? "git status lists files of this day's code (its directories, shared code, module files): C commits them" : undefined}>{row.text}</span></div>;
 }
 
 function PartLine({ p }: { p: Part }) {

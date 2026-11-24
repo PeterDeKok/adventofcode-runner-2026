@@ -17,7 +17,7 @@ import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
-import { CommitDialog } from "./commit";
+import { CatchUpDialog, CommitDialog } from "./commit";
 import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
 
@@ -116,6 +116,8 @@ export function App(props: { token: string }) {
   const [help, setHelp] = useState(false);
   // The commit dialog (C) for the shown day, part and solution.
   const [committing, setCommitting] = useState(false);
+  // The catch-up dialog (the year strip's button): aoc commit -all.
+  const [catchingUp, setCatchingUp] = useState(false);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
@@ -685,7 +687,7 @@ export function App(props: { token: string }) {
         if (e.key === "n" || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
         return;
       }
-      if (committing) return; // the dialog has its own keys
+      if (committing || catchingUp) return; // the dialog has its own keys
       if (typing) {
         if (e.key === "Escape") (target as HTMLInputElement).blur();
         return;
@@ -770,7 +772,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -804,7 +806,7 @@ export function App(props: { token: string }) {
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
         {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
-        {tab === "mine" && overview && overview.year === state.year && <YearStrip v={overview} open={ovOpen} onToggle={toggleOverview} />}
+        {tab === "mine" && overview && overview.year === state.year && <YearStrip v={overview} open={ovOpen} onToggle={toggleOverview} onCatchUp={() => setCatchingUp(true)} />}
         {tab === "mine" && ovOpen && overview && overview.year === state.year && <YearOverviewPanel v={overview} onPick={pickDay} />}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={pickDay} auto={autoHere} />}
         {tab === "mine" && view && view.day === day && (
@@ -906,6 +908,9 @@ export function App(props: { token: string }) {
       {committing && tab === "mine" && view && view.day === day && (
         <CommitDialog api={api} view={view} part={curPart} solution={curSol} onClose={() => setCommitting(false)}
           onCommand={runCommand} onBench={(d, p) => void benchMine(d, p)} />
+      )}
+      {catchingUp && state && (
+        <CatchUpDialog api={api} year={state.year} onClose={() => setCatchingUp(false)} onCommand={runCommand} />
       )}
       {help && (
         <div className="backdrop" role="dialog" aria-modal="true" aria-label="Keys" onClick={() => setHelp(false)}>

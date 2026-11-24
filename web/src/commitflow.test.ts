@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommitPlan } from "./api";
-import { canCommit, commitAckKey, commitButton, commitLine, commitStep, filesNote, noteLabel, subject, suggestion, toggle, typeForKey, wantsLib } from "./commitflow";
+import { canCommit, catchUpLabel, choiceNote, commitAckKey, commitButton, commitLine, commitMark, commitRow, commitStep, filesNote, noteLabel, subject, suggestion, toggle, typeForKey, wantsLib } from "./commitflow";
 import { handleKey } from "./keys";
 
 function plan(p: Partial<CommitPlan>): CommitPlan {
@@ -105,5 +105,35 @@ describe("dialog bits", () => {
     expect(filesNote(plan({}).commits[0])).toBe("M d03/main.go");
     expect(filesNote({ type: "measure", scope: "d03:p1", summary: "x", files: [], empty: true })).toBe("(no files: it only records the part's numbers)");
     expect(filesNote({ type: "solution", scope: "d03:p1", summary: "x", files: [], empty: true })).toBe("(no files)");
+  });
+});
+
+describe("the catch-up and the repo type", () => {
+  it("run aoc commit -all with the plan shown, never a summary", () => {
+    const all = plan({ all: true, day: 0, part: 0, days: [1, 3], warnings: [{ code: "no_benchmark", part: 1, text: "day 1 part 1: no benchmark" }] });
+    expect(commitLine(all, { type: "", note: "ignored", lib: "grid: N", exclude: ["d04/x.go"] }))
+      .toBe("commit -all -lib 'grid: N' -exclude d04/x.go -ack no_benchmark -plan 0123456789ab -yes");
+    expect(commitLine(plan({ type: "repo", day: 0 }), { type: "repo", note: "go 1.25", lib: "", exclude: [] })).toBe("commit -type repo -m 'go 1.25' -plan 0123456789ab -yes");
+    expect(choiceNote({ path: "go.mod", status: "modified", repo: true })).toBe(" · repo");
+    expect(choiceNote({ path: "lib/x.go", status: "modified", shared: true })).toBe(" · shared");
+  });
+  it("label the button by what waits", () => {
+    expect(catchUpLabel({ uncommitted: 3, commits: [] })).toBe("[commit 3 solved parts]");
+    expect(catchUpLabel({ uncommitted: 1, unborn: true, commits: [] })).toBe("[commit 1 solved part + skeleton]");
+    expect(catchUpLabel({ uncommitted: 0, unborn: true, commits: [] })).toBe("[commit the skeleton]");
+    expect(catchUpLabel({ uncommitted: 0, commits: [] })).toBe("");
+    expect(catchUpLabel({ uncommitted: 2, commits: null })).toBe("");
+  });
+});
+
+describe("the commit status", () => {
+  it("marks each part and words the day card's row", () => {
+    const one = { day: 3, parts: ["3b9a1c2", ""] as [string, string] };
+    expect([commitMark(one, 1), commitMark(one, 2), commitMark(undefined, 1)]).toEqual(["✓", "–", "–"]);
+    expect(commitRow(one)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 not committed", changed: false });
+    const changed = { ...one, changed: true };
+    expect(commitMark(changed, 1)).toBe("~");
+    expect(commitRow(changed)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 not committed · changed since", changed: true });
+    expect(commitRow({ day: 4, parts: ["", ""], changed: true }).changed).toBe(false);
   });
 });

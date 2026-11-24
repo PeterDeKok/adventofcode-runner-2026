@@ -761,7 +761,7 @@ makes one commit per part (or one for both, below) in the year's repo, with a pl
 on your machine: your git config applies (signing, hooks), and nothing is
 ever pushed. It shows the plan first and asks (warnings: once more, as
 for submit). On the dashboard, `C` opens the same plan as a dialog for the
-selected day, part and solution: pick the type (`1`-`7`, each explained in
+selected day, part and solution: pick the type (`1`-`8`, each explained in
 a line; none is picked when nothing is suggested), write the summary, untick files, read the messages and trailers
 as they will be written, then `enter` (warnings: once more). It commits
 with `aoc commit … -plan FP -yes`, so a plan that changed in between is
@@ -851,7 +851,11 @@ commits the initial skeleton goes first; otherwise changed shared code
 goes first in a `lib` commit (`-lib`, or leave it out). Each day's commit
 takes only that day's files; repo-level files stay out (`-type repo`).
 Every commit is shown together, warnings name their day and part, and it
-is confirmed once (warnings: once more).
+is confirmed once (warnings: once more). On the dashboard, the line above
+the calendar has a `[commit N solved parts]` button while some wait (`+
+skeleton` in a repo without commits): the same plan as a dialog, with the
+files to untick and the lib summary when shared code changed, committed
+with `aoc commit -all … -plan FP -yes`.
 
 **Commit status**, read from git each time (nothing is stored): a part is
 committed when the branch has its `solution(dDD:pN)` or `solution(dDD)`
@@ -862,7 +866,10 @@ repo-level files except the top-level Markdown; other days' directories
 never). That is HEAD's version, so a later `fix` or `perf` commit counts as
 committed. `aoc status` has a `COMMIT` column (when the repo is a git
 repository), a mark per solved or committed part: `✓` committed, `~`
-committed and changed since, `–` not committed.
+committed and changed since, `–` not committed. The dashboard's day card
+has a `commit` row (`p1 ✓ 3b9a1c2 · p2 not committed`, then `· changed
+since`), and the year overview's table a column per part with the same
+marks.
 
 #### Trailers
 

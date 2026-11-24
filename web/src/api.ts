@@ -114,13 +114,16 @@ export interface PlannedCommit {
   type: string; scope?: string; part?: number; summary: string; body?: string;
   trailers?: { key: string; value: string }[] | null; files: CommitFile[]; empty?: boolean;
 }
-/** GET /api/day/{day}/commit: what `aoc commit` would do with the dialog's choices. */
+/** A day's commits, read from git: each part's solution commit (short hash, "" none); changed: the day's code changed since. */
+export interface CommitStatus { day: number; parts: [string, string]; changed?: boolean }
+/** GET /api/day/{day}/commit: what `aoc commit` would do with the dialog's choices (GET /api/commit/all: the catch-up, all set). */
 export interface CommitPlan {
   year: number; day: number; part: number; solution?: string; type: string; suggested: string; why: string;
-  choices: { path: string; status: CommitFile["status"]; shared?: boolean; excluded?: boolean }[];
+  choices: { path: string; status: CommitFile["status"]; shared?: boolean; repo?: boolean; excluded?: boolean }[];
   commits: PlannedCommit[]; others: { path: string; why: string }[];
   warnings: (Warning & { part?: number })[]; refusals: string[]; needs: string[];
   no_benchmark?: boolean; bench?: string; fingerprint: string;
+  all?: boolean; days?: number[];
   repo: string; types: { name: string; use: string }[];
 }
 export interface Preview {
@@ -154,6 +157,7 @@ export interface DayView {
   code_hash?: string; watch?: WatchStatus; // the day's code now; its watcher (re-run on save)
   early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
   start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
+  commit?: CommitStatus; // the day's commits, from git (absent: no code, or no git repo)
 }
 /** The day's benchmark of your own code: queued (place in line, why it waits), running (phase, rounds), failed, or cached (nothing measured: the same code was, at reused). */
 export interface BenchStatus {
@@ -174,6 +178,8 @@ export interface YearOverview {
   times: PartTime[]; untimed: PartTime[]; benchmarked: number;
   part1: BoxStats | null; part2: BoxStats | null; all: BoxStats | null; slowest: PartTime | null;
   solves: Solve[]; rank_why?: string; // solve times per star; why there is no leaderboard rank
+  // Commits per day from git (null: no git repo); solved parts without a solution commit; the repo has no commits.
+  commits: CommitStatus[] | null; uncommitted: number; unborn?: boolean;
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {
@@ -315,6 +321,12 @@ export class Api {
     const q = new URLSearchParams({ part: String(o.part), type: o.type, solution: o.solution === "main" ? "" : o.solution, note: o.note, lib: o.lib, exclude: o.exclude.join(",") });
     if (this.year) q.set("year", String(this.year));
     return this.call(`/api/day/${day}/commit?${q}`);
+  }
+  /** The catch-up's plan, aoc commit -all (nothing is committed). */
+  catchUpPlan(o: { lib: string; exclude: string[] }): Promise<CommitPlan> {
+    const q = new URLSearchParams({ lib: o.lib, exclude: o.exclude.join(",") });
+    if (this.year) q.set("year", String(this.year));
+    return this.call(`/api/commit/all?${q}`);
   }
   runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
