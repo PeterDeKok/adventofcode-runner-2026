@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { STALE_STREAM_MS, type Source } from "./eventstream";
-import { LEADER_SILENT_MS, LINGER_MS, TAKEOVER_JITTER_MS, eventHub, type Locks, type EventHub } from "./sharedstream";
+import { LEADER_SILENT_MS, REJOIN_MS, LINGER_MS, TAKEOVER_JITTER_MS, eventHub, type Locks, type EventHub } from "./sharedstream";
 
 type FakeSource = Source & { closed: boolean };
 
@@ -150,10 +150,12 @@ function browser() {
     for (let i = 0; i < ms / 25_000; i++) { await advance(25_000); await send(`{"kind":"ping","day":0}`); }
   };
   const freeze = (tb: Tab) => { tb.frozen = true; };
-  const thaw = async (tb: Tab) => {
+  // drop: the browser discarded what was sent to the frozen tab (it may),
+  // so it wakes with only its overdue timers.
+  const thaw = async (tb: Tab, drop = false) => {
     tb.frozen = false;
     const b = tb.buffered.splice(0);
-    for (const f of b) f();
+    if (!drop) for (const f of b) f();
     await advance(0);
   };
   // The tab is closed: the browser drops its lock, channel and streams
@@ -222,6 +224,42 @@ describe("eventHub", () => {
     for (const tb of b.tabs) expect(tb.changes.at(-1)).toBe("watch:7");
     await b.beat(5 * 60_000);
     expect(b.stream()).toBe(fresh[0]); // no more churn
+  });
+
+  it("does not take over from a healthy leader when a frozen follower wakes up", async () => {
+    const b = await started(3);
+    await b.beat(60_000);
+    const [lead, follower] = b.tabs;
+    const s = b.stream();
+    b.freeze(follower); // a background tab: its timers wait, what was relayed to it is lost
+    await b.beat(5 * 60_000);
+    await b.thaw(follower, true);
+    await b.beat(60_000);
+    expect(b.stream()).toBe(s);
+    expect(b.owner(s)).toBe(lead);
+    expect(follower.sources).toHaveLength(0);
+    expect(follower.logs.join("\n")).not.toMatch(/taking over/);
+
+    b.freeze(follower);
+    await b.beat(5 * 60_000);
+    await b.thaw(follower, true);
+    follower.visible!(); // and the person comes back to it
+    await b.beat(60_000);
+    expect(b.stream()).toBe(s);
+    expect(follower.sources).toHaveLength(0);
+  });
+
+  it("still takes over from a frozen leader after a follower woke up itself", async () => {
+    const b = await started(2);
+    await b.beat(60_000);
+    const [lead, follower] = b.tabs;
+    b.freeze(follower);
+    await b.beat(5 * 60_000);
+    b.freeze(lead);
+    await b.thaw(follower, true);
+    follower.visible!();
+    await b.advance(REJOIN_MS + TAKEOVER_JITTER_MS + 10_000);
+    expect(b.live().some((x) => b.owner(x) === follower)).toBe(true);
   });
 
   it("lets the leader replace a silent stream without followers taking over", async () => {

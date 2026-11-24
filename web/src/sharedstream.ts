@@ -33,6 +33,10 @@ export const LEADER_SILENT_MS = STALE_STREAM_MS + 20_000;
 export const TAKEOVER_JITTER_MS = 10_000;
 /** A stream that opens this soon after the tab started needs no reload. */
 export const FRESH_MS = 5_000;
+/** A follower's own checks (every 5 s) further apart than this: it was frozen or throttled. */
+export const OWN_GAP_MS = 15_000;
+/** After its own freeze, a follower waits this long for the leader before taking over. */
+export const REJOIN_MS = 30_000;
 /** The hub outlives its last subscriber this long (React re-subscribes). */
 export const LINGER_MS = 2_000;
 
@@ -209,9 +213,18 @@ function start(emit: OnChange, d: ShareDeps): () => void {
   };
   const ch = d.channel(d.name, onRelay);
 
+  // A follower that was frozen or throttled itself (a background tab) wakes
+  // with an old `heard`: that silence was its own, not the leader's. It then
+  // gives the leader REJOIN_MS to be heard (a heartbeat comes every 25 s)
+  // before taking over, instead of stealing from a healthy leader at once.
+  let lastCheck = d.now();
+  const rejoin = () => { heard = Math.max(heard, d.now() - (LEADER_SILENT_MS - REJOIN_MS)); };
   const check = () => {
+    const now = d.now();
+    if (now - lastCheck > OWN_GAP_MS) rejoin();
+    lastCheck = now;
     if (role !== "waiting") return;
-    const silent = d.now() - heard;
+    const silent = now - heard;
     if (silent <= LEADER_SILENT_MS + jitter) return;
     d.log(`aoc: live updates silent for ${Math.round(silent / 1000)} s (the tab holding the stream may be frozen); taking over the stream`);
     queued?.abort(); queued = null;
@@ -220,7 +233,7 @@ function start(emit: OnChange, d: ShareDeps): () => void {
     request(true);
   };
   const watchdog = d.setInterval(check, 5_000);
-  const unVisible = d.onVisible?.(() => { reloadAll("tab visible again"); check(); });
+  const unVisible = d.onVisible?.(() => { reloadAll("tab visible again"); rejoin(); check(); });
 
   request(false);
   return () => {
