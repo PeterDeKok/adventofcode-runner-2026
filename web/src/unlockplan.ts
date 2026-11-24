@@ -14,6 +14,7 @@ export interface CheckLine {
   how: string;
   title?: string; // more on hover (full paths)
   skip?: boolean; // the create line offers [skip]
+  skipKey?: boolean; // ... and X does it (announced: the banner's creation)
 }
 
 const DAY_MS = 86_400_000;
@@ -71,7 +72,7 @@ export function checklist(view: DayView, now: number, autoFetch: boolean, notify
         break;
       case "pending": {
         const left = Math.max(0, Math.ceil((Date.parse(e.at ?? "") - now) / 1000));
-        out.push({ key: "create", mark: "wait", what, when: at, how: left > 0 ? `creating in ${left} s` : "creating now", skip: true });
+        out.push({ key: "create", mark: "wait", what, when: at, how: left > 0 ? `creating in ${left} s` : "creating now", skip: true, skipKey: true });
         break;
       }
       case "created": {
@@ -158,4 +159,17 @@ export function earlyBanner(p: EarlyPending | undefined, shownYear: number, now:
   const left = Math.max(0, Math.ceil((Date.parse(p.at) - now) / 1000));
   const which = p.year !== shownYear ? ` (${p.year})` : "";
   return `creating ${p.dir}/${which} ${left > 0 ? `in ${left} s` : "now"}`;
+}
+
+/** The key that skips an announced creation (the banner's [skip]). */
+export const SKIP_KEY = "X";
+
+/**
+ * What X skips: the announced creation, while the banner shows it (every
+ * view but Settings); null otherwise, so the key does nothing. A day only
+ * waiting for its window is not announced: its [skip] is a click.
+ */
+export function skipTarget(p: EarlyPending | undefined, tab: string): { year: number; day: number } | null {
+  if (!p || tab === "settings") return null;
+  return { year: p.year, day: p.day };
 }

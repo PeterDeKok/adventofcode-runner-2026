@@ -7,7 +7,7 @@ import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, limitFor, nextAnswer, watchToast } from "./watchfold";
 import { runAgainLine } from "./determinism";
-import { earlyBanner, showChecklist } from "./unlockplan";
+import { earlyBanner, showChecklist, SKIP_KEY, skipTarget } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
 import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
@@ -668,6 +668,11 @@ export function App(props: { token: string }) {
         return;
       }
       if (!action) return;
+      if (action.kind === "skipcode") {
+        const t = skipTarget(state?.early_code, tab);
+        if (t) { e.preventDefault(); void skipCode(t.day, t.year); }
+        return;
+      }
       if (tab === "team" && !["view", "run", "help", "command", "escape", "year", "upcoming"].includes(action.kind)) return;
       if (tab === "settings" && !["view", "help", "command", "upcoming"].includes(action.kind)) return;
       if (tab === "team" && action.kind === "year") { /* allowed: the team view is per year */ } // the view has its own keys
@@ -725,7 +730,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -747,7 +752,7 @@ export function App(props: { token: string }) {
         {error && <div className="bad">{error}</div>}
         {state.early_code && tab !== "settings" && (
           <div className="banner warn early-banner" role="status">
-            {earlyBanner(state.early_code, state.year, now)} · <button className="link-btn" onClick={() => void skipCode(state.early_code!.day, state.early_code!.year)}>[skip]</button>
+            {earlyBanner(state.early_code, state.year, now)} · <button className="link-btn" onClick={() => void skipCode(state.early_code!.day, state.early_code!.year)}>[skip]</button> <kbd>{SKIP_KEY}</kbd>
           </div>
         )}
         {tab === "team" && (

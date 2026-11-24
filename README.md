@@ -143,8 +143,8 @@ the dashboard stays on the day you are on.
   that starts inside that window acts then. A day it missed, another
   year, or a day you open weeks later is left to you (`n`, `aoc new`).
 - **30 s to skip:** each creation is announced 30 s ahead; the dashboard
-  shows `creating d02/ in 30 s · [skip]`. Skip cancels it for that day
-  only. If nobody is looking, it goes ahead.
+  shows `creating d02/ in 30 s · [skip] X`. Skip (a click, or `X` while
+  it is announced) cancels it for that day only. If nobody is looking, it goes ahead.
 - **Recorded:** what happened (created, already there, skipped, failed)
   and when, in `daycode/<year>/dDD.json` in the data dir, so a restarted
   daemon leaves the day alone. `aoc new` (and `n`) record there too when
@@ -570,7 +570,7 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
 `w` watch (re-run on save), `s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
-Settings), `?` help, `:` command bar (the same grammar as the CLI, no shell).
+Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or

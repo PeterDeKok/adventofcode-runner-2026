@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DayView } from "./api";
-import { checklist, codeRow, earlyBanner, fetchedRow, showChecklist } from "./unlockplan";
+import { handleKey } from "./keys";
+import { checklist, codeRow, earlyBanner, fetchedRow, showChecklist, SKIP_KEY, skipTarget } from "./unlockplan";
 
 const tz = "Europe/Amsterdam";
 const unlock = "2026-12-02T05:00:00Z"; // 06:00 in Amsterdam
@@ -14,7 +15,7 @@ function day(over: Partial<DayView>): DayView {
 }
 
 const lines = (v: DayView, now: string, notify = "granted") =>
-  checklist(v, Date.parse(now), true, notify, tz).map((l) => `[${l.mark}] ${l.what} | ${l.when} | ${l.how}${l.skip ? " [skip]" : ""}`);
+  checklist(v, Date.parse(now), true, notify, tz).map((l) => `[${l.mark}] ${l.what} | ${l.when} | ${l.how}${l.skip ? " [skip]" : ""}${l.skipKey ? " X" : ""}`);
 
 describe("at-unlock checklist", () => {
   it("plans everything before unlock", () => {
@@ -33,7 +34,7 @@ describe("at-unlock checklist", () => {
 
   it("counts the grace period down, then shows what was created", () => {
     const pending = day({ early_code: { state: "pending", at: "2026-12-02T04:55:00Z", dir: "d02" } });
-    expect(lines(pending, "2026-12-02T04:54:42Z")[0]).toBe("[wait] create d02/ | 05:55:00 | creating in 18 s [skip]");
+    expect(lines(pending, "2026-12-02T04:54:42Z")[0]).toBe("[wait] create d02/ | 05:55:00 | creating in 18 s [skip] X");
     const created = day({
       early_code: {
         state: "created", at: "2026-12-02T04:55:00Z", dir: "d02", repo: "/home/me/adventofcode-2026",
@@ -113,5 +114,23 @@ describe("banner", () => {
     expect(earlyBanner(p, 2026, Date.parse("2026-12-02T04:54:30Z"))).toBe("creating d02/ in 30 s");
     expect(earlyBanner(p, 2015, Date.parse("2026-12-02T04:55:01Z"))).toBe("creating d02/ (2026) now");
     expect(earlyBanner(undefined, 2026, 0)).toBe("");
+  });
+});
+
+describe("the skip key", () => {
+  const p = { year: 2026, day: 2, at: "2026-12-02T04:55:00Z", dir: "d02" };
+  it("X skips the announced creation, and nothing else", () => {
+    expect(SKIP_KEY).toBe("X");
+    expect(handleKey({ pending: null }, SKIP_KEY, 12).action).toEqual({ kind: "skipcode" });
+    expect(handleKey({ pending: null }, "x", 12).action).toBeUndefined(); // x cancels a running command (App)
+    expect(skipTarget(p, "mine")).toEqual({ year: 2026, day: 2 });
+    expect(skipTarget({ ...p, year: 2025 }, "team")).toEqual({ year: 2025, day: 2 }); // the banner shows there too
+    expect(skipTarget(undefined, "mine")).toBeNull(); // nothing announced: the key does nothing
+    expect(skipTarget(p, "settings")).toBeNull(); // no banner there
+  });
+  it("only an announced line shows the key; a waiting one is a click", () => {
+    const at = "2026-12-02T04:55:00Z";
+    expect(lines(day({ early_code: { state: "pending", at, dir: "d02" } }), "2026-12-02T04:54:42Z")[0]).toMatch(/\[skip\] X$/);
+    expect(lines(day({ early_code: { state: "waiting", at, dir: "d02" } }), "2026-12-02T04:00:00Z")[0]).toMatch(/\[skip\]$/);
   });
 });

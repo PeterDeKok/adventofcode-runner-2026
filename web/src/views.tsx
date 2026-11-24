@@ -5,7 +5,7 @@ import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
-import { checklist, codeRow, fetchedRow } from "./unlockplan";
+import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
@@ -183,7 +183,7 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
               <span className="muted">{l.when}</span>
               <span className={l.mark === "failed" ? "bad" : "muted"} title={l.title}>
                 {l.how}
-                {l.skip && <> · <button className="link-btn" onClick={props.onSkip}>[skip]</button></>}
+                {l.skip && <> · <button className="link-btn" onClick={props.onSkip}>[skip]</button>{l.skipKey && <> <kbd>{SKIP_KEY}</kbd></>}</>}
               </span>
             </div>
           ))}
@@ -645,6 +645,7 @@ export const allKeys: [string, string][] = [
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["x / ctrl-c", "cancel the running command"],
   ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the strip at the top)"],
+  ["X", "skip the announced code creation (\"creating d02/ in 30 s\"; that day only, n still starts it)"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
   [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
 ];
