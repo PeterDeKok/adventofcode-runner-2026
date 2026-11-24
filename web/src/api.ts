@@ -1,4 +1,5 @@
 // Hand-written mirror of the Go API types (internal/server/views.go).
+import { followEvents } from "./eventstream";
 
 export interface UnlockRef { day: number; at: string }
 /** An on-demand fetch of a day (internal/server/fetchq.go). */
@@ -416,19 +417,21 @@ export class Api {
     const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}${day ? `&day=${day}` : ""}`);
     return r.items;
   }
+  /** Live updates; see eventstream.ts for how a dead stream is replaced. */
   events(onChange: (day: number, kind: string) => void): () => void {
-    const es = new EventSource(`/api/events?token=${this.token}`);
-    // Events sent while the connection was down (a daemon restart, a
-    // suspend) are lost: after a reconnect, reload as for a change to all.
-    let lost = false;
-    es.onerror = () => { lost = true; };
-    es.onopen = () => { if (lost) { lost = false; onChange(0, "reconnect"); } };
-    es.onmessage = (e) => {
-      try {
-        const m = JSON.parse(e.data) as { day: number; kind: string };
-        onChange(m.day, m.kind);
-      } catch { /* ignore */ }
-    };
-    return () => es.close();
+    return followEvents(onChange, {
+      open: () => new EventSource(`/api/events?token=${this.token}`),
+      now: () => Date.now(),
+      setInterval: (f, ms) => window.setInterval(f, ms),
+      clearInterval: (t) => window.clearInterval(t as number),
+      setTimeout: (f, ms) => window.setTimeout(f, ms),
+      clearTimeout: (t) => window.clearTimeout(t as number),
+      log: (m) => console.info(m),
+      onVisible: (f) => {
+        const h = () => { if (document.visibilityState === "visible") f(); };
+        document.addEventListener("visibilitychange", h);
+        return () => document.removeEventListener("visibilitychange", h);
+      },
+    });
   }
 }

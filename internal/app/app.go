@@ -65,6 +65,13 @@ type App struct {
 	// process environment).
 	GitEnv []string
 
+	// AcceptedHook, when set (the daemon), takes over what an accepted
+	// answer starts: fetching the part 2 story. The daemon queues it, so it
+	// neither holds up the submit nor ends with the request that sent it (a
+	// refresh of the page while the gateway spaced the request out used to
+	// cancel it, and the part 2 story was never fetched).
+	AcceptedHook func(year, day int)
+
 	home   string
 	gwOnce sync.Once
 	gw     *gateway.Gateway
@@ -284,7 +291,7 @@ func (a *App) VMExecutor(log io.Writer) *vm.Executor {
 func (a *App) VMAssets() string { return filepath.Join(a.Config.Dirs.Cache, "vm") }
 
 // Submitter builds the submitter; accepted answers re-sync the day so the
-// part 2 story is fetched.
+// part 2 story is fetched (in the daemon: queued, AcceptedHook).
 func (a *App) Submitter() (*submit.Submitter, error) {
 	gw, err := a.Gateway()
 	if err != nil {
@@ -294,10 +301,18 @@ func (a *App) Submitter() (*submit.Submitter, error) {
 		Gateway: gw, Submissions: a.Submissions, Inputs: a.Inputs, Clock: a.Clock,
 		Runs: a.Runs, CodeHash: a.DayCodeHash, Benchmarks: a.BenchSightings,
 		AfterAccept: func(ctx context.Context, year, day, part int) {
+			if a.AcceptedHook != nil {
+				a.AcceptedHook(year, day)
+				return
+			}
 			w, err := a.Watcher(year)
 			if err != nil {
 				return
 			}
+			// Without a daemon: here and now, but not cut short with the
+			// command (the answer is in; the story should follow).
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
 			if _, err := w.Sync(ctx, day); err != nil {
 				a.Log.Warn("re-fetching the story after acceptance failed", "day", day, "err", err)
 			}

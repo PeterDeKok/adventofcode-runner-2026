@@ -186,6 +186,17 @@ func RecordShown(st inputs.Store, year, day int, page gateway.Response, now time
 	return n, nil
 }
 
+// NeedsPart2 reports whether Sync would fetch the day's page again for its
+// part 2 story (needsPart2), from what is stored: no request.
+func (w *Watcher) NeedsPart2(day int) (bool, error) {
+	w.defaults()
+	page, ok, err := w.Gateway.Cached("puzzle", w.Year, day)
+	if err != nil || !ok {
+		return false, err
+	}
+	return w.needsPart2(day, page)
+}
+
 // needsPart2: part 1 was accepted, the cached page has no part 2 story, and
 // the page has not been fetched since the acceptance (so a page that still
 // lacks part 2 is not fetched over and over).

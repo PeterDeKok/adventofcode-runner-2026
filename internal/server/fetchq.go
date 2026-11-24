@@ -130,6 +130,36 @@ func (s *Server) handleFetchDay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, st)
 }
 
+// queueSync queues a day's sync in the daemon's own time (app.AcceptedHook:
+// the part 2 story after an accepted answer). A day queued, being fetched
+// or failed already is left as it is: a failure waits for a fetch by hand.
+func (s *Server) queueSync(year, day int) {
+	if why := s.cannotFetch(); why != "" {
+		s.App.Log.Warn("not fetching the part 2 story", "year", year, "day", day, "why", why)
+		return
+	}
+	if _, ok := s.fetches.get(fetchKey{year, day}); ok {
+		return
+	}
+	_, start := s.fetches.enqueue(fetchKey{year, day}, s.App.Clock.Now())
+	if start {
+		go s.drainFetches()
+	}
+	s.events.publish(fmt.Sprintf(`{"kind":"change","day":%d}`, day))
+}
+
+// part2Missing reports whether part 1 was accepted but its part 2 story
+// was never fetched since (a fetch that was cut short, an answer accepted
+// in the browser): the day view then queues it.
+func (s *Server) part2Missing(year, day int) bool {
+	w, err := s.App.Watcher(year)
+	if err != nil {
+		return false
+	}
+	ok, _ := w.NeedsPart2(day)
+	return ok
+}
+
 // cannotFetch says why no request can be sent now ("" when one can).
 func (s *Server) cannotFetch() string {
 	switch s.ready().Cookie {

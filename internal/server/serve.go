@@ -155,7 +155,7 @@ func init() {
 								return nil
 							}
 						}
-						return errors.New("the daemon did not come back; see its log (daemon.log in the data dir)")
+						return errors.New("the daemon did not come back; see its log: " + daemonLog(c))
 					}
 				},
 			},
@@ -227,6 +227,15 @@ func orDash(s string) string {
 // startDaemon starts `aoc daemon run` detached and waits until it reports
 // whether it holds the cookie (the agent asks the person now, while they
 // are here).
+// daemonLog is where the daemon's log is: the journal for the systemd user
+// service, else daemon.log in the data dir (aoc daemon start).
+func daemonLog(c *cli.Ctx) string {
+	if cli.ServiceInstalled(c) {
+		return "journalctl --user -u " + cli.DaemonService
+	}
+	return "daemon.log in the data dir"
+}
+
 func startDaemon(c *cli.Ctx, o daemonOpts) error {
 	var st DaemonStatus
 	if ok, err := cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &st, 2*time.Second); ok && err == nil {

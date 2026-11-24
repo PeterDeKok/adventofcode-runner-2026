@@ -85,8 +85,10 @@ func New(a *app.App, year int, static fs.FS) *Server {
 	if _, err := rand.Read(b[:]); err != nil {
 		panic(err)
 	}
-	return &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
+	s := &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
 		started: time.Now()}
+	a.AcceptedHook = s.queueSync
+	return s
 }
 
 // Notify tells connected dashboards that data for a day changed (0: all).
@@ -556,7 +558,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case msg := <-ch:
 			fmt.Fprintf(w, "data: %s\n\n", msg)
 		case <-tick.C:
-			fmt.Fprint(w, ": ping\n\n")
+			// A message the page sees (a comment would not reach its
+			// code): with none for a while, it replaces the stream.
+			fmt.Fprint(w, "data: {\"kind\":\"ping\",\"day\":0}\n\n")
 		}
 		fl.Flush()
 	}

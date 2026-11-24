@@ -133,6 +133,10 @@ func NewDraft(c *Ctx, a *app.App, year int) *Draft {
 	return d
 }
 
+// ServiceInstalled reports whether the daemon runs as the systemd user
+// service (its log is then in the journal, not daemon.log).
+func ServiceInstalled(c *Ctx) bool { return serviceInstalled(c) }
+
 func serviceInstalled(c *Ctx) bool {
 	cfgHome := c.Getenv("XDG_CONFIG_HOME")
 	if cfgHome == "" {

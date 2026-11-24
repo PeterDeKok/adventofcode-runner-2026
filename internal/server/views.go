@@ -369,6 +369,10 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Input = hasInput
 	v.AutoFetch = s.autoFetch(year, day, a.Clock.Now(), len(v.Articles) > 0, hasInput)
 	v.Fetch = s.fetchStatus(year, day)
+	if v.Fetch == nil && !v.Locked && s.part2Missing(year, day) { // queueSync checks the cookie
+		s.queueSync(year, day)
+		v.Fetch = s.fetchStatus(year, day)
+	}
 	v.EarlyCode = s.earlyCode(year, day, now, v.Locked)
 	if managed(a.Config.Profile) {
 		v.CodeDir = a.Config.Profile.DayDir(day)

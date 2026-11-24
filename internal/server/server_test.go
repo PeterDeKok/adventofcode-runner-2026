@@ -262,10 +262,8 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		if resp.Code != 0 || !strings.Contains(prompt, pv.DefaultAnswer) || !strings.Contains(out, "accepted") {
 			t.Fatalf("submit part %d: asked %q: %q %+v", part, prompt, out, resp)
 		}
-		r.api("GET", "/api/day/2", nil, &dv)
-		if dv.Parts[part-1].Accepted == "" || len(dv.Articles) != 2 {
-			t.Fatalf("after part %d: %+v", part, dv.Parts)
-		}
+		// The part 2 story follows from the daemon's fetch queue.
+		dv = r.waitFor(2, func(dv dayView) bool { return dv.Parts[part-1].Accepted != "" && len(dv.Articles) == 2 })
 	}
 	r.api("GET", "/api/state", nil, &st)
 	if st.Days[1].Stars != 2 || st.Stars != 2 || st.Days[1].BestWallNS == nil {
