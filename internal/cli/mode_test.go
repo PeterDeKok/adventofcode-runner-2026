@@ -36,3 +36,23 @@ func TestRunModeFlag(t *testing.T) {
 		t.Fatalf("runs: %s", out)
 	}
 }
+
+// aoc test shared runs [shared] test through the executor, in debug, its
+// output in full; without the section it says how to add one.
+func TestTestShared(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(time.Minute))
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"true\"\n"), 0o644)
+	if _, e, code := h.run("test", "-native", "-repo", repo, "shared"); code == 0 || !strings.Contains(e, "[shared]") {
+		t.Fatalf("no section: %d %s", code, e)
+	}
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"true\"\n\n[shared]\npaths = [\"lib\"]\ntest = \"echo shared ok {tags}; echo mode $AOC_MODE >&2\"\n"), 0o644)
+	out, e, code := h.run("test", "-native", "-repo", repo, "shared")
+	if code != 0 || !strings.Contains(out, "shared ok DEBUG") || !strings.Contains(e, "mode debug") {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"true\"\n\n[shared]\ntest = \"exit 3\"\n"), 0o644)
+	if _, e, code := h.run("test", "-native", "-repo", repo, "shared"); code == 0 || !strings.Contains(e, "shared tests failed") {
+		t.Fatalf("failing: %d %s", code, e)
+	}
+}

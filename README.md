@@ -30,6 +30,9 @@ question per screen, and each answer says what it will do:
 - how much handholding you want;
 - where your solution repo lives (default `~/adventofcode-YEAR`; created and git-initialised if missing);
 - the template language (go or node);
+- where shared code lives (`lib`, another path, or `none`; written to
+  `aoc.toml` as `[shared]`), and, for a new year's repo whose previous year
+  declared shared code, whether to start with a copy of it;
 - where the session cookie is kept (`agent`, `file` or `none`), and the cookie itself (hidden);
 - whether the daemon starts at login.
 
@@ -190,6 +193,7 @@ aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
 aoc new 3                # scaffold day 3 from the templates (managed; never overwrites; the daemon can do it before unlock)
 aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
+aoc test shared          # the [shared] test command (below)
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
 aoc update               # install the latest release now (release binaries)
@@ -304,6 +308,77 @@ own commands, and lets git commit day files if the allow-list did not. On the
 dashboard, `S` picks the solution that `r` and `t` run. The team board
 benchmarks `main` unless the day file says `bench = "fast"`. Submitting warns
 when your solutions disagree on an answer.
+
+### Shared code: `[shared]`
+
+aoc knows that a repo has shared code, and where, never a fixed layout.
+Every file outside the days' directories already counts as each day's code
+(the hash runs record, and what watch looks at), wherever it lives. The
+optional `[shared]` table in `aoc.toml` tells aoc where it is:
+
+```toml
+[shared]
+paths = ["lib"]                       # directories (or files), relative to the repo
+test  = 'go test -tags "{tags}" ./lib/...'   # what aoc test shared runs; {tags} {mode}
+```
+
+- `aoc test shared` runs `test` the way `aoc test` runs a day's tests (dev
+  VM or native, in `debug`, the output in full).
+- A new year's repo can start with a copy: `aoc setup` (and `aoc new` when
+  it creates the year's repo) offers to copy the previous year's `paths`
+  (`-carry-shared yes|no`). Only files git keeps there are copied, and
+  never over a file that exists.
+- Managed setup asks for it (`-shared lib|<path>|none`; `none` writes
+  nothing) and lets the allow-list `.gitignore` keep its source files.
+  Assisted and byo repos add the table by hand.
+- Without the table nothing layout-specific happens.
+
+### Structuring your year repo
+
+aoc requires none of this: it is one suggested pattern for code that has
+to be fast, chatty and drawn, depending on the run mode. `[shared]` is how
+to tell aoc about whatever layout you choose.
+
+```
+lib/aoc      the only package that knows aoc's environment: AOC_MODE, $AOC_OUT
+lib/dbg      logging to stderr, assertions; no-ops in speed
+lib/draw     frames files in $AOC_OUT; no-ops unless draw
+lib/grid, lib/graph, lib/parse, …   puzzle helpers
+d01/ … d25/  the days
+```
+
+- **Promote a helper on its second use**, with a test (`aoc test shared`).
+- **Dependencies point one way:** days → helpers → `aoc`, `dbg`, `draw`.
+  A helper never imports a day; nothing but `lib/aoc` reads the
+  environment.
+- **Go: build tags as constants.** Two files per flag, e.g. in `lib/aoc`:
+
+  ```go
+  //go:build DEBUG
+
+  package aoc
+  const DEBUG = true
+  ```
+
+  ```go
+  //go:build !DEBUG
+
+  package aoc
+  const DEBUG = false
+  ```
+
+  (the same for `DRAW`). With `build = 'go build -tags "{tags}" …'`, a
+  speed build sees `const DEBUG = false`, so `if aoc.DEBUG { … }` is dead
+  code the compiler removes: no branch, no formatting of arguments, no
+  allocation in the hot loop. A variable read from `AOC_MODE` at run time
+  would still be checked on every iteration, and its arguments built.
+- **Node:** check `process.env.AOC_MODE` once at start; nothing is
+  compiled away, so keep debug work behind that check.
+- **Budgets:** the recording keeps 4 MiB per run by default (`output_cap`,
+  up to 64 MiB; what is past it is only counted), `$AOC_OUT` keeps 1000
+  files and 64 MiB, and a drawing of every step of a long loop is mostly
+  waiting: draw every Nth step, and say so in the frame's label. One
+  frames line looks like `{"frame": ["#..", ".#."], "label": "step 300"}`.
 
 ## Where runs happen
 

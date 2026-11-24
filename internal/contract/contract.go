@@ -42,6 +42,15 @@ type File struct {
 	SolutionDir string `toml:"solution_dir,omitempty" doc:"directory of an extra solution, placeholders {daydir} {solution} (default {daydir}/{solution})"`
 	// Day is keyed by the day number ("07" or "7").
 	Day map[string]DayFile `toml:"day,omitempty" doc:"per-day overrides, keyed by day number ([day.07])"`
+	// Shared tells aoc about the repo's shared code, whatever its layout.
+	Shared *Shared `toml:"shared,omitempty" doc:"optional: the repo's shared code ([shared]); without it nothing layout-specific happens"`
+}
+
+// Shared is the [shared] table: where the repo's shared code is, and how to
+// test it. aoc knows "shared code", never a fixed layout such as lib/.
+type Shared struct {
+	Paths []string `toml:"paths,omitempty" doc:"directories (or files) of shared code, relative to the repo, e.g. [\"lib\"]; aoc setup copies them into a new year's repo"`
+	Test  string   `toml:"test,omitempty" doc:"the command aoc test shared runs (shell), e.g. go test ./lib/...; placeholders {tags} {mode}"`
 }
 
 // DayFile is a [day.NN] table, and the content of a day file dNN/aoc.toml
@@ -173,6 +182,13 @@ func Load(dir string) (*Contract, error) {
 		for _, p := range []struct{ key, v string }{{"layout", f.Layout}, {"solution_dir", f.SolutionDir}} {
 			if err := checkRel(p.v); err != nil {
 				return nil, fmt.Errorf("%s: %s: %w", filepath.Join(dir, "aoc.toml"), p.key, err)
+			}
+		}
+		if f.Shared != nil {
+			for _, p := range f.Shared.Paths {
+				if err := checkRel(p); err != nil || p == "" {
+					return nil, fmt.Errorf("%s: shared.paths: %q must be a relative path inside the repo", filepath.Join(dir, "aoc.toml"), p)
+				}
 			}
 		}
 		c.Form, c.toml = FormTOML, &f

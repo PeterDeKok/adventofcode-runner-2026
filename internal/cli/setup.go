@@ -35,6 +35,8 @@ func init() {
 			fs.StringVar(&o.readme, "readme", "", "yes|no: keep a stars and benchmark table in each year's README")
 			fs.StringVar(&o.earlyCode, "early-code", "", "yes|no: the daemon creates each day's code 5 minutes before its unlock (managed)")
 			fs.StringVar(&o.notifyUnlock, "notify-unlock", "", "yes|no: the dashboard notifies 10 minutes before each day's unlock")
+			fs.StringVar(&o.shared, "shared", "", "managed: where shared code lives, written to aoc.toml as [shared]: lib, another path (comma-separated for several), or none")
+			fs.StringVar(&o.carryShared, "carry-shared", "", "yes|no: a new repo starts with a copy of the previous year's [shared] code (tracked files; never overwrites; default yes)")
 			fs.StringVar(&o.buildTags, "build-tags", "", "yes|no: add -tags \"{tags}\" to an older managed repo's go build and go test, so the run mode reaches the compiler (asked; never done silently)")
 			fs.StringVar(&o.outputCap, "output-cap", "", "MiB of each run's output to record, 1 to 64 (default 4)")
 			fs.StringVar(&o.repo, "repo", "", "solution repo directory (default ~/adventofcode-YEAR; created if missing)")
@@ -63,9 +65,10 @@ func init() {
 	})
 	register(&Command{
 		Name: "new", Summary: "scaffold a day from the templates, or add a solution to a day (managed); never overwrites",
-		Usage: "[-year Y] [DAY [NAME [-from SOLUTION | -blank]]]",
+		Usage: "[-year Y] [-carry-shared yes|no] [DAY [NAME [-from SOLUTION | -blank]]]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`)")
+			carryFlag := fs.String("carry-shared", "", "yes|no: when this creates the year's repo, copy the previous year's [shared] code into it (default: ask; without a terminal, no)")
 			from := fs.String("from", "", "NAME: copy this solution (default main)")
 			blank := fs.Bool("blank", false, "NAME: start from the day template instead of a copy")
 			return func(args []string) error {
@@ -96,10 +99,17 @@ func init() {
 					}
 					return newSolution(c, o, day, scaffold.SolutionOptions{Name: name, From: *from, Blank: *blank})
 				}
+				carry, err := askCarry(c, a, year, *repo, *carryFlag)
+				if err != nil {
+					return err
+				}
 				res, err := a.NewDay(year, day, *repo, c.home())
 				printRepoStart(c, year, res.Repo, res.Start)
 				if err != nil {
 					return err
+				}
+				if carry != nil && len(res.Start.Files) > 0 {
+					carry(res.Repo)
 				}
 				// The time it was made, for the day card (the same record the
 				// daemon's code before unlock writes; it leaves the day alone).
@@ -119,13 +129,19 @@ func init() {
 	})
 	register(&Command{
 		Name: "test", Runs: true, Summary: "run the day's tests (the contract's test command) with its confirmed samples in $PUZZLE_SAMPLES (in the dev VM; -native: this machine)",
-		Usage: "[-year Y] [-repo DIR] [-s NAME|all] [-native] DAY",
+		Usage: "[-year Y] [-repo DIR] [-s NAME|all] [-native] DAY | shared",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			repo := fs.String("repo", "", "solution repo (default: profile `repo`, else the current directory)")
 			timeout := fs.Duration("timeout", 10*time.Minute, "time limit")
 			native := fs.Bool("native", false, "this machine's toolchain instead of the dev VM")
 			sol := solutionFlag(fs)
 			return func(args []string) error {
+				if len(args) == 1 && args[0] == "shared" {
+					if *sol != "" {
+						return usageErr("-s is for a day's solutions; shared code has one test command")
+					}
+					return runSharedTests(c, *repo, *timeout, *native)
+				}
 				year, day, _, err := c.dayArg(0, args)
 				if err != nil {
 					return err
@@ -169,6 +185,7 @@ type setupOpts struct {
 	contact, repo, level, lang, layout string
 	github, readme, earlyCode          string
 	notifyUnlock, outputCap, buildTags string
+	shared, carryShared                string
 	executor, build, run, test         string
 	cookieFile                         string
 	store, agentKey                    string
@@ -231,7 +248,7 @@ func setup(c *Ctx, o setupOpts) error {
 	}
 	// Flags set fields first, in field order (the level decides what the
 	// repo has to look like).
-	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "build_tags": o.buildTags, "contact": o.contact, "level": o.level, "repo": o.repo, "lang": o.lang,
+	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "build_tags": o.buildTags, "shared": o.shared, "carry_shared": o.carryShared, "contact": o.contact, "level": o.level, "repo": o.repo, "lang": o.lang,
 		"executor": o.executor, "build": o.build, "run": o.run, "test": o.test, "store": o.store, "agent_key": o.agentKey}
 	for _, f := range Fields() {
 		if v := flags[f.Key]; v != "" {
@@ -551,6 +568,95 @@ func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time
 	})
 	if res.Err != nil {
 		return fmt.Errorf("tests failed: %v", res.Err)
+	}
+	return nil
+}
+
+// askCarry decides, before aoc new creates a year's repo, whether it
+// starts with a copy of the previous year's shared code: only when there
+// is no repo yet and last year's declares [shared] paths; -carry-shared
+// says, else the user is asked (no terminal: no). The returned function
+// does it once the repo exists (nil: nothing to do).
+func askCarry(c *Ctx, a *app.App, year int, explicitRepo, flagValue string) (func(repo string), error) {
+	if flagValue != "" && flagValue != "yes" && flagValue != "no" {
+		return nil, usageErr("-carry-shared: yes or no")
+	}
+	o, err := a.ScaffoldOptions(year, explicitRepo, c.home())
+	if err != nil {
+		return nil, nil // NewDay says why
+	}
+	if _, err := os.Stat(filepath.Join(o.Repo, "aoc.toml")); err == nil {
+		return nil, nil // the repo exists: never changed here
+	}
+	prev := a.Config.RepoFor(year-1, "", c.home())
+	paths, test := scaffold.PreviousShared(prev)
+	if len(paths) == 0 || filepath.Clean(prev) == filepath.Clean(o.Repo) {
+		return nil, nil
+	}
+	yes := flagValue == "yes"
+	if flagValue == "" && c.Confirm != nil {
+		if yes, err = c.Confirm(fmt.Sprintf("Start %d's repo with a copy of your shared code (%s) from %s? Tracked files only; nothing is overwritten.", year, strings.Join(paths, ", "), prev)); err != nil {
+			return nil, err
+		}
+	}
+	if !yes {
+		return nil, nil
+	}
+	return func(repo string) {
+		if _, err := scaffold.WriteShared(repo, paths, test); err != nil {
+			fmt.Fprintf(c.Stderr, "warning: [shared] in %s/aoc.toml: %v\n", repo, err)
+		}
+		if _, err := scaffold.AllowShared(repo, o.Lang, paths); err != nil {
+			fmt.Fprintf(c.Stderr, "warning: .gitignore: %v\n", err)
+		}
+		copied, kept, err := scaffold.CopyShared(prev, repo, paths)
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "warning: copying shared code from %s: %v\n", prev, err)
+		}
+		c.Printf("shared code (%s): copied %d file(s) from %s", strings.Join(paths, ", "), len(copied), prev)
+		if len(kept) > 0 {
+			c.Printf(", kept %d that were there", len(kept))
+		}
+		c.Printf("\n")
+	}, nil
+}
+
+// runSharedTests is aoc test shared: the repo's [shared] test command,
+// through the same executor as aoc test (the dev VM, or natively), with its
+// output shown in full. Like a day's tests it runs in debug.
+func runSharedTests(c *Ctx, explicitRepo string, timeout time.Duration, native bool) error {
+	a, _ := c.App()
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	ct, err := contract.Find(a.Config.RepoFor(year, explicitRepo, c.home()))
+	if err != nil {
+		return err
+	}
+	plan, err := ct.SharedTestPlan(contract.ModeDebug)
+	if errors.Is(err, contract.ErrNoSharedTest) {
+		return fmt.Errorf("%w: add one to %s, e.g.\n\n[shared]\npaths = [\"lib\"]\ntest = \"go test ./lib/...\"", err, filepath.Join(ct.Dir, "aoc.toml"))
+	}
+	if err != nil {
+		return err
+	}
+	c.Printf("test shared: %s\n", plan.Run)
+	ex, err := runExecutor(c, a, native, false)
+	if err != nil {
+		return err
+	}
+	res := ex.Run(c, executor.Spec{Phase: "test", Executor: plan.Executor, Dir: ct.Dir, Command: plan.Run, Timeout: timeout, Mode: contract.ModeDebug,
+		Output: func(s executor.Stream, _ time.Duration, p []byte) {
+			if s == executor.Stdout {
+				c.Stdout.Write(p)
+			} else {
+				c.Stderr.Write(p)
+			}
+		},
+	})
+	if res.Err != nil {
+		return fmt.Errorf("shared tests failed: %v", res.Err)
 	}
 	return nil
 }

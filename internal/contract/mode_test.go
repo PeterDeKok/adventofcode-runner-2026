@@ -86,3 +86,32 @@ func TestModeFor(t *testing.T) {
 		t.Error("Tags")
 	}
 }
+
+// [shared] names the repo's shared code and its test command; without it
+// nothing is assumed about the layout.
+func TestSharedSection(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n")
+	c, _ := Load(dir)
+	if c.SharedPaths() != nil {
+		t.Fatal("no section: no shared paths")
+	}
+	if _, err := c.SharedTestPlan(""); err != ErrNoSharedTest {
+		t.Fatalf("no section: %v", err)
+	}
+	write(t, dir, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n\n[shared]\npaths = [\"lib\", \"tools/./x\"]\ntest = 'go test -tags \"{tags}\" ./lib/...'\n")
+	c, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.SharedPaths(); len(got) != 2 || got[0] != "lib" || got[1] != "tools/x" {
+		t.Fatalf("paths %q", got)
+	}
+	if p, err := c.SharedTestPlan(ModeDebug); err != nil || p.Run != `go test -tags "DEBUG" ./lib/...` || p.Executor != "go" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	write(t, dir, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n[shared]\npaths = [\"../elsewhere\"]\n")
+	if _, err := Load(dir); err == nil {
+		t.Fatal("a path outside the repo must be refused")
+	}
+}

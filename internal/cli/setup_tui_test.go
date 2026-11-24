@@ -36,6 +36,7 @@ func TestSetupWizard(t *testing.T) {
 								Press(tui.KeyEnter).                                       // managed
 								Press(tui.KeyCtrlU).Type(repo).Press(tui.KeyEnter).        // repo
 								Press(tui.KeyEnter).                                       // language (default)
+								Press(tui.KeyEnter).                                       // shared code: lib
 								Press(tui.KeyEnter).                                       // store: file (the test agent is dead)
 								Paste("s3cr3t").Press(tui.KeyEnter).                       // not a cookie: stays on the screen
 								Press(tui.KeyCtrlU).Paste(testCookie).Press(tui.KeyEnter). // cookie
@@ -47,7 +48,7 @@ func TestSetupWizard(t *testing.T) {
 		t.Fatalf("%d\n%s\n%s\n%s", code, out, e, term.Last())
 	}
 	for _, want := range []string{
-		"step 1 of 7", "step 7 of 7", "✓ Contact address", "sent in the User-Agent",
+		"step 1 of 8", "step 8 of 8", "[shared] paths = lib", "✓ Contact address", "sent in the User-Agent",
 		"(hidden: 6 characters)", "✗ a session cookie consists of 0-9 and a-f", "Review", "Nothing is written yet",
 		"✓ cookie stored (file store)", "Done", "aoc run 1",
 	} {
@@ -75,7 +76,7 @@ func TestSetupWizardQuitWritesNothing(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "solutions")
 	term := tui.NewFake()
 	term.Type("me@example.invalid").Press(tui.KeyEnter, tui.KeyEnter, tui.KeyCtrlU).Type(repo).
-		Press(tui.KeyEnter, tui.KeyEnter, tui.KeyEnter, tui.KeyEnter, tui.KeyEnter).Type("q")
+		Press(tui.KeyEnter, tui.KeyEnter, tui.KeyEnter, tui.KeyEnter, tui.KeyEnter, tui.KeyEnter).Type("q")
 	if _, e, code := h.runTUI(term, "setup"); code == 0 || !strings.Contains(e, "nothing was written") {
 		t.Fatalf("%d %s\n%s", code, e, term.Last())
 	}

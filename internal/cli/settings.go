@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,9 +93,13 @@ type Draft struct {
 	Day          int  // day to scaffold (0: latest unlocked)
 	// AddTags: add -tags "{tags}" to the repo's go build (and go test)
 	// command, which predates run modes (scaffold.AddModeTags).
-	AddTags    bool
-	FirstRun   bool // no profile existed: scaffold, fetch, explain next steps
-	Scaffolded int  // set by Apply: the day it scaffolded or fetched (0: none)
+	AddTags bool
+	// Shared is the answer to "Shared code folder?": paths, comma-separated,
+	// or none ("": not answered). Carry: copy last year's shared code into
+	// a new repo ("": the default, yes).
+	Shared, Carry string
+	FirstRun      bool // no profile existed: scaffold, fetch, explain next steps
+	Scaffolded    int  // set by Apply: the day it scaffolded or fetched (0: none)
 	// InDaemon: the daemon applies this draft itself (the dashboard), so
 	// Apply does not call out to a running daemon.
 	InDaemon bool
@@ -338,6 +344,66 @@ func Fields() []Field {
 			Options: boolOptions(`aoc.toml's go build (and go test) get -tags "{tags}"`, "aoc.toml stays as it is"),
 			Get:     func(d *Draft) string { return yesNo(d.AddTags) },
 			Set:     func(d *Draft, v string) error { d.AddTags = v == "yes"; return nil },
+		},
+		{
+			Key: "shared", CLIOnly: true, Section: "Solutions", Title: "Shared code", Kind: KindText, First: true,
+			Help: "Where code more than one day uses lives: lib, another path, or none. It goes to aoc.toml as [shared], " +
+				"so `aoc test shared` can test it and next year's repo can start with a copy. Nothing is created there; none writes nothing.",
+			Show: func(d *Draft) bool { return (d.P.Level == "" || d.P.Level == config.LevelManaged) && !d.InDaemon },
+			Get: func(d *Draft) string {
+				if d.Shared != "" {
+					return d.Shared
+				}
+				return d.sharedDefault()
+			},
+			Set: func(d *Draft, v string) error {
+				v = strings.TrimSpace(v)
+				if v == "" || strings.EqualFold(v, "none") {
+					d.Shared = "none"
+					return nil
+				}
+				var ps []string
+				for _, p := range strings.Split(v, ",") {
+					if err := scaffold.CheckSharedPath(p); err != nil {
+						return err
+					}
+					ps = append(ps, path.Clean(filepath.ToSlash(strings.TrimSpace(p))))
+				}
+				d.Shared = strings.Join(ps, ", ")
+				return nil
+			},
+			Says: func(d *Draft) string {
+				if v := orStr(d.Shared, d.sharedDefault()); v != "none" {
+					return "[shared] paths = " + v
+				}
+				return "no [shared] section"
+			},
+		},
+		{
+			Key: "carry_shared", CLIOnly: true, Section: "Solutions", Title: "Last year's shared code", Kind: KindBool, First: true,
+			Help: "Your previous year's repo declares shared code. Copy it into this new repo: only the files git keeps there, and never over a file that exists.",
+			Show: func(d *Draft) bool {
+				if (d.P.Level != "" && d.P.Level != config.LevelManaged) || d.InDaemon || !d.freshRepo() {
+					return false
+				}
+				paths, _ := scaffold.PreviousShared(d.prevRepo())
+				return len(paths) > 0
+			},
+			Options: func(d *Draft) []tui.Option {
+				paths, _ := scaffold.PreviousShared(d.prevRepo())
+				return []tui.Option{
+					{Value: "yes", Label: "yes", Help: fmt.Sprintf("copy %s from %s", strings.Join(paths, ", "), d.prevRepo())},
+					{Value: "no", Label: "no", Help: "start without it"},
+				}
+			},
+			Get: func(d *Draft) string { return orStr(d.Carry, "yes") },
+			Set: func(d *Draft, v string) error {
+				if err := oneOf("yes", "no")(v); err != nil {
+					return err
+				}
+				d.Carry = v
+				return nil
+			},
 		},
 		{
 			Key: "notify_unlock", Section: "Dashboard", Title: "Notify before unlock", Kind: KindBool,
@@ -616,6 +682,84 @@ func assistedField(key, title, help string, choice bool, ptr func(*contract.File
 	return f
 }
 
+// freshRepo: the repo has no aoc.toml yet (setup is about to start it).
+func (d *Draft) freshRepo() bool {
+	_, err := os.Stat(filepath.Join(d.repoAbs(), "aoc.toml"))
+	return err != nil
+}
+
+// prevRepo is the previous year's repo, by the draft's own repo setting.
+func (d *Draft) prevRepo() string {
+	cfg := d.a.Config
+	cfg.Profile = d.P
+	return cfg.RepoFor(d.Year-1, "", d.c.home())
+}
+
+// sharedDefault is the shared code answer nobody gave: what the repo
+// declares; none for an existing repo without [shared] (it is not changed
+// unasked); for a new repo, last year's paths when it had any, else lib.
+func (d *Draft) sharedDefault() string {
+	if c, err := contract.Load(d.repoAbs()); err == nil {
+		if ps := c.SharedPaths(); len(ps) > 0 {
+			return strings.Join(ps, ", ")
+		}
+		return "none"
+	}
+	if ps, _ := scaffold.PreviousShared(d.prevRepo()); len(ps) > 0 {
+		return strings.Join(ps, ", ")
+	}
+	return "lib"
+}
+
+// sharedChange reports whether Apply has [shared] work to do.
+func (d *Draft) sharedChange() bool {
+	return d.Shared != "" && d.Shared != d.sharedDefault() || d.Carry == "no"
+}
+
+// applyShared writes the shared code answer to aoc.toml (none: nothing),
+// lets git keep it, and in a fresh repo copies last year's shared code
+// when asked (the default).
+func (d *Draft) applyShared(repo, lang string, fresh bool, ok, warn func(string, ...any)) {
+	prevPaths, prevTest := scaffold.PreviousShared(d.prevRepo())
+	v := orStr(d.Shared, d.sharedDefault())
+	if v != "none" {
+		var paths []string
+		for _, x := range strings.Split(v, ",") {
+			paths = append(paths, strings.TrimSpace(x))
+		}
+		test := scaffold.SharedTest(lang, paths)
+		if slices.Equal(paths, prevPaths) && prevTest != "" {
+			test = prevTest // last year's own command for the same code
+		}
+		changed, err := scaffold.WriteShared(repo, paths, test)
+		if err != nil {
+			warn("[shared] in %s/aoc.toml: %v", repo, err)
+		} else if changed {
+			ok("%s/aoc.toml: [shared] paths = %s", repo, strings.Join(paths, ", "))
+			// Only with a new declaration: an existing repo's .gitignore
+			// is not touched on every setup.
+			if allowed, err := scaffold.AllowShared(repo, lang, paths); err != nil {
+				warn(".gitignore: %v", err)
+			} else if len(allowed) > 0 {
+				ok(".gitignore keeps the source files in %s", strings.Join(allowed, ", "))
+			}
+		}
+	}
+	if !fresh || len(prevPaths) == 0 || orStr(d.Carry, "yes") != "yes" || filepath.Clean(d.prevRepo()) == filepath.Clean(repo) {
+		return
+	}
+	copied, kept, err := scaffold.CopyShared(d.prevRepo(), repo, prevPaths)
+	if err != nil {
+		warn("copying shared code from %s: %v", d.prevRepo(), err)
+	}
+	if len(copied) > 0 {
+		ok("copied %d file(s) of shared code (%s) from %s", len(copied), strings.Join(prevPaths, ", "), d.prevRepo())
+	}
+	if len(kept) > 0 {
+		ok("kept %d file(s) that were there already: %s", len(kept), strings.Join(kept, ", "))
+	}
+}
+
 func orStr(v, def string) string {
 	if v == "" {
 		return def
@@ -679,6 +823,7 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 	if d.InDaemon {
 		level = "untouched"
 	}
+	fresh := d.freshRepo() // before the templates give it an aoc.toml
 	switch level {
 	case config.LevelManaged:
 		created, err := scaffold.InitRepo(scaffold.Options{Repo: repo, Lang: p.Lang, Layout: p.Layout, Year: d.Year, GitHub: p.GitHub})
@@ -717,6 +862,9 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 				ok("git initialised (its .gitignore allows only code)")
 			}
 		}
+	}
+	if level == config.LevelManaged {
+		d.applyShared(repo, p.Lang, fresh, ok, warn)
 	}
 
 	// The cookie: stored, moved to the new store, or removed.

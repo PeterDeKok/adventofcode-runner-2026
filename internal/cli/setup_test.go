@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,12 +142,12 @@ func (h *harness) firstSample(day int) string {
 func TestSetupInteractive(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
 	// The first cookie paste is not a cookie: explained and asked again.
-	answers := []string{"me@example.invalid", "", "~/aoc", "node", "file", "s3cr3t", "session=" + testCookie}
+	answers := []string{"me@example.invalid", "", "~/aoc", "node", "", "file", "s3cr3t", "session=" + testCookie}
 	out, e, prompts, code := h.runAsk(answers, "setup")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, e)
 	}
-	if len(prompts) != 8 || !strings.HasPrefix(prompts[7], "Start at login") || !strings.HasPrefix(prompts[4], "Cookie store") || !strings.HasPrefix(prompts[5], "(secret) Session cookie") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") {
+	if len(prompts) != 9 || !strings.HasPrefix(prompts[8], "Start at login") || !strings.HasPrefix(prompts[4], "Shared code [lib]") || !strings.HasPrefix(prompts[5], "Cookie store") || !strings.HasPrefix(prompts[6], "(secret) Session cookie") || !strings.HasPrefix(prompts[7], "(secret) Session cookie") {
 		t.Fatalf("prompts: %q", prompts)
 	}
 	if strings.Contains(out+e, testCookie[:16]) || strings.Contains(out+e, "s3cr3t") {
@@ -262,7 +263,7 @@ func TestSetupAsksBeforeUsingAForeignDirectory(t *testing.T) {
 	fresh := filepath.Join(t.TempDir(), "solutions")
 
 	// Interactive: asked; "no" asks for the directory again.
-	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", foreign, "n", fresh, "go", "file", ""}, "setup")
+	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", foreign, "n", fresh, "go", "", "file", ""}, "setup")
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
@@ -326,11 +327,11 @@ func TestSetupSecretStores(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "solutions")
 
 	// agent (offered first: the agent has a key), key 1, a cookie.
-	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", repo, "go", "", "1", testCookie}, "setup")
+	out, e, prompts, code := h.runAsk([]string{"me@example.invalid", "", repo, "go", "", "", "1", testCookie}, "setup")
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
-	if !strings.Contains(prompts[4], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 signs the same way") {
+	if !strings.Contains(prompts[5], "[agent]") || !strings.Contains(out, "aoc secrets test") || !strings.Contains(out, "Ed25519 signs the same way") {
 		t.Fatalf("agent not offered or not explained: %q\n%s", prompts, out)
 	}
 	// The socket is kept: a daemon started at login may get another agent.
@@ -359,7 +360,7 @@ func TestSetupSecretStores(t *testing.T) {
 		t.Fatalf("ssh-add: %v %s", err, out)
 	}
 	first := h.profile().Secret.AgentKey
-	if out, e, _, code := h.runAsk([]string{"", "", "", "", "", "2", ""}, "setup"); code != 0 || !strings.Contains(out, "re-encrypted for the new agent key") {
+	if out, e, _, code := h.runAsk([]string{"", "", "", "", "", "", "2", ""}, "setup"); code != 0 || !strings.Contains(out, "re-encrypted for the new agent key") {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
 	if h.profile().Secret.AgentKey == first {
@@ -374,7 +375,7 @@ func TestSetupSecretStores(t *testing.T) {
 	}
 
 	// Switch to file, keeping the cookie (Enter): moved, vault emptied.
-	if _, e, _, code := h.runAsk([]string{"", "", "", "", "file", ""}, "setup"); code != 0 {
+	if _, e, _, code := h.runAsk([]string{"", "", "", "", "", "file", ""}, "setup"); code != 0 {
 		t.Fatal(e)
 	}
 	if b, _ := os.ReadFile(plain); strings.TrimSpace(string(b)) != testCookie {
@@ -385,8 +386,8 @@ func TestSetupSecretStores(t *testing.T) {
 	}
 
 	// none: the cookie is removed, and nothing asks for one.
-	out, e, prompts, code = h.runAsk([]string{"", "", "", "", "none"}, "setup")
-	if code != 0 || len(prompts) != 6 {
+	out, e, prompts, code = h.runAsk([]string{"", "", "", "", "", "none"}, "setup")
+	if code != 0 || len(prompts) != 7 {
 		t.Fatalf("%d %q %s %s", code, prompts, out, e)
 	}
 	if _, err := os.Stat(plain); !os.IsNotExist(err) {
@@ -444,5 +445,124 @@ func TestSetupOffersModeTags(t *testing.T) {
 	if b, _ := os.ReadFile(toml); !strings.Contains(string(b), `build = "go build -tags \"{tags}\" -o bin/{bin} ./{dir}"`) ||
 		!strings.Contains(string(b), `test = "go test -tags \"{tags}\" ./{dir}"`) {
 		t.Fatalf("not added:\n%s", b)
+	}
+}
+
+// prevRepo makes a year's repo that declares lib/ as shared code, with a
+// tracked file there, one only ignored, and a day's code (not shared).
+func prevRepo(t *testing.T, dir string) {
+	t.Helper()
+	for name, body := range map[string]string{
+		"aoc.toml":    "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n\n[shared]\npaths = [\"lib\"]\ntest = \"go test ./lib/... # mine\"\n",
+		".gitignore":  "*.out\n",
+		"lib/grid.go": "package lib // last year\n", "lib/x.out": "ignored", "d01/main.go": "package main\n",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o644)
+	}
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+// Managed setup asks where shared code lives and writes [shared]; a new
+// year's repo starts with last year's shared code (tracked files only)
+// unless told not to; "none" writes nothing; an existing repo is left as it
+// is.
+func TestSetupSharedCode(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	home := h.env["HOME"]
+	prevRepo(t, filepath.Join(home, "adventofcode-2025"))
+	repo := filepath.Join(home, "adventofcode-2026")
+	out, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-repo", "~/adventofcode-2026")
+	if code != 0 {
+		t.Fatalf("%s %s", out, e)
+	}
+	c, err := contract.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.SharedTestPlan(""); strings.Join(c.SharedPaths(), ",") != "lib" || p.Run != "go test ./lib/... # mine" {
+		t.Fatalf("[shared]: %q %q\n%s", c.SharedPaths(), p.Run, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "lib", "grid.go")); string(b) != "package lib // last year\n" || !strings.Contains(out, "copied 1 file(s) of shared code") {
+		t.Fatalf("not carried: %q\n%s", b, out)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "lib", "x.out")); err == nil {
+		t.Fatal("an ignored file was carried")
+	}
+	if _, err := os.Stat(filepath.Join(repo, "d01", "main.go")); err != nil {
+		t.Fatal("day 1 not scaffolded")
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "d01", "main.go")); string(b) == "package main\n" {
+		t.Fatal("a day's code was carried as shared code")
+	}
+	if exec.Command("git", "-C", repo, "check-ignore", "-q", "lib/grid.go").Run() == nil {
+		t.Fatal("the allow-list ignores the carried code")
+	}
+	// Run again: the repo exists, nothing is copied or changed.
+	os.WriteFile(filepath.Join(repo, "lib", "grid.go"), []byte("package lib // edited\n"), 0o644)
+	before, _ := os.ReadFile(filepath.Join(repo, "aoc.toml"))
+	if out, e, code := h.run("setup", "-yes"); code != 0 || strings.Contains(out, "copied") {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if after, _ := os.ReadFile(filepath.Join(repo, "aoc.toml")); string(after) != string(before) {
+		t.Fatal("an existing repo's aoc.toml changed")
+	}
+
+	// Told not to carry, and none: a bare repo, no section.
+	h2 := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	prevRepo(t, filepath.Join(h2.env["HOME"], "adventofcode-2025"))
+	if _, e, code := h2.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-repo", "~/adventofcode-2026", "-carry-shared", "no", "-shared", "none"); code != 0 {
+		t.Fatal(e)
+	}
+	repo2 := filepath.Join(h2.env["HOME"], "adventofcode-2026")
+	if _, err := os.Stat(filepath.Join(repo2, "lib")); err == nil {
+		t.Fatal("carried though told not to")
+	}
+	if c, _ := contract.Load(repo2); c.SharedPaths() != nil {
+		t.Fatal("none wrote a [shared] section")
+	}
+	if _, e, code := h2.run("setup", "-yes", "-shared", "../out"); code != 2 || !strings.Contains(e, "-shared") {
+		t.Fatalf("a path outside the repo: %d %s", code, e)
+	}
+}
+
+// aoc new that creates a year's repo offers last year's shared code: with a
+// terminal it asks, -carry-shared answers, without either nothing is copied.
+func TestNewCarriesSharedCode(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(time.Hour))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-repo", "~/adventofcode-2026"); code != 0 {
+		t.Fatal(e)
+	}
+	home := h.env["HOME"]
+	prevRepo(t, filepath.Join(home, "adventofcode-2023"))
+	if _, e, code := h.run("new", "-year", "2024", "1"); code != 0 {
+		t.Fatal(e)
+	}
+	if _, err := os.Stat(filepath.Join(home, "adventofcode-2024", "lib")); err == nil {
+		t.Fatal("copied without being asked")
+	}
+	prevRepo(t, filepath.Join(home, "adventofcode-2020"))
+	var outb, errb bytes.Buffer
+	var asked []string
+	code := Run(context.Background(), Env{Stdout: &outb, Stderr: &errb, Getenv: func(k string) string { return h.env[k] },
+		Confirm: func(p string) (bool, error) { asked = append(asked, p); return true, nil }}, []string{"new", "-year", "2021", "1"})
+	if code != 0 || !strings.Contains(outb.String(), "copied 1 file(s)") || len(asked) != 1 || !strings.Contains(asked[0], "(lib)") {
+		t.Fatalf("%d %q %s %s", code, asked, outb.String(), errb.String())
+	}
+	if c, _ := contract.Load(filepath.Join(home, "adventofcode-2021")); strings.Join(c.SharedPaths(), ",") != "lib" {
+		t.Fatal("[shared] not declared in the new repo")
+	}
+	prevRepo(t, filepath.Join(home, "adventofcode-2017"))
+	if out, e, code := h.run("new", "-year", "2018", "-carry-shared", "yes", "1"); code != 0 || !strings.Contains(out, "copied 1 file(s)") {
+		t.Fatalf("%d %s %s", code, out, e)
 	}
 }
