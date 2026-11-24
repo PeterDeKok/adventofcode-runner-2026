@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { drawCandidates, drawings, parseData, ticks, type Drawing, type Frames, type Points } from "./viz";
+import { coloured, drawCandidates, drawings, parseData, rowWidth, styleRow, ticks, type Drawing, type Frame, type Frames, type Points } from "./viz";
+import { css } from "./output";
 
 // Categorical order, validated for the dark surface (dataviz reference
 // palette, dark steps): identity follows the series, never its rank.
@@ -210,6 +211,11 @@ export function FramesPlayer(props: { data: Frames }) {
     return () => clearTimeout(t);
   }, [playing, i, fps, frames.length]);
   const f = frames[Math.min(i, frames.length - 1)];
+  // Frames without colour render exactly as before; with it, every frame
+  // gets the widest row's width (escapes take no room), so playing does not
+  // make the box jump.
+  const anyColour = useMemo(() => frames.some(coloured), [frames]);
+  const width = useMemo(() => (anyColour ? frames.reduce((w, x) => x.rows.reduce((v, row) => Math.max(v, rowWidth(row)), w), 0) : 0), [frames, anyColour]);
   return (
     <div className="replay">
       <div className="tabs">
@@ -223,7 +229,20 @@ export function FramesPlayer(props: { data: Frames }) {
       </div>
       <input className="replay-pos" type="range" min={0} max={frames.length - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
-      <pre className="snippet replay-screen">{f.rows.join("\n")}</pre>
+      {anyColour ? <ColouredFrame frame={f} width={width} /> : <pre className="snippet replay-screen">{f.rows.join("\n")}</pre>}
     </div>
+  );
+}
+
+/** A frame with its ANSI colours and palette applied, row by row. */
+function ColouredFrame(props: { frame: Frame; width: number }) {
+  return (
+    <pre className="snippet replay-screen" style={{ minWidth: `${props.width}ch` }}>
+      {props.frame.rows.map((row, r) => (
+        <div key={r}>
+          {row === "" ? "\u00a0" : styleRow(row, props.frame.palette).map((x, i) => <span key={i} style={css(x.style)}>{x.text}</span>)}
+        </div>
+      ))}
+    </pre>
   );
 }

@@ -5,7 +5,8 @@ import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
 import { Term, type Cell } from "./term";
 import { cutNote, hiddenNote, tail } from "./outtail";
 
-function css(s: Style): CSSProperties | undefined {
+/** A style as inline CSS (undefined: plain). */
+export function css(s: Style): CSSProperties | undefined {
   if (!s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline) return undefined;
   return {
     color: s.fg, background: s.bg, fontWeight: s.bold ? 700 : undefined, opacity: s.dim ? 0.6 : undefined,

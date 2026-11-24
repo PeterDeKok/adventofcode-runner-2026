@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { drawCandidates, drawings, parseData, ticks } from "./viz";
+import { coloured, drawCandidates, drawings, paletteStyle, parseData, rowWidth, styleRow, ticks } from "./viz";
+import { color256 } from "./ansi";
 
 describe("parseData", () => {
   it("reads points per series", () => {
@@ -37,5 +38,58 @@ describe("drawings", () => {
       { name: "path.jsonl", text: '{"frame":["@"],"label":"step 1"}\n' },
     ]);
     expect(got.map((d) => [d.name, d.data.frames.length])).toEqual([["grid.jsonl", 2], ["path.jsonl", 1]]);
+  });
+});
+
+describe("coloured frames", () => {
+  it("applies a palette to the frames after it, until the next one; palette lines are not skipped", () => {
+    const d = parseData([
+      '{"frame":["#."]}',
+      '{"palette":{"#":"green","O":"#e06c75",".":"dim","xx":"red","?":"not a colour!"}}',
+      '{"frame":["#O"]}',
+      '{"frame":[".#"]}',
+      '{"palette":{}}',
+      '{"frame":["##"]}',
+    ].join("\n"));
+    expect(d?.kind).toBe("frames");
+    if (d?.kind !== "frames") return;
+    expect(d.skipped).toBe(0);
+    expect(d.frames.map((f) => f.palette)).toEqual([
+      undefined,
+      { "#": { fg: color256(2) }, O: { fg: "#e06c75" }, ".": { dim: true } },
+      { "#": { fg: color256(2) }, O: { fg: "#e06c75" }, ".": { dim: true } },
+      undefined,
+    ]);
+    expect(d.frames.map(coloured)).toEqual([false, true, true, false]);
+  });
+  it("knows the 16 ANSI names, CSS names and hex, dim and bold", () => {
+    expect(paletteStyle("red")).toEqual({ fg: color256(1) });
+    expect(paletteStyle("bright_red")).toEqual({ fg: color256(9) });
+    expect(paletteStyle("Bright Black")).toEqual({ fg: color256(8) });
+    expect(paletteStyle("brightWhite")).toEqual({ fg: color256(15) });
+    expect(paletteStyle("rebeccapurple")).toEqual({ fg: "rebeccapurple" });
+    expect(paletteStyle("#abc")).toEqual({ fg: "#abc" });
+    expect(paletteStyle("bold")).toEqual({ bold: true });
+    expect(paletteStyle("#12")).toBeNull();
+    expect(paletteStyle(3)).toBeNull();
+  });
+  it("lets a row's own ANSI codes win over the palette for their cells", () => {
+    const pal = { "#": { fg: "green" }, ".": { dim: true } };
+    const runs = styleRow("#.\x1b[31m#.\x1b[0m#", pal);
+    expect(runs).toEqual([
+      { text: "#", style: { fg: "green" } },
+      { text: ".", style: { dim: true } },
+      { text: "#.", style: { fg: color256(1) } },
+      { text: "#", style: { fg: "green" } },
+    ]);
+  });
+  it("measures rows without their escapes", () => {
+    expect(rowWidth("\x1b[31m##\x1b[0m.")).toBe(3);
+    expect(rowWidth("é#")).toBe(2);
+  });
+  it("leaves frames without colour as they were", () => {
+    const d = parseData('{"frame":["#.",".#"],"label":"step 1"}\n');
+    expect(d).toEqual({ kind: "frames", frames: [{ label: "step 1", rows: ["#.", ".#"] }], skipped: 0 });
+    if (d?.kind === "frames") expect(coloured(d.frames[0])).toBe(false);
   });
 });

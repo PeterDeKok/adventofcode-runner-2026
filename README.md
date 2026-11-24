@@ -368,6 +368,13 @@ yours, and aoc keeps it:
   - `{"x": 3, "y": 17, "series": "queue"}` per line: a line chart, one line
     per series;
   - `{"frame": ["#..", ".#."], "label": "step 3"}` per line: frames to play.
+    Rows may hold ANSI colour codes (SGR: the 16 colours, 256 colours, RGB,
+    bold, dim), which the player renders; widths ignore them. A palette
+    line, `{"palette": {"#": "green", "O": "#e06c75", ".": "dim"}}`, colours
+    by character every frame after it, until the next palette line (`{}`
+    ends it): values are the 16 ANSI names (`red`, `bright_red`), CSS colour
+    names or hex, or `dim`/`bold`. A row's own ANSI codes win over the
+    palette for their cells. Frames without either look as they always did.
 
   A run that wrote frames files opens its details on a **draw** tab, first
   among the tabs: one player per frames file (the output, logs and replay
