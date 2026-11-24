@@ -24,8 +24,8 @@ const Schema = 1
 // Settings layer global → day → part. Empty fields inherit.
 type Settings struct {
 	Executor string `toml:"executor,omitempty" doc:"executor name: go | node"`
-	Build    string `toml:"build,omitempty" doc:"build command (shell), run once before the run phase; placeholders allowed"`
-	Run      string `toml:"run,omitempty" doc:"run command (shell); placeholders {day} {dd} {part} {input}"`
+	Build    string `toml:"build,omitempty" doc:"build command (shell), run once per mode before the run phase; placeholders allowed, {tags} for go build -tags"`
+	Run      string `toml:"run,omitempty" doc:"run command (shell); placeholders {day} {dd} {part} {input} {tags} {mode}"`
 	Test     string `toml:"test,omitempty" doc:"optional test command (shell) for aoc test; placeholders {day} {dd}; sample data in $PUZZLE_SAMPLES"`
 }
 
@@ -84,6 +84,11 @@ func init() {
 dNN/aoc.toml) -> day part -> solution ([solution.NAME]) -> solution part; aoc contract DAY
 shows where each value comes from. A day has the solution main plus the ones declared. The run
 command gets the input path and part through placeholders and prints the answer on stdout.
+Every build and run has a mode (speed, debug, draw; aoc run -mode, the dashboard's switch;
+default debug for samples, speed for your input, always speed for benchmarks): AOC_MODE in the
+environment, {mode} in commands, and {tags} = "" | DEBUG | DEBUG,DRAW for go build -tags "{tags}".
+Each mode is built separately. Channels: stdout is the answer (last line), stderr debug output,
+drawings are .jsonl frames files in $AOC_OUT.
 Optional self-timing: print a line {"aoc_timing_ns": N} on stderr. Without aoc.toml, a
 Makefile with targets run-dDD-pP (INPUT=<path>), optional build-dDD, and AOC_EXECUTOR := <name>
 (extra solutions: run-dDD-pP-NAME, build-dDD-NAME, test-dDD-NAME)
@@ -120,7 +125,8 @@ type Plan struct {
 	Executor string
 	Build    string // empty: nothing to build
 	Run      string
-	// BuildKey identifies the build so identical builds run once per invocation.
+	// BuildKey identifies the build so identical builds run once per
+	// invocation: the expanded command and the mode.
 	BuildKey string
 }
 
@@ -257,7 +263,7 @@ func suffix(solution string) string {
 	return "-" + solution
 }
 
-func (m *makefile) resolve(day, part int, solution, input string) (Plan, error) {
+func (m *makefile) resolve(day, part int, solution, input, mode string) (Plan, error) {
 	run := fmt.Sprintf("run-d%02d-p%d%s", day, part, suffix(solution))
 	if !m.has(run) {
 		return Plan{}, fmt.Errorf("Makefile: no target %s", run)
@@ -268,7 +274,7 @@ func (m *makefile) resolve(day, part int, solution, input string) (Plan, error) 
 	}
 	if b := fmt.Sprintf("build-d%02d%s", day, suffix(solution)); m.has(b) {
 		p.Build = "make --no-print-directory -s " + b
-		p.BuildKey = p.Build
+		p.BuildKey = buildKey(p.Build, mode)
 	}
 	if p.Executor == "" {
 		return p, ErrNoExecutor

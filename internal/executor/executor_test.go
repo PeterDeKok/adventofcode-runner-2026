@@ -28,13 +28,31 @@ func TestNativeEnvironmentIsAllowlisted(t *testing.T) {
 	if r.Err != nil {
 		t.Fatal(r.Err, string(r.Stderr))
 	}
-	out := string(r.Stdout)
+	// AOC_MODE is the tool's own, chosen per run, never the host's.
+	out := strings.Replace(string(r.Stdout), "AOC_MODE=speed\n", "", 1)
 	if strings.Contains(out, "COOKIE-123") || strings.Contains(out, "AOC_") || strings.Contains(out, "nope") ||
 		strings.Contains(out, "SSH_AUTH_SOCK") || strings.Contains(out, "XDG_CONFIG_HOME") {
 		t.Fatalf("leaked into the executor:\n%s", out)
 	}
 	if !strings.Contains(out, "HOME=/home/x") {
 		t.Fatalf("allowlisted variable missing:\n%s", out)
+	}
+}
+
+// The run mode reaches every phase as AOC_MODE ("" is speed), and the
+// contract's Env cannot set it.
+func TestNativeModeEnv(t *testing.T) {
+	for _, tc := range []struct{ mode, phase, want string }{
+		{"", "build", "speed"}, {"debug", "build", "debug"}, {"draw", "run", "draw"}, {"speed", "run", "speed"},
+	} {
+		r := Native{}.Run(context.Background(), Spec{Executor: "go", Dir: t.TempDir(), Command: `echo "$AOC_MODE"`, Phase: tc.phase, Mode: tc.mode})
+		if r.Err != nil || Answer(r.Stdout) != tc.want {
+			t.Errorf("mode %q %s: %q %v", tc.mode, tc.phase, r.Stdout, r.Err)
+		}
+	}
+	r := Native{}.Run(context.Background(), Spec{Executor: "go", Dir: t.TempDir(), Command: "true", Env: []string{"AOC_MODE=draw"}})
+	if r.Err == nil {
+		t.Error("Env must not set AOC_MODE")
 	}
 }
 

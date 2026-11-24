@@ -167,6 +167,7 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 	env := envList(m.BuildEnv)
 	proxy := "http://" + ProxyAddr
 	env = append(env, "HTTPS_PROXY="+proxy, "https_proxy="+proxy, "HTTP_PROXY="+proxy, "http_proxy="+proxy, "NO_PROXY=localhost,127.0.0.1")
+	env = append(env, executor.ModeEnv(s.Mode))
 	res, wall, err := sess.Exec(vmctx, agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}, s.Output)
 	if err != nil {
 		return r, err
@@ -249,7 +250,7 @@ func collectFiles(ctx context.Context, sess *Session, dir string) (int, bool, er
 }
 
 // StartRun boots a run VM with the workspace of s's build (s.Executor,
-// s.Dir, s.BuildKey; the repo itself when nothing was built).
+// s.Dir, s.BuildKey, s.Mode; the repo itself when nothing was built).
 func (e *Executor) StartRun(ctx context.Context, s executor.Spec) (*RunVM, error) {
 	m, err := e.manifest(s.Executor)
 	if err != nil {
@@ -279,7 +280,8 @@ func (e *Executor) StartRun(ctx context.Context, s executor.Spec) (*RunVM, error
 		sess.Close()
 		return nil, err
 	}
-	return &RunVM{sess: sess, env: envList(m.RunEnv), gate: gate}, nil
+	// The mode is the build's (s.Mode): every run in this VM runs that build.
+	return &RunVM{sess: sess, env: append(envList(m.RunEnv), executor.ModeEnv(s.Mode)), gate: gate}, nil
 }
 
 // Bench is "canonical" when the benchmark gate passed at boot, else

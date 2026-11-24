@@ -51,12 +51,12 @@ run = "bin/{bin} --two {input}"
 	}
 
 	// main: the day file's run wins over root [day.03]'s (both exist).
-	p, err := c.Resolve(3, 1, "", "/in put")
+	p, err := c.Resolve(3, 1, "", "/in put", "")
 	if err != nil || p.Build != "go build -o bin/d03 ./d03" || p.Run != "bin/d03 1 '/in put'" {
 		t.Fatalf("main: %+v %v", p, err)
 	}
 	// fast part 2: its own directory, the solution part's run, the day part's executor.
-	p, err = c.Resolve(3, 2, "fast", "/in")
+	p, err = c.Resolve(3, 2, "fast", "/in", "")
 	if err != nil || p.Build != "go build -o bin/d03-fast ./d03/fast" || p.Run != "bin/d03-fast --two /in" || p.Executor != "node" {
 		t.Fatalf("fast: %+v %v", p, err)
 	}
@@ -73,16 +73,16 @@ run = "bin/{bin} --two {input}"
 	if b, _ := c.BenchSolution(4); b != "main" {
 		t.Fatalf("bench default: %s", b)
 	}
-	tp, _ := c.TestPlan(3, "fast")
+	tp, _ := c.TestPlan(3, "fast", "")
 	if tp.Run != "go test -short ./d03/fast" {
 		t.Fatalf("test plan: %+v", tp)
 	}
 
 	// Declared but its directory is missing; not declared at all.
-	if _, err := c.Resolve(3, 1, "bitset", "/in"); err == nil || !strings.Contains(err.Error(), "d03/bitset does not exist") {
+	if _, err := c.Resolve(3, 1, "bitset", "/in", ""); err == nil || !strings.Contains(err.Error(), "d03/bitset does not exist") {
 		t.Fatalf("missing dir: %v", err)
 	}
-	if _, err := c.Resolve(3, 1, "nope", "/in"); err == nil || !strings.Contains(err.Error(), "declared: main, bitset, fast") {
+	if _, err := c.Resolve(3, 1, "nope", "/in", ""); err == nil || !strings.Contains(err.Error(), "declared: main, bitset, fast") {
 		t.Fatalf("unknown: %v", err)
 	}
 }
@@ -93,13 +93,13 @@ func TestExtraSolutionMustNotRunMain(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "aoc.toml"), "schema = 1\nexecutor = \"go\"\nbuild = \"go build -o bin/d{dd} ./d{dd}\"\nrun = \"bin/d{dd} {part} {input}\"\n")
 	writeFile(t, filepath.Join(dir, "d01", "aoc.toml"), "schema = 1\n[solution.fast]\n")
 	c, _ := Load(dir)
-	if _, err := c.Resolve(1, 1, "fast", "/in"); !errors.Is(err, ErrSameAsMain) {
+	if _, err := c.Resolve(1, 1, "fast", "/in", ""); !errors.Is(err, ErrSameAsMain) {
 		t.Fatalf("got %v", err)
 	}
 	// Its own commands fix it.
 	writeFile(t, filepath.Join(dir, "d01", "aoc.toml"), "schema = 1\n[solution.fast]\nbuild = \"go build -o bin/d01-fast ./d01/fast\"\nrun = \"bin/d01-fast {part} {input}\"\n")
 	c, _ = Load(dir)
-	if p, err := c.Resolve(1, 1, "fast", "/in"); err != nil || p.Run != "bin/d01-fast 1 /in" {
+	if p, err := c.Resolve(1, 1, "fast", "/in", ""); err != nil || p.Run != "bin/d01-fast 1 /in" {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -136,11 +136,11 @@ func TestMakefileSolutions(t *testing.T) {
 	if got, _ := c.Solutions(5); !slices.Equal(got, []string{"main", "fast"}) {
 		t.Fatalf("%v", got)
 	}
-	p, err := c.Resolve(5, 1, "fast", "/in")
+	p, err := c.Resolve(5, 1, "fast", "/in", "")
 	if err != nil || !strings.Contains(p.Run, "run-d05-p1-fast") || !strings.Contains(p.Build, "build-d05-fast") {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err := c.Resolve(5, 2, "fast", "/in"); err == nil {
+	if _, err := c.Resolve(5, 2, "fast", "/in", ""); err == nil {
 		t.Fatal("missing target accepted")
 	}
 }

@@ -91,6 +91,14 @@ func TestDevVM(t *testing.T) {
 	if r.Err != nil || streams[executor.Stderr] != "a\nc\n" || streams[executor.Stdout] != "b\n" || first > 100*time.Millisecond || last < 300*time.Millisecond {
 		t.Fatalf("streamed %q, first %v, last %v (%v)", streams, first, last, r.Err)
 	}
+	// The run mode reaches the guest as AOC_MODE, in builds and runs
+	// alike (speed when none is given).
+	for _, m := range []struct{ phase, mode, want string }{{"build", "debug", "debug"}, {"run", "draw", "draw"}, {"run", "", "speed"}} {
+		r := d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: `echo "$AOC_MODE"`, Phase: m.phase, Mode: m.mode, Timeout: time.Minute})
+		if r.Err != nil || strings.TrimSpace(string(r.Stdout)) != m.want {
+			t.Fatalf("AOC_MODE in a %s (%q): %q %v", m.phase, m.mode, r.Stdout, r.Err)
+		}
+	}
 	// No network while code runs: the proxy refuses.
 	r = phase("run", "wget -q -T 5 -O- https://proxy.golang.org/ 2>&1 || curl -s -m 5 https://proxy.golang.org/ 2>&1 || echo nonet", "")
 	if strings.Contains(string(r.Stdout), "<html") {

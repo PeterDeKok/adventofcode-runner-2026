@@ -31,6 +31,8 @@ type testMachine struct {
 	// alter, when set, rewrites what a run on an input (its path)
 	// printed: code whose answer changes between runs.
 	alter func(input string, stdout []byte) []byte
+	// modes are the modes builds and run VMs were given.
+	modes []string
 }
 
 const testInput = "/aoc-test-input"
@@ -45,9 +47,11 @@ func (m *testMachine) Gate() (bool, string) {
 	return false, "governor: powersave"
 }
 func (m *testMachine) Build(ctx context.Context, s executor.Spec) executor.Result {
+	m.modes = append(m.modes, "build:"+s.Mode)
 	return executor.Native{}.Run(ctx, s)
 }
 func (m *testMachine) StartRun(_ context.Context, s executor.Spec) (Session, error) {
+	m.modes = append(m.modes, "run:"+s.Mode)
 	return &testSession{m: m, dir: s.Dir}, nil
 }
 

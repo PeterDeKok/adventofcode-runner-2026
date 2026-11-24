@@ -101,7 +101,7 @@ func NewSolution(o Options, day int, so SolutionOptions) (SolutionResult, error)
 	// Declare it. Root commands without {dir} would build main again, so the
 	// solution then gets the language's commands in the day file.
 	block := "\n[solution." + so.Name + "]\n"
-	if _, err := c.Resolve(day, 1, contract.Main, "x"); err == nil {
+	if _, err := c.Resolve(day, 1, contract.Main, "x", ""); err == nil {
 		if needsOwn(c, day) {
 			cmd, ok := commands[o.Lang]
 			if !ok {

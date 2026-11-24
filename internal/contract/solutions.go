@@ -346,10 +346,14 @@ func (c *Contract) unknown(day int, solution string) error {
 	return fmt.Errorf("day %d has no solution %q (declared: %s; add one with aoc new %d %s)", day, solution, strings.Join(all, ", "), day, solution)
 }
 
-// expand substitutes placeholders in a command.
-func (c *Contract) expand(cmd string, day, part int, solution, input string) string {
+// expand substitutes placeholders in a command. mode is the run's mode
+// ("" is speed): {tags} and {mode} carry it to the build tool.
+func (c *Contract) expand(cmd string, day, part int, solution, input, mode string) string {
 	dir := c.SolutionDir(day, solution)
+	mode = RunMode(mode)
 	return strings.NewReplacer(
+		"{tags}", Tags(mode),
+		"{mode}", mode,
 		"{day}", strconv.Itoa(day),
 		"{dd}", fmt.Sprintf("%02d", day),
 		"{part}", strconv.Itoa(part),
@@ -360,10 +364,10 @@ func (c *Contract) expand(cmd string, day, part int, solution, input string) str
 	).Replace(cmd)
 }
 
-// Resolve returns the plan for a day, part and solution ("" is main).
-// inputPath is substituted into the commands (shell-quoted). A missing
-// executor yields ErrNoExecutor.
-func (c *Contract) Resolve(day, part int, solution, inputPath string) (Plan, error) {
+// Resolve returns the plan for a day, part and solution ("" is main) in a
+// run mode ("" is speed). inputPath is substituted into the commands
+// (shell-quoted). A missing executor yields ErrNoExecutor.
+func (c *Contract) Resolve(day, part int, solution, inputPath, mode string) (Plan, error) {
 	solution = orMain(solution)
 	if ok, err := c.HasSolution(day, solution); err != nil {
 		return Plan{}, err
@@ -371,7 +375,7 @@ func (c *Contract) Resolve(day, part int, solution, inputPath string) (Plan, err
 		return Plan{}, c.unknown(day, solution)
 	}
 	if c.make != nil {
-		return c.make.resolve(day, part, solution, inputPath)
+		return c.make.resolve(day, part, solution, inputPath, mode)
 	}
 	r, err := c.Settings(day, part, solution)
 	if err != nil {
@@ -380,10 +384,10 @@ func (c *Contract) Resolve(day, part int, solution, inputPath string) (Plan, err
 	if r.Run == "" {
 		return Plan{}, fmt.Errorf("aoc.toml: no run command for day %d part %d", day, part)
 	}
-	plan := Plan{Executor: r.Executor, Build: c.expand(r.Build, day, part, solution, inputPath), Run: c.expand(r.Run, day, part, solution, inputPath)}
-	plan.BuildKey = plan.Build
+	plan := Plan{Executor: r.Executor, Build: c.expand(r.Build, day, part, solution, inputPath, mode), Run: c.expand(r.Run, day, part, solution, inputPath, mode)}
+	plan.BuildKey = buildKey(plan.Build, mode)
 	if solution != Main {
-		if err := c.checkOwn(day, part, solution, plan, r); err != nil {
+		if err := c.checkOwn(day, part, solution, plan, r, mode); err != nil {
 			return Plan{}, err
 		}
 	}
@@ -395,14 +399,14 @@ func (c *Contract) Resolve(day, part int, solution, inputPath string) (Plan, err
 
 // checkOwn refuses an extra solution that would build or run main's code,
 // and one whose directory is missing while its commands use it.
-func (c *Contract) checkOwn(day, part int, solution string, plan Plan, r Resolved) error {
+func (c *Contract) checkOwn(day, part int, solution string, plan Plan, r Resolved, mode string) error {
 	m, err := c.Settings(day, part, Main)
 	if err != nil {
 		return err
 	}
-	mainBuild := c.expand(m.Build, day, part, Main, "")
-	mainRun := c.expand(m.Run, day, part, Main, "")
-	if (plan.Build != "" && c.expand(r.Build, day, part, solution, "") == mainBuild) || c.expand(r.Run, day, part, solution, "") == mainRun {
+	mainBuild := c.expand(m.Build, day, part, Main, "", mode)
+	mainRun := c.expand(m.Run, day, part, Main, "", mode)
+	if (plan.Build != "" && c.expand(r.Build, day, part, solution, "", mode) == mainBuild) || c.expand(r.Run, day, part, solution, "", mode) == mainRun {
 		return fmt.Errorf("day %d solution %s %w (use {dir} or {bin} in the commands, or give [solution.%s] its own)", day, solution, ErrSameAsMain, solution)
 	}
 	uses := func(s string) bool { return strings.Contains(s, "{dir}") || strings.Contains(s, "{bin}") }
@@ -415,10 +419,20 @@ func (c *Contract) checkOwn(day, part int, solution string, plan Plan, r Resolve
 	return nil
 }
 
-// TestPlan returns a day's test command for a solution (aoc test). Its Run
-// field is the test command; nothing is built first, since test tools build
-// for themselves.
-func (c *Contract) TestPlan(day int, solution string) (Plan, error) {
+// buildKey ties runs to their build: the expanded build command, and the
+// mode, which reaches the build as AOC_MODE even when the command has no
+// placeholder for it. Each mode's build is therefore its own.
+func buildKey(build, mode string) string {
+	if build == "" {
+		return ""
+	}
+	return RunMode(mode) + "\x00" + build
+}
+
+// TestPlan returns a day's test command for a solution (aoc test) in a run
+// mode. Its Run field is the test command; nothing is built first, since
+// test tools build for themselves.
+func (c *Contract) TestPlan(day int, solution, mode string) (Plan, error) {
 	solution = orMain(solution)
 	var p Plan
 	if ok, err := c.HasSolution(day, solution); err != nil {
@@ -440,7 +454,7 @@ func (c *Contract) TestPlan(day int, solution string) (Plan, error) {
 		if r.Test == "" {
 			return p, fmt.Errorf("aoc.toml: %w for day %d", ErrNoTest, day)
 		}
-		p = Plan{Executor: r.Executor, Run: c.expand(r.Test, day, 0, solution, "")}
+		p = Plan{Executor: r.Executor, Run: c.expand(r.Test, day, 0, solution, "", mode)}
 	}
 	if p.Executor == "" {
 		return p, ErrNoExecutor

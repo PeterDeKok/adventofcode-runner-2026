@@ -55,7 +55,7 @@ func init() {
 				for _, s := range sols {
 					c.Printf("\n%s · part %d · %s\n", s, *part, ct.SolutionDir(day, s))
 					if ct.Form != contract.FormTOML {
-						p, err := ct.Resolve(day, *part, s, "INPUT")
+						p, err := ct.Resolve(day, *part, s, "INPUT", "")
 						if err != nil {
 							c.Printf("  %v\n", err)
 							continue
@@ -76,7 +76,7 @@ func init() {
 						fmt.Fprintf(tw, "  %s\t%s\t(%s)\n", kv[0], orDash(kv[1]), from)
 					}
 					tw.Flush()
-					if _, err := ct.Resolve(day, *part, s, "INPUT"); err != nil {
+					if _, err := ct.Resolve(day, *part, s, "INPUT", ""); err != nil {
 						c.Printf("  ! %v\n", err)
 					}
 				}

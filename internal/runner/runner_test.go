@@ -217,7 +217,7 @@ func TestLintFindsCommittedInputs(t *testing.T) {
 
 // What a run prints is recorded next to the runs log, per stream in order,
 // with the build's output in the run that built (here the sample, which
-// runs first), and passed live; the record says it is there.
+// runs first, in the same mode), and passed live; the record says it is there.
 func TestRunOutputIsRecordedAndLive(t *testing.T) {
 	f := newFixture(t)
 	dir := t.TempDir()
@@ -230,7 +230,8 @@ run = "printf 'step 1\n' >&2; printf 'frame\n'; printf '{\"level\":\"info\",\"ms
 	f.r.Live = func(rec runs.Record) executor.OutputFunc {
 		return func(s executor.Stream, _ time.Duration, p []byte) { live = append(live, fmt.Sprintf("%d:%s", s, p)) }
 	}
-	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+	// One mode for both: one build (each mode builds for itself).
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}, Mode: "speed"})
 	if err != nil || len(out.Samples) != 1 || len(out.Main) != 1 || !out.Main[0].Output || !out.Samples[0].Output {
 		t.Fatalf("%+v %+v %v", out.Samples, out.Main, err)
 	}
@@ -343,5 +344,61 @@ func TestARunStartsTheDay(t *testing.T) {
 		if !ok || rec.Trigger != solvetime.Run || !rec.At.Equal(at) {
 			t.Fatalf("run at %v: %+v %v", at, rec, ok)
 		}
+	}
+}
+
+// The mode reaches build and run as AOC_MODE and {tags}; by default the
+// samples run in debug and the input in speed, each with its own build, and
+// an explicit mode applies to all of them. Every run records its mode.
+func TestRunModes(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte(`schema = 1
+executor = "go"
+build = "echo \"build $AOC_MODE {tags}\" >> builds.log"
+run = "echo \"run $AOC_MODE {mode}\" >&2; echo 42"
+`), 0o644)
+	builds := func() []string {
+		b, _ := os.ReadFile(filepath.Join(dir, "builds.log"))
+		os.Remove(filepath.Join(dir, "builds.log"))
+		return strings.Fields(strings.ReplaceAll(string(b), "\n", " | "))
+	}
+	stderr := func(rec runs.Record) string {
+		cs, _ := runs.ReadOutput(f.r.DataDir, year, day, rec.ID)
+		s := ""
+		for _, c := range cs {
+			if c.Stream == runs.StreamErr {
+				s += c.Data
+			}
+		}
+		return strings.TrimSpace(s)
+	}
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir})
+	if err != nil || len(out.Samples) != 1 || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if s, m := out.Samples[0], out.Main[0]; s.Variant != "debug" || m.Variant != "speed" || stderr(s) != "run debug debug" || stderr(m) != "run speed speed" {
+		t.Fatalf("auto: sample %q %q, input %q %q", s.Variant, stderr(s), m.Variant, stderr(m))
+	}
+	if got := strings.Join(builds(), " "); got != "build debug DEBUG | build speed |" {
+		t.Fatalf("auto builds: %q", got)
+	}
+	out, err = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Mode: "draw"})
+	if err != nil || out.Samples[0].Variant != "draw" || out.Main[0].Variant != "draw" || stderr(out.Main[0]) != "run draw draw" {
+		t.Fatalf("draw: %+v %v", out, err)
+	}
+	if got := strings.Join(builds(), " "); got != "build draw DEBUG,DRAW |" {
+		t.Fatalf("draw builds once: %q", got)
+	}
+	recs, _, _ := f.r.Runs.Read(year, day)
+	var got []string
+	for _, r := range recs {
+		got = append(got, r.Variant)
+	}
+	if strings.Join(got, ",") != "debug,speed,draw,draw" {
+		t.Fatalf("recorded variants %v", got)
+	}
+	if _, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Mode: "fast"}); err == nil {
+		t.Fatal("an unknown mode must be refused")
 	}
 }

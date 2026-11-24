@@ -43,6 +43,19 @@ type Spec struct {
 	// AOC_OUT (images, pages, data), within MaxFiles and MaxFilesBytes.
 	// Benchmarks never set it.
 	Files string
+	// Mode is the run mode (speed, debug, draw; "" is speed), passed to
+	// every phase as AOC_MODE: the build too, so a build script can pick
+	// its flags, and natively as in a VM.
+	Mode string
+}
+
+// ModeEnv is the AOC_MODE variable for a mode ("" is speed). Like AOC_OUT
+// it is chosen by the tool, never by the contract's Env.
+func ModeEnv(mode string) string {
+	if mode == "" {
+		mode = "speed"
+	}
+	return "AOC_MODE=" + mode
 }
 
 // Stream names an output stream.
@@ -199,6 +212,7 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		}
 		cmd.Env = append(cmd.Env, kv)
 	}
+	cmd.Env = append(cmd.Env, ModeEnv(s.Mode))
 	if s.Files != "" {
 		if err := os.MkdirAll(s.Files, 0o700); err != nil {
 			return Result{Err: fmt.Errorf("AOC_OUT: %w", err), ExitCode: -1}

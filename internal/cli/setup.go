@@ -498,7 +498,9 @@ func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time
 	if err != nil {
 		return err
 	}
-	plan, err := ct.TestPlan(day, solution)
+	// Tests run against the samples, so they get the samples' mode: debug
+	// ({tags}, AOC_MODE), as aoc run gives samples by default.
+	plan, err := ct.TestPlan(day, solution, contract.ModeDebug)
 	if err != nil {
 		return err
 	}
@@ -537,7 +539,7 @@ func runTests(c *Ctx, year, day int, solution, explicitRepo string, timeout time
 	// The test output as it is written, in full (the result keeps only tails).
 	res := ex.Run(c, executor.Spec{Phase: "test",
 		Executor: plan.Executor, Dir: ct.Dir, Command: plan.Run, Timeout: timeout,
-		Env: []string{"PUZZLE_SAMPLES=" + tmp},
+		Env: []string{"PUZZLE_SAMPLES=" + tmp}, Mode: contract.ModeDebug,
 		Output: func(s executor.Stream, _ time.Duration, p []byte) {
 			if s == executor.Stdout {
 				c.Stdout.Write(p)

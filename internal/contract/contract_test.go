@@ -46,12 +46,12 @@ func TestTOMLLayering(t *testing.T) {
 		{12, 2, "go", "go build -o bin/aoc ./cmd/aoc", "bin/aoc-fast 12 2 /in/put.txt"},
 	}
 	for _, tc := range cases {
-		p, err := c.Resolve(tc.day, tc.part, "", "/in/put.txt")
+		p, err := c.Resolve(tc.day, tc.part, "", "/in/put.txt", "")
 		if err != nil || p.Executor != tc.exec || p.Build != tc.build || p.Run != tc.run {
 			t.Errorf("day %d part %d: %+v %v", tc.day, tc.part, p, err)
 		}
 	}
-	p, _ := c.Resolve(1, 1, "", "/a b/it's.txt")
+	p, _ := c.Resolve(1, 1, "", "/a b/it's.txt", "")
 	if p.Run != `bin/aoc 1 1 '/a b/it'\''s.txt'` {
 		t.Errorf("quoting: %s", p.Run)
 	}
@@ -61,7 +61,7 @@ func TestTOMLNoExecutor(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "aoc.toml", "schema = 1\nrun = \"x\"\n")
 	c, _ := Load(dir)
-	if _, err := c.Resolve(1, 1, "", "i"); !errors.Is(err, ErrNoExecutor) {
+	if _, err := c.Resolve(1, 1, "", "i", ""); !errors.Is(err, ErrNoExecutor) {
 		t.Fatal(err)
 	}
 	write(t, dir, "aoc.toml", "schema = 7\nrun = \"x\"\n")
@@ -77,17 +77,17 @@ func TestMakefileFallback(t *testing.T) {
 	if err != nil || c.Form != FormMakefile {
 		t.Fatal(err)
 	}
-	p, err := c.Resolve(5, 2, "", "/x/input.txt")
+	p, err := c.Resolve(5, 2, "", "/x/input.txt", "")
 	if err != nil || p.Executor != "go" || p.Build != "make --no-print-directory -s build-d05" ||
 		p.Run != "make --no-print-directory -s run-d05-p2 INPUT=/x/input.txt" {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err := c.Resolve(6, 1, "", "i"); err == nil {
+	if _, err := c.Resolve(6, 1, "", "i", ""); err == nil {
 		t.Fatal("missing target accepted")
 	}
 	write(t, dir, "Makefile", "run-d01-p1:\n\techo 1\n")
 	c, _ = Load(dir)
-	if _, err := c.Resolve(1, 1, "", "i"); !errors.Is(err, ErrNoExecutor) {
+	if _, err := c.Resolve(1, 1, "", "i", ""); !errors.Is(err, ErrNoExecutor) {
 		t.Fatal(err)
 	}
 }
@@ -111,11 +111,11 @@ func TestMakefilePatternRules(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "Makefile", "AOC_EXECUTOR := node\n\nbuild-d%:\n\ttrue\n\nrun-d%-p1:\n\t@node x $* $(INPUT)\n")
 	c, _ := Load(dir)
-	p, err := c.Resolve(9, 1, "", "i")
+	p, err := c.Resolve(9, 1, "", "i", "")
 	if err != nil || p.Executor != "node" || p.Build == "" {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err := c.Resolve(9, 2, "", "i"); err == nil {
+	if _, err := c.Resolve(9, 2, "", "i", ""); err == nil {
 		t.Fatal("run-d09-p2 does not exist")
 	}
 }
@@ -137,23 +137,23 @@ test = "node --test d07/"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := c.TestPlan(3, ""); err != nil || p.Run != "go test ./d03" || p.Executor != "go" {
+	if p, err := c.TestPlan(3, "", ""); err != nil || p.Run != "go test ./d03" || p.Executor != "go" {
 		t.Fatalf("day 3: %+v %v", p, err)
 	}
-	if p, err := c.TestPlan(7, ""); err != nil || p.Run != "node --test d07/" || p.Executor != "node" {
+	if p, err := c.TestPlan(7, "", ""); err != nil || p.Run != "node --test d07/" || p.Executor != "node" {
 		t.Fatalf("day 7: %+v %v", p, err)
 	}
 
 	write(t, dir, "aoc.toml", "schema = 1\nexecutor = \"go\"\nrun = \"x\"\n")
 	c, _ = Load(dir)
-	if _, err := c.TestPlan(3, ""); !errors.Is(err, ErrNoTest) {
+	if _, err := c.TestPlan(3, "", ""); !errors.Is(err, ErrNoTest) {
 		t.Fatalf("no test command: %v", err)
 	}
 
 	mk := t.TempDir()
 	write(t, mk, "Makefile", "AOC_EXECUTOR := go\nrun-d%-p1:\n\ttrue\ntest-d%:\n\tgo test ./...\n")
 	c, _ = Load(mk)
-	if p, err := c.TestPlan(4, ""); err != nil || p.Run != "make --no-print-directory -s test-d04" {
+	if p, err := c.TestPlan(4, "", ""); err != nil || p.Run != "make --no-print-directory -s test-d04" {
 		t.Fatalf("makefile: %+v %v", p, err)
 	}
 }

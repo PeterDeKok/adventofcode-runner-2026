@@ -180,7 +180,10 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 		byBuild := map[string]*unit{}
 		for _, sol := range sols {
 			for _, part := range parts {
-				plan, perr := c.Resolve(day, part, sol, e.Machine.GuestInput())
+				// Benchmarks measure the code as it would be submitted: always
+				// speed, whatever mode runs are in, so no debug or drawing
+				// code is timed.
+				plan, perr := c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
 				exeVer := ""
 				if perr == nil {
 					exeVer = e.Machine.Version(plan.Executor)

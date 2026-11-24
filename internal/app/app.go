@@ -251,7 +251,7 @@ func (a *App) WarmDev(ctx context.Context, year, day int) error {
 	if err != nil {
 		return err
 	}
-	plan, err := c.Resolve(day, 1, contract.Main, vm.GuestInput)
+	plan, err := c.Resolve(day, 1, contract.Main, vm.GuestInput, "")
 	if err != nil && plan.Executor == "" {
 		return err
 	}

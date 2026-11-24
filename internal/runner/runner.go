@@ -53,6 +53,9 @@ type Request struct {
 	// Trigger is recorded on every run (runs.TriggerWatch for watch runs;
 	// "" for runs someone asked for).
 	Trigger string
+	// Mode is the run mode choice (contract.Modes; "" is auto: samples in
+	// debug, inputs in speed). Each run records the mode it got.
+	Mode string
 }
 
 // Outcome of a request.
@@ -86,6 +89,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	var out Outcome
 	if req.Part != 1 && req.Part != 2 {
 		return out, fmt.Errorf("part must be 1 or 2")
+	}
+	if err := contract.CheckMode(req.Mode); err != nil {
+		return out, err
 	}
 	c, err := contract.Find(req.RepoDir)
 	if err != nil {
@@ -221,14 +227,14 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		ID: newID(), Year: b.req.Year, Day: b.req.Day, Part: b.req.Part, Solution: solutionField(b.req.Solution),
 		Input: e.ID, InputKind: e.Answers.Kind, Personal: e.Answers.Personal,
 		Mode: b.r.Exec.Name(), Repo: b.c.Dir, Form: string(b.c.Form), Commit: b.commit, Dirty: b.dirty,
-		Code: b.code, Trigger: b.req.Trigger,
+		Code: b.code, Trigger: b.req.Trigger, Variant: contract.ModeFor(b.req.Mode, e.Answers.Kind == inputs.KindSample),
 		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
 	}
 	inputArg := e.InputPath()
 	if g, ok := b.r.Exec.(executor.GuestPaths); ok {
 		inputArg = g.GuestInput()
 	}
-	plan, err := b.c.Resolve(b.req.Day, b.req.Part, b.req.Solution, inputArg)
+	plan, err := b.c.Resolve(b.req.Day, b.req.Part, b.req.Solution, inputArg, rec.Variant)
 	rec.Executor = plan.Executor
 	if err != nil {
 		rec.Verdict, rec.Reason = runs.Failed, err.Error()
@@ -243,13 +249,13 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	if plan.Build != "" {
 		res, ok := b.built[plan.BuildKey]
 		if !ok {
-			b.r.progress("build: %s\n", plan.Build)
+			b.r.progress("build (%s): %s\n", rec.Variant, plan.Build)
 			var buildOut executor.OutputFunc
 			if out != nil {
 				buildOut = func(_ executor.Stream, at time.Duration, p []byte) { out(0, at, p) }
 			}
 			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout(),
-				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut})
+				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut, Mode: rec.Variant})
 			res = &r
 			b.built[plan.BuildKey] = res
 		}
@@ -264,7 +270,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		files = runs.FilesDir(b.r.DataDir, rec.Year, rec.Day, rec.ID)
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files})
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant})
 	rec.Files, rec.FilesCut = res.Files, res.FilesCut
 	if files != "" && res.Files == 0 {
 		os.RemoveAll(files) // nothing written: no empty directory left behind

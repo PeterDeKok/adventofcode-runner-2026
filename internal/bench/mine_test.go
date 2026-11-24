@@ -72,6 +72,15 @@ func TestMineBenchmark(t *testing.T) {
 	if inRepo(r.stats, "bench/m1-abcd/2026/ada/d01.json") {
 		t.Fatal("a dirty tree's result reached the team")
 	}
+	// Benchmarks build and run in speed, whatever mode runs use.
+	for _, m := range r.m.modes {
+		if !strings.HasSuffix(m, ":speed") {
+			t.Fatalf("a benchmark phase not in speed: %v", r.m.modes)
+		}
+	}
+	if len(r.m.modes) == 0 {
+		t.Fatal("no phases seen")
+	}
 	// The same code again: nothing to run.
 	if sum := job(); sum.Ran != 0 || sum.Cached != 6 {
 		t.Fatalf("again: %+v", sum)

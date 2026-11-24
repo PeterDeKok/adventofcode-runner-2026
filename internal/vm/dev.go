@@ -386,6 +386,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 			return r, err
 		}
 	}
+	env = append(env, executor.ModeEnv(s.Mode))
 	x := agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}
 	if s.Files != "" && s.Phase != "build" {
 		x.OutDir = executor.GuestOut

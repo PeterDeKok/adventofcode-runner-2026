@@ -287,7 +287,7 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				sol, perr := c.BenchSolution(day)
 				var plan contract.Plan
 				if perr == nil {
-					plan, perr = c.Resolve(day, part, sol, e.Machine.GuestInput())
+					plan, perr = c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
 				}
 				exeVer := ""
 				if perr == nil {
@@ -406,7 +406,7 @@ func (e *Engine) build(ctx context.Context, units []*unit) error {
 		}
 		e.logf("build %s day %d: %s\n", u.member.Handle, u.entries[0].day, u.plan.Build)
 		res := e.Machine.Build(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, Command: u.plan.Build,
-			Timeout: e.BuildTimeout, Phase: "build", BuildKey: u.plan.BuildKey})
+			Timeout: e.BuildTimeout, Phase: "build", BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -467,7 +467,7 @@ func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration
 }
 
 func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Duration) error {
-	s, err := e.Machine.StartRun(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, BuildKey: u.plan.BuildKey})
+	s, err := e.Machine.StartRun(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed})
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

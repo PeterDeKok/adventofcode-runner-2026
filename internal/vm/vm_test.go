@@ -158,4 +158,13 @@ func TestRunVMFreshRuns(t *testing.T) {
 	if outs[1] != outs[2] || strings.Contains(outs[2], "memo") || !strings.Contains(outs[2], "sealed") {
 		t.Fatalf("runs:\n%q\n%q\n%q", outs[0], outs[1], outs[2])
 	}
+	// A run VM runs one build, in that build's mode (benchmarks: speed).
+	w, err := e.StartRun(ctx, executor.Spec{Executor: "node", Dir: repo, Mode: "speed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if r, err := w.Run(ctx, RunOptions{Command: `echo "$AOC_MODE"`, Fresh: true, Timeout: 10 * time.Second}); err != nil || strings.TrimSpace(string(r.Stdout)) != "speed" {
+		t.Fatalf("AOC_MODE in a run VM: %q %v", r.Stdout, err)
+	}
 }
