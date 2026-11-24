@@ -132,6 +132,11 @@ func init() {
 				Name: "restart", Summary: "restart the daemon in place with this binary (e.g. after make install); the cookie is handed over",
 				Flags: func(fs *flag.FlagSet, c *cli.Ctx) func([]string) error {
 					return func(args []string) error {
+						// The old image keeps answering while it stops its VMs
+						// (up to reExecGrace for a busy one), so "it answers" is
+						// not "it restarted": wait for a newer start time.
+						var before DaemonStatus
+						cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &before, 5*time.Second)
 						ok, err := cli.DaemonCall(c.Getenv, "POST", "/api/daemon/restart", nil, nil, 5*time.Second)
 						if !ok {
 							return errors.New("the daemon is not running (aoc daemon start)")
@@ -139,10 +144,10 @@ func init() {
 						if err != nil {
 							return err
 						}
-						var st DaemonStatus
-						for i := 0; i < 50; i++ {
+						for deadline := time.Now().Add(reExecGrace + 20*time.Second); time.Now().Before(deadline); {
 							time.Sleep(200 * time.Millisecond)
-							if ok, err := cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &st, time.Second); ok && err == nil {
+							var st DaemonStatus
+							if ok, err := cli.DaemonCall(c.Getenv, "GET", "/api/daemon", nil, &st, time.Second); ok && err == nil && st.Started.After(before.Started) {
 								printStatus(c, st)
 								return nil
 							}
