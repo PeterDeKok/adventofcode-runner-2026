@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run, WatchResult } from "./api";
-import { RUNS_PAGE, foldText, foldWatch, limitFor, nextAnswer, resultText, splitRuns, statusText, wallRange, watchToast } from "./watchfold";
+import { RUNS_PAGE, limitFor, nextAnswer, recentInputs, resultText, statusText, watchToast } from "./watchfold";
 
 let seq = 100;
 function run(p: Partial<Run>): Run {
@@ -13,49 +13,10 @@ function run(p: Partial<Run>): Run {
 }
 
 describe("watch runs", () => {
-  it("keep the newest check whole inline, every asked-for run, and the rest for the watch section", () => {
-    // newest first: the latest check (input, samples 3..1, an r run among
-    // them), then an older check of the same code, then other code.
-    const runs = [
-      run({}), run({ input: "s3", label: "sample 3" }), run({ trigger: undefined }), run({ input: "s2", label: "sample 2" }), run({ input: "s1", label: "sample 1" }),
-      run({}), run({ input: "s1", label: "sample 1" }),
-      run({ code: "b", input: "s1", label: "sample 1" }), run({ trigger: undefined }),
-    ];
-    const { main, older } = splitRuns(runs);
-    expect(main.map((r) => r.id)).toEqual([runs[0], runs[1], runs[2], runs[3], runs[4], runs[8]].map((r) => r.id));
-    expect(older.map((r) => r.id)).toEqual([runs[5], runs[6], runs[7]].map((r) => r.id));
-  });
-
-  it("show a check in progress (samples only so far), and end it at other code", () => {
-    const runs = [run({ input: "s2", label: "sample 2" }), run({ input: "s1", label: "sample 1" }), run({ code: "z", input: "s2", label: "sample 2" })];
-    const { main, older } = splitRuns(runs);
-    expect(main.map((r) => r.id)).toEqual([runs[0].id, runs[1].id]);
-    expect(older.map((r) => r.id)).toEqual([runs[2].id]);
-  });
-
-  it("fold per input across versions until the outcome changes", () => {
-    const older = [
-      run({ code: "c", metrics: { wall_ns: 1_500_000 } }),
-      run({ input: "s1", label: "sample 1", answer: "7" }),
-      run({ code: "b", metrics: { wall_ns: 1_200_000 } }),
-      run({ input: "s1", label: "sample 1", answer: "7" }),
-      run({ code: "a" }),
-      run({ answer: "41", code: "a" }), // a different answer: a new row
-      run({ verdict: "failed", answer: undefined, reason: "exit 1" }),
-      run({ verdict: "failed", answer: undefined, reason: "exit 2" }), // a different failure: a new row
-    ];
-    const folds = foldWatch(older);
-    expect(folds.map((f) => [f.label, f.answer ?? f.reason, f.runs.length, f.versions])).toEqual([
-      ["personal", "42", 3, 3], ["sample 1", "7", 2, 1], ["personal", "41", 1, 1], ["personal", "exit 1", 1, 1], ["personal", "exit 2", 1, 1],
-    ]);
-    expect(foldText(folds[0])).toMatch(/^✓ 42 ×3 · 3 versions · 1\.2–1\.5 ms · last \d\d:\d\d$/);
-    expect(foldText(folds[3])).toMatch(/^✗ failed: exit 1 · 1\.3 ms · last/);
-  });
-
-  it("time ranges share a unit when they can", () => {
-    expect(wallRange(1_200_000, 1_500_000)).toBe("1.2–1.5 ms");
-    expect(wallRange(500_000, 1_500_000)).toBe("500 µs–1.5 ms");
-    expect(wallRange(1_500_000, 1_500_000)).toBe("1.5 ms");
+  it("pin the newest three input runs, whatever started them", () => {
+    const runs = [run({ input: "s1", label: "sample 1", input_kind: "sample" }), run({}), run({ trigger: undefined }), run({ input_kind: "sample", input: "s2" }), run({}), run({})];
+    expect(recentInputs(runs).map((r) => r.id)).toEqual([runs[1].id, runs[2].id, runs[4].id]);
+    expect(recentInputs([run({ input_kind: "sample", input: "s1" })])).toEqual([]);
   });
 
   const ok = (answer: string, at = "t1"): WatchResult => ({ at, part: 1, samples: 2, passed: 2, input: { id: "x", verdict: "unverified", answer, wall_ns: 1_300_000 } });

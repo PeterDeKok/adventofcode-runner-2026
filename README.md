@@ -411,8 +411,10 @@ and says why when it ran nothing (`watching · no change since run #12`,
 on a terminal, a repeat of the same outcome rewrites that line with a
 count instead (`✓ 42 ×7 · 3 versions · 1.2ms–1.5ms`). The dashboard shows
 the watcher's status by the runs header, a toast only when the result
-changes, the newest check whole (its samples and input, marked `w`) among
-your other runs, and the older ones folded the same way in a collapsed section under them.
+changes, and its runs (marked `w`) in the run list with all the others:
+newest first, 20 a page (`[older: … ▸]`, or `j` past the last one, shows
+the next 20), with the three newest runs on your input pinned above it so
+their result never scrolls away.
 
 Every run records a hash of the day's code it saw (`code` in the run log).
 The submit box takes the latest answer from the code as it is now ("from
@@ -474,9 +476,7 @@ they differ. It never runs anything by itself to find out.
 - **The run list** says it once, above the runs, per code and input
   (samples too): `⚠ same code, different answers on your input: #4 #6 8305
   · #8 8306` (`bench×10`: that many of a benchmark's runs). Each affected
-  run, and a folded watch row with one among it, gets a small `≠` with the
-  details on hover. The list shows 20 runs at a time: `[older: … ▸]` (or
-  `j` past the last one) shows the next 20.
+  run gets a small `≠` with the details on hover.
 - **The submit box and `aoc submit`** give the `nondeterministic` warning:
   `this code gave different answers on your input (#4 7291, #6 7290)`. It
   is a warning, not a refusal: one more press, `-ack` as usual.

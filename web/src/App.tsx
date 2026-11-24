@@ -5,7 +5,7 @@ import { Api, type YearOverview, type BenchView, type CommandResult, type DayVie
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
-import { RUNS_PAGE, limitFor, nextAnswer, splitRuns, watchToast } from "./watchfold";
+import { RUNS_PAGE, limitFor, nextAnswer, watchToast } from "./watchfold";
 import { runAgainLine } from "./determinism";
 import { earlyBanner, showChecklist } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
@@ -414,7 +414,7 @@ export function App(props: { token: string }) {
     }
     lastWatch.current = { day: view.day, last };
   }, [view]);
-  const mainRuns = view ? splitRuns(view.runs).main.length : 0;
+  const mainRuns = view ? view.runs.length : 0;
 
   const running = state?.running ?? null;
   const cancel = useCallback(async () => {
@@ -780,7 +780,7 @@ export function App(props: { token: string }) {
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
                     onConfirm={(s) => void runCommand(`samples confirm -day ${view.day} -part ${s.part} ${s.short}`)} />
-                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setDetails(i === sel ? !details : true); }}
+                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setRunLimit((l) => limitFor(i, l)); setDetails(i === sel ? !details : true); }}
                     limit={runLimit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
                     loadOutput={loadOutput} api={api} day={view.day}
                     watch={view.watch} part={curPart} solution={curSol}

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Part, PartTime, Run } from "./api";
-import { benchUnreliable, differsLabel, differsSummary, foldDiffers, runAgainLine, timeMark } from "./determinism";
-import { foldWatch } from "./watchfold";
+import { benchUnreliable, differsLabel, differsSummary, runAgainLine, timeMark } from "./determinism";
 
 let seq = 100;
 function run(p: Partial<Run>): Run {
@@ -17,14 +16,6 @@ describe("same code, different answers", () => {
   it("marks a run only when its code disagreed", () => {
     expect(differsLabel(run({ differs: "#4 7291 · #6 7290" }))).toBe("⚠ same code, different answers: #4 7291 · #6 7290");
     expect(differsLabel(run({}))).toBeNull();
-  });
-
-  it("marks a folded watch row when any run in it disagreed", () => {
-    // Same outcome across two code versions: one fold; the older version disagreed elsewhere.
-    const folds = foldWatch([run({ code: "b" }), run({ code: "a", differs: "#3 42 · #9 41" })]);
-    expect(folds).toHaveLength(1);
-    expect(foldDiffers(folds[0])).toBe("⚠ same code, different answers: #3 42 · #9 41");
-    expect(foldDiffers(foldWatch([run({}), run({})])[0])).toBeNull();
   });
 });
 

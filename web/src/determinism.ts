@@ -4,7 +4,6 @@
 // ever shown: two equal answers prove nothing, so there is no "same answer
 // twice" mark, and nothing here starts a run by itself.
 import type { BenchVersion, Part, PartTime, Run } from "./api";
-import type { Fold } from "./watchfold";
 import { quote } from "./format";
 
 /** A run's mark: "⚠ same code, different answers: #4 7291 · #6 7290", or null. */
@@ -26,19 +25,6 @@ export function differsSummary(runs: Pick<Run, "differs" | "label">[]): { label:
     out.push({ label: r.label, differs: r.differs });
   }
   return out;
-}
-
-/**
- * A folded row of watch runs carries the mark of any run in it: a fold
- * spans code versions, so its newest run may be clean while an older one
- * (another code) disagreed with a run elsewhere in the list.
- */
-export function foldDiffers(f: Fold): string | null {
-  for (const r of f.runs) {
-    const l = differsLabel(r);
-    if (l) return l;
-  }
-  return null;
 }
 
 /** Why a benchmark's times cannot be trusted, or null. */

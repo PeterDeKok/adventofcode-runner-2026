@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Api, BenchVersion, Chunk, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
-import { RUNS_PAGE, foldText, foldWatch, splitRuns, statusText } from "./watchfold";
-import { benchUnreliable, differsLabel, differsSummary, foldDiffers } from "./determinism";
+import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
+import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { RunFiles } from "./files";
 import { bytes, clock, countdown, cpu, duration, pad2, unlockText } from "./format";
@@ -373,16 +373,15 @@ export function Runs(props: {
   limit?: number; onMore?: () => void; // a page at a time: the newest `limit` runs
 }) {
   const cols = props.solutions ? 11 : 10;
-  const { main, older } = splitRuns(props.runs);
+  // Every run, newest first, a page at a time; the newest input runs are
+  // pinned above so their result never scrolls away among samples and
+  // watch runs.
+  const main = props.runs;
   const limit = props.limit ?? RUNS_PAGE;
   const shown = main.slice(0, limit);
   const more = main.length - shown.length;
-  const disagree = differsSummary(props.runs);
-  const [watchOpen, setWatchOpen] = useState(false);
-  const [foldOpen, setFoldOpen] = useState<string | null>(null);
-  const folds = watchOpen ? foldWatch(older) : [];
-  const today = new Date().toDateString();
-  const allToday = older.every((r) => new Date(r.at).toDateString() === today);
+  const pinned = recentInputs(main);
+  const disagree = differsSummary(main);
   const details = (r: Run) => (
     <tr key={r.id + "-d"} className="details">
       <td colSpan={cols}>
@@ -421,6 +420,18 @@ export function Runs(props: {
       {disagree.map((d) => (
         <div key={d.differs} className="differs-line">⚠ same code, different answers on {d.label === "personal" ? "your input" : d.label}: {d.differs}</div>
       ))}
+      {pinned.length > 0 && main.length > pinned.length && (
+        <div className="table-wrap pinned">
+          <div className="muted pinned-head">latest on your input</div>
+          <table className="runs">
+            <tbody>
+              {pinned.map((r) => (
+                <RunRow key={"p-" + r.id} r={r} sel={false} solutions={props.solutions} onClick={() => props.onSelect(main.indexOf(r))} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {main.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input{props.onWatch && <>; <kbd>w</kbd> re-runs them on every save</>}</div> : (
         <div className="table-wrap">
           <table className="runs">
@@ -440,42 +451,7 @@ export function Runs(props: {
           )}
         </div>
       )}
-      {older.length > 0 && (
-        <div className="watch-section">
-          <button className="link-btn" onClick={() => setWatchOpen((o) => !o)} aria-expanded={watchOpen}>
-            {older.length} {older.length === 1 ? "older watch run" : "older watch runs"}{allToday ? " today" : ""} {watchOpen ? "▾" : "▸"}
-          </button>
-          {watchOpen && (
-            <div className="table-wrap">
-              <table className="runs folds">
-                <tbody>
-                  {folds.map((f) => {
-                    const key = f.runs[0].id;
-                    return [
-                      <tr key={key} onClick={() => setFoldOpen((k) => (k === key ? null : key))} title="click: the runs it folds">
-                        <td>{f.runs.length > 1 ? `#${f.runs[f.runs.length - 1].seq}–${f.runs[0].seq}` : `#${f.runs[0].seq}`}</td>
-                        {props.solutions && <td>{f.solution}</td>}
-                        <td>{f.label}</td>
-                        <td>{f.part}</td>
-                        <td className={verdictClass(f.verdict)}>{foldText(f)}{f.runs[0].refused && <span className="refused">{f.runs[0].refused}</span>}
-                          {foldDiffers(f) && <span className="differs-mark" title={foldDiffers(f) ?? ""}>≠</span>}</td>
-                      </tr>,
-                      foldOpen === key && (
-                        <tr key={key + "-d"} className="details">
-                          <td colSpan={props.solutions ? 5 : 4}>
-                            {f.runs.map((r) => `#${r.seq} ${clock(r.at)} · ${duration(r.metrics.wall_ns)}${r.code ? ` · code ${r.code.slice(0, 8)}` : ""}`).join("\n")}
-                          </td>
-                        </tr>
-                      ),
-                    ];
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative{older.length > 0 || props.watch ? " · w: a watch run (re-run on save); older ones fold below" : ""}</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save)</div>
     </section>
   );
 }

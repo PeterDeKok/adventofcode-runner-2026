@@ -337,3 +337,5 @@ table.runs.folds tr { cursor: pointer; }
 .differs-line { color: var(--amber); font-size: 13px; margin: 0 0 8px; }
 .differs-mark { margin-left: 6px; color: var(--amber); cursor: help; }
 .runs-more { display: block; margin: 6px 0 0; }
+.pinned { margin-bottom: 10px; }
+.pinned-head { font-size: 13px; margin-bottom: 2px; }
