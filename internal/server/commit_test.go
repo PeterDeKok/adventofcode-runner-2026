@@ -44,7 +44,7 @@ func TestCommitPlanAPI(t *testing.T) {
 
 	var v commitView
 	r.api("GET", "/api/day/2/commit?part=1", nil, &v)
-	if v.Type != "solution" || len(v.Commits) != 1 || v.Commits[0].Subject() != "solution(d02:p1): Invented Puzzle 2" || len(v.Types) != 7 || v.Types[6].Name != "measure" || v.Repo != repo {
+	if v.Type != "solution" || len(v.Commits) != 1 || v.Commits[0].Subject() != "solution(d02:p1): Invented Puzzle 2" || len(v.Types) != 8 || v.Types[6].Name != "measure" || v.Types[7].Name != "repo" || v.Repo != repo {
 		t.Fatalf("plan: %+v", v)
 	}
 	if len(v.Choices) != 2 || v.Fingerprint == "" || !strings.Contains(codes(v), "not_accepted") {
@@ -76,6 +76,26 @@ func TestCommitPlanAPI(t *testing.T) {
 	r.api("GET", "/api/day/2/commit?part=1", nil, &v)
 	if v.Type != "" || v.Suggested != "" || len(v.Commits) != 0 || len(v.Needs) != 1 || len(v.Choices) != 1 {
 		t.Fatalf("no type: %+v", v)
+	}
+
+	// The status from git: the day card and the year overview see part 1's
+	// commit, and draw.go as a change since; nothing is waiting for the
+	// catch-up (part 1 was never accepted).
+	var dv dayView
+	r.api("GET", "/api/day/2", nil, &dv)
+	hash := strings.TrimSpace(git("rev-parse", "--short", "HEAD"))
+	if dv.Commit == nil || dv.Commit.Parts[0] != hash || dv.Commit.Parts[1] != "" || !dv.Commit.Changed {
+		t.Fatalf("day status: %+v", dv.Commit)
+	}
+	var yv yearOverview
+	r.api("GET", "/api/year", nil, &yv)
+	if len(yv.Commits) < 2 || yv.Commits[1].Parts[0] != hash || yv.Uncommitted != 0 || yv.Unborn {
+		t.Fatalf("year status: %+v", yv.Commits)
+	}
+	v = commitView{}
+	r.api("GET", "/api/commit/all", nil, &v)
+	if !v.All || len(v.Commits) != 0 || len(v.Needs) != 1 || !strings.Contains(v.Needs[0], "every accepted part") {
+		t.Fatalf("catch-up: %+v", v)
 	}
 }
 

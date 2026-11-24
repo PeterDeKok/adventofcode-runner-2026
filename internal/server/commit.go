@@ -52,3 +52,23 @@ func (s *Server) handleCommitPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, commitView{Plan: d.Plan, Repo: d.Repo, Types: commit.Types})
 }
+
+// handleCatchUpPlan plans the catch-up, `aoc commit -all` (GET: it only
+// reads): every solved part without a solution commit, one commit per
+// day, the initial skeleton first in a repo without commits. The dialog
+// commits it with `aoc commit -all … -plan FP -yes`, as the day's dialog.
+func (s *Server) handleCatchUpPlan(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	req := commit.Request{Lib: q.Get("lib")}
+	for _, p := range strings.Split(q.Get("exclude"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			req.Exclude = append(req.Exclude, p)
+		}
+	}
+	d, err := s.App.PlanCatchUp(r.Context(), s.year(r), req)
+	if err != nil {
+		apiError(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, commitView{Plan: d.Plan, Repo: d.Repo, Types: commit.Types})
+}

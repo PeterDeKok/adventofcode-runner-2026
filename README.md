@@ -222,6 +222,7 @@ aoc test shared          # the [shared] test command (below)
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
 aoc commit 3             # commit the part in your repo: solution(d03:p1): <title>, with trailers (below)
+aoc commit -all          # catch up: a commit per day for every solved part not committed yet
 aoc update               # install the latest release now (release binaries)
 aoc version
 ```
@@ -745,6 +746,8 @@ aoc commit 3                    # the newest accepted part; the type is suggeste
 aoc commit 3 -p 2 -type perf -m "a map instead of a slice"
 aoc commit 3 -lib "grid: neighbours with diagonals"   # when shared code changed too
 aoc commit 3 -p 1 -type measure # record part 1's numbers after the fact, no files
+aoc commit -type repo -m "go 1.25"   # repo-level files (aoc.toml, go.mod, the README); no day
+aoc commit -all                 # catch up: every solved part not committed yet, a commit per day
 ```
 
 `aoc commit DAY [-p 1|2] [-type T] [-s NAME] [-m SUMMARY] [-lib SUMMARY]`
@@ -768,6 +771,7 @@ refused rather than made.
 | `refactor(d03,d05)` | solutions adapted after a shared-code change | your summary; every changed day | none |
 | `lib` | shared code (`[shared] paths`) | your summary (`-lib`, or `-m` with `-type lib`) | none |
 | `measure(d03:p1)` | a part's numbers recorded after the fact; an empty commit, no files | the puzzle's title | the part's own (runtime set, solve times, wrong answers, `Solution`) |
+| `repo` | repo-level files: everything outside the days' directories and the `[shared] paths` (`aoc.toml`, `go.mod`, `.gitignore`, the README, a Makefile) | your summary (`-m`); `initial skeleton` in a repo without commits | none |
 
 The title is the only puzzle text that goes into a commit. `-m` is a
 solution or measure commit's body, and the summary of every other type.
@@ -782,14 +786,19 @@ listed as not included) and is never suggested.
   suggested `solution`); `perf` when its Runtime is below the part's last
   committed one; `refactor` when shared code changed together with other
   days; `lib` when only shared code changed (and whatever the type, changed
-  shared code goes first in a `lib` commit). Otherwise nothing is
+  shared code goes first in a `lib` commit); `repo` when only repo-level
+  files changed. Otherwise nothing is
   suggested: the dialog picks no type, and the CLI needs `-type`, listing
   the types with what each is for.
 - **Which files:** the day's directory and its solutions' directories.
   Changes under `[shared] paths` go into a `lib` commit made first. Other
   days' changes and repo-level files (`go.mod`, the README) are listed as
-  not included, never committed (except by `refactor`, which takes every
-  changed day). `-exclude PATH,…` (the dialog's ticks) leaves files out.
+  not included (`refactor` takes every changed day; `repo` takes the
+  repo-level files, and only them). `-exclude PATH,…` (the dialog's ticks)
+  leaves files out.
+- **A repo without commits:** whatever the type, `repo: initial skeleton`
+  goes first, by itself, with the repo-level files and the shared code
+  (`lib` keeps its shared code); the day's commit follows.
 - **Order:** `lib` first, then the part. Committing part 2 of a day whose
   parts were never committed makes one commit for the day,
   `solution(d03): <title>`, with all the day's files (they cannot be split
@@ -825,6 +834,29 @@ listed as not included) and is never suggested.
   `git commit --only`; if git fails (a hook, a signature you declined),
   git's error is shown and the index is put back exactly as it was. Commits
   made before the one that failed stay.
+
+**Catching up:** `aoc commit -all [-lib SUMMARY] [-exclude PATH,…]` commits
+every accepted part that has no solution commit in git history, in day
+order, one commit per day planned as `aoc commit DAY` would: both parts in
+one `solution(d03)` when neither was committed, else the waiting part
+alone. The trailers are the same (solve times, wrong answers, the Runtime
+of a benchmark or run of the code being committed). In a repo without
+commits the initial skeleton goes first; otherwise changed shared code
+goes first in a `lib` commit (`-lib`, or leave it out). Each day's commit
+takes only that day's files; repo-level files stay out (`-type repo`).
+Every commit is shown together, warnings name their day and part, and it
+is confirmed once (warnings: once more).
+
+**Commit status**, read from git each time (nothing is stored): a part is
+committed when the branch has its `solution(dDD:pN)` or `solution(dDD)`
+commit, and *changed since* when `git status` lists a file of the day's
+code: the files the runs' code hash covers (the day's and its solutions'
+directories, the shared code, `aoc.toml`, `go.mod` and the other
+repo-level files except the top-level Markdown; other days' directories
+never). That is HEAD's version, so a later `fix` or `perf` commit counts as
+committed. `aoc status` has a `COMMIT` column (when the repo is a git
+repository), a mark per solved or committed part: `✓` committed, `~`
+committed and changed since, `–` not committed.
 
 #### Trailers
 

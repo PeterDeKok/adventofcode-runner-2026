@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
@@ -18,13 +19,14 @@ func init() {
 	register(&Command{
 		Name:    "commit",
 		Summary: "commit a part's code in the year's repo: a conventional subject (solution: the puzzle's title) and git trailers (runtime, solve times)",
-		Usage:   "[-year Y] [-p 1|2] [-type solution|fix|perf|draw|refactor|lib|measure] [-s NAME] [-m SUMMARY] [-lib SUMMARY] DAY",
+		Usage:   "[-year Y] [-p 1|2] [-type solution|fix|perf|draw|refactor|lib|measure|repo] [-s NAME] [-m SUMMARY] [-lib SUMMARY] DAY | -type repo -m SUMMARY | -all [-lib SUMMARY]",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the newest accepted part, else 1)")
 			fs.IntVar(part, "p", 0, "short for -part")
-			typ := fs.String("type", "", "solution, fix, perf, draw, refactor, lib or measure (default: suggested from what changed; needed when nothing suggests one)")
-			msg := fs.String("m", "", "the summary (fix, perf, draw, refactor, lib), or a body for a solution or measure commit")
+			typ := fs.String("type", "", "solution, fix, perf, draw, refactor, lib, measure or repo (default: suggested from what changed; needed when nothing suggests one)")
+			msg := fs.String("m", "", "the summary (fix, perf, draw, refactor, lib, repo), or a body for a solution or measure commit")
+			all := fs.Bool("all", false, "catch up: every accepted part without a solution commit, one commit per day, in day order")
 			lib := fs.String("lib", "", "the summary of the lib commit that goes first when shared code changed")
 			sol := fs.String("solution", "", "the solution whose runtime the trailers carry (default main)")
 			fs.StringVar(sol, "s", "", "short for -solution")
@@ -33,9 +35,22 @@ func init() {
 			fp := fs.String("plan", "", "the plan's fingerprint as it was shown: refuse if it changed since (the dashboard)")
 			yes := fs.Bool("yes", false, "do not ask before committing (the dashboard's dialog was the question)")
 			return func(args []string) error {
-				year, d, rest, err := c.dayArg(*day, args)
+				var year, d int
+				var rest []string
+				var err error
+				if *all || (*typ == commit.TypeRepo && *day == 0 && len(args) == 0) {
+					// No day: a catch-up is about the year, a repo
+					// commit about none of its days.
+					year, err = c.Year()
+					rest = args
+				} else {
+					year, d, rest, err = c.dayArg(*day, args)
+				}
 				if err != nil {
 					return err
+				}
+				if *all && (*day != 0 || len(rest) > 0 || *part != 0 || *typ != "" || *msg != "") {
+					return usageErr("-all takes no day, -part, -type or -m: every waiting part is a solution commit")
 				}
 				if len(rest) > 0 {
 					return usageErr("unexpected %q (a summary goes in -m)", strings.Join(rest, " "))
@@ -50,7 +65,12 @@ func init() {
 				if err != nil {
 					return err
 				}
-				draft, err := a.PlanCommit(c, year, commit.Request{Day: d, Part: *part, Type: *typ, Solution: *sol, Note: *msg, Lib: *lib, Exclude: splitList(*exclude)})
+				req := commit.Request{Day: d, Part: *part, Type: *typ, Solution: *sol, Note: *msg, Lib: *lib, Exclude: splitList(*exclude)}
+				plan := a.PlanCommit
+				if *all {
+					plan = a.PlanCatchUp
+				}
+				draft, err := plan(c, year, req)
 				if err != nil {
 					return err
 				}
@@ -121,6 +141,24 @@ var statusLetter = map[string]string{"added": "A", "modified": "M", "deleted": "
 // commits in order with their files and trailers, what stays out, the
 // warnings, and what stops it.
 func printPlan(c *Ctx, repo string, p commit.Plan) {
+	switch {
+	case p.All:
+		days := make([]string, len(p.Days))
+		for i, d := range p.Days {
+			days[i] = strconv.Itoa(d)
+		}
+		what := "nothing waiting"
+		if len(days) > 0 {
+			what = fmt.Sprintf("day%s %s", plural(len(days)), strings.Join(days, ", "))
+		}
+		c.Printf("catch-up · %s · %s\n%s · plan %s\n", what, countCommits(len(p.Commits)), repo, p.Fingerprint)
+		printCommits(c, p)
+		return
+	case p.Type == commit.TypeRepo && p.Day == 0:
+		c.Printf("repo-level files · repo\n%s · plan %s\n", repo, p.Fingerprint)
+		printCommits(c, p)
+		return
+	}
 	if p.Type == "" {
 		c.Printf("day %d part %d · no type suggested (%s): pick one with -type\n", p.Day, p.Part, p.Why)
 		for _, t := range commit.Types {
@@ -139,6 +177,12 @@ func printPlan(c *Ctx, repo string, p commit.Plan) {
 		why = fmt.Sprintf("suggested was %s: %s", p.Suggested, p.Why)
 	}
 	c.Printf("day %d part %d · %s (%s)\n%s · plan %s\n", p.Day, p.Part, p.Type, why, repo, p.Fingerprint)
+	printCommits(c, p)
+}
+
+// printCommits is the plan below its first line: the commits, what stays
+// out, the warnings, and what stops it.
+func printCommits(c *Ctx, p commit.Plan) {
 	for i, cm := range p.Commits {
 		subject := cm.Subject()
 		if cm.Summary == "" {
@@ -173,7 +217,9 @@ func printPlan(c *Ctx, repo string, p commit.Plan) {
 	for _, w := range p.Warnings {
 		c.Printf("⚠ %s: %s\n", w.Code, w.Text)
 	}
-	if p.NoBenchmark {
+	if p.NoBenchmark && p.All {
+		c.Printf("no benchmark of some days' code (the no_benchmark warnings): their Runtime is the fastest run; `%s` and the like first for a real one\n", p.Bench)
+	} else if p.NoBenchmark {
 		c.Printf("no benchmark of this code: run `%s` first for a real Runtime, or commit with the fastest run\n", p.Bench)
 	}
 	for _, r := range p.Refusals {

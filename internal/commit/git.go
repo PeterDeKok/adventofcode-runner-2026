@@ -98,7 +98,9 @@ func (g Git) Status(ctx context.Context) (Status, error) {
 	_, err = g.run(ctx, "", "rev-parse", "--verify", "-q", "HEAD")
 	st.Born = err == nil
 	st.Busy = g.busy(ctx)
-	out, err := g.run(ctx, "", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+	// No optional locks: a status read for the dashboard never rewrites
+	// the index under the user's own git.
+	out, err := g.run(ctx, "", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
 	if err != nil {
 		return Status{}, err
 	}

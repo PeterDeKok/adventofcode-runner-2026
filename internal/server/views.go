@@ -16,6 +16,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
@@ -260,6 +261,9 @@ type dayView struct {
 	// Start is when you started the day (solve times; nil: not yet, or
 	// from before starts were recorded).
 	Start *solvetime.Record `json:"start,omitempty"`
+	// Commit is the day's commits in the repo, from git (nil: the day has
+	// no code, or the repo is not a git repository).
+	Commit *commit.DayStatus `json:"commit,omitempty"`
 }
 
 type autoFetchView struct {
@@ -389,6 +393,9 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		v.Code = code
 		if v.Code {
 			v.CodeHash = repofiles.ContractDayHash(c, day)
+			if days, _, err := a.CommitStatus(r.Context(), year); err == nil && day <= len(days) {
+				v.Commit = &days[day-1]
+			}
 		}
 	}
 	v.Watch = s.watchView(year, day, v.Repo)

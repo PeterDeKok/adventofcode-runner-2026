@@ -21,7 +21,7 @@ import (
 )
 
 // Commit types. The scope says what a commit is about: a part (`d03:p1`),
-// several days (`d03,d05`, refactor) or nothing (lib).
+// several days (`d03,d05`, refactor) or nothing (lib, repo).
 const (
 	TypeSolution = "solution" // a newly solved part
 	TypeLib      = "lib"      // shared code ([shared] paths)
@@ -30,7 +30,12 @@ const (
 	TypePerf     = "perf"     // a runtime improvement
 	TypeDraw     = "draw"     // a visualisation added or changed
 	TypeMeasure  = "measure"  // a part's numbers, recorded after the fact: no files
+	TypeRepo     = "repo"     // repo-level files (aoc.toml, go.mod, the README)
 )
+
+// Skeleton is the summary of the repo commit that goes first in a repo
+// without commits: the repo-level files and the shared code, by themselves.
+const Skeleton = "initial skeleton"
 
 // TypeInfo is a type and what it is for, in one line: the dialog and
 // `aoc help commit` show them.
@@ -48,6 +53,7 @@ var Types = []TypeInfo{
 	{TypeRefactor, "solutions adapted after a shared-code change: every changed day, one commit"},
 	{TypeLib, "shared code alone: always its own commit, before the commit that needs it"},
 	{TypeMeasure, "a part's numbers recorded after the fact: an empty commit with that part's trailers, no files"},
+	{TypeRepo, "repo-level files (aoc.toml, go.mod, .gitignore, the README): you write the summary"},
 }
 
 // KnownType reports whether t is one of Types.
@@ -113,7 +119,7 @@ type File struct {
 // Commit is one commit of a plan, as it will be made.
 type Commit struct {
 	Type     string    `json:"type"`
-	Scope    string    `json:"scope,omitempty"` // d03:p1, d03 (both parts), d03,d05; none for lib
+	Scope    string    `json:"scope,omitempty"` // d03:p1, d03 (both parts), d03,d05; none for lib and repo
 	Part     int       `json:"part,omitempty"`  // part-scoped commits; 0 for a day's
 	Summary  string    `json:"summary"`
 	Body     string    `json:"body,omitempty"`

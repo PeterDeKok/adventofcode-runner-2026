@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/file", s.handleRunFile)
 	api.HandleFunc("GET /api/day/{day}/preview", s.handlePreview)
 	api.HandleFunc("GET /api/day/{day}/commit", s.handleCommitPlan)
+	api.HandleFunc("GET /api/commit/all", s.handleCatchUpPlan)
 	api.HandleFunc("POST /api/day/{day}/samples", s.handleAddSample)
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
 	api.HandleFunc("POST /api/day/{day}/code/skip", s.handleSkipCode)

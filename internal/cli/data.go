@@ -434,8 +434,14 @@ func status(c *Ctx) error {
 		fmt.Fprintf(c.Stderr, "warning: %s\n", i)
 	}
 	cache := a.Cache()
+	// Commits per part, from git; no repo, or not a git one: no column.
+	commits, _, err := a.CommitStatus(c, year)
+	head := "DAY\tSTATE\tSTORY\tINPUT\tSAMPLES\tSTARS\tTIME\tYOURS"
+	if err == nil {
+		head += "\tCOMMIT"
+	}
 	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "DAY\tSTATE\tSTORY\tINPUT\tSAMPLES\tSTARS\tTIME\tYOURS\n")
+	fmt.Fprintln(tw, head)
 	for d := 1; d <= n; d++ {
 		state := "unlocked"
 		if !calendar.Unlocked(year, d, now) {
@@ -466,11 +472,21 @@ func status(c *Ctx) error {
 			samples = fmt.Sprintf("%d confirmed, %d suggested", conf, sugg)
 		}
 		stars := ""
+		var marks []string
 		for p := 1; p <= 2; p++ {
 			_, solved := a.Inputs.Solved(year, d, p)
-			if _, ok := submissions.AcceptedAt(subs, d, p); ok || solved {
+			_, ok := submissions.AcceptedAt(subs, d, p)
+			if ok || solved {
 				stars += "*"
 			}
+			// ✓ committed, ~ changed since, – solved but not committed.
+			if d <= len(commits) && (ok || solved || commits[d-1].Committed(p) != "") {
+				marks = append(marks, commits[d-1].Mark(p))
+			}
+		}
+		committed := ""
+		if err == nil {
+			committed = "\t" + strings.Join(marks, " ")
 		}
 		// Solve times per accepted star: official (from unlock) and
 		// yours (from the day's recorded start), as on adventofcode.com.
@@ -483,8 +499,8 @@ func status(c *Ctx) error {
 			official = append(official, solvetime.Format(st.Official))
 			yours = append(yours, solvetime.FormatPtr(st.Yours))
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d, state, story, input, samples, stars,
-			strings.Join(official, " "), strings.Join(yours, " "))
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n", d, state, story, input, samples, stars,
+			strings.Join(official, " "), strings.Join(yours, " "), committed)
 	}
 	if err := tw.Flush(); err != nil {
 		return err

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"sort"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
@@ -53,6 +55,13 @@ type yearOverview struct {
 	// says why it does not.
 	Solves  []solveView `json:"solves"`
 	RankWhy string      `json:"rank_why,omitempty"`
+	// Commits are each day's commits in the repo, from git (nil: no repo,
+	// or not a git one); Uncommitted counts the solved parts without a
+	// solution commit, and Unborn says the repo has no commits at all:
+	// what the catch-up (aoc commit -all) would commit.
+	Commits     []commit.DayStatus `json:"commits"`
+	Uncommitted int                `json:"uncommitted"`
+	Unborn      bool               `json:"unborn,omitempty"`
 }
 
 func box(ns []int64) *boxStats {
@@ -77,15 +86,18 @@ func box(ns []int64) *boxStats {
 }
 
 func (s *Server) handleYear(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.yearOverview(s.year(r)))
+	writeJSON(w, s.yearOverview(r.Context(), s.year(r)))
 }
 
-func (s *Server) yearOverview(year int) yearOverview {
+func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	a := s.App
 	v := yearOverview{Year: year, Days: a.Calendar.DaysIn(year), Times: []partTime{}, Untimed: []partTime{}}
 	v.StarsMax = 2 * v.Days
 	subs, _, _ := a.Submissions.Read(year)
 	var p1, p2, all []int64
+	if days, unborn, err := a.CommitStatus(ctx, year); err == nil {
+		v.Commits, v.Unborn = days, unborn
+	}
 	for d := 1; d <= v.Days; d++ {
 		var local []bench.Version
 		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
@@ -98,6 +110,9 @@ func (s *Server) yearOverview(year int) yearOverview {
 				continue
 			}
 			v.Stars++
+			if v.Commits != nil && v.Commits[d-1].Committed(p) == "" {
+				v.Uncommitted++
+			}
 			t := partTime{Day: d, Part: p}
 			for _, b := range local { // newest version first
 				if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {

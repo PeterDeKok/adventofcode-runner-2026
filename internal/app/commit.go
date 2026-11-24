@@ -29,11 +29,17 @@ type Draft struct {
 	st   commit.Status
 }
 
-// PlanCommit plans `aoc commit` for a day of a year: what git says changed,
-// what the data dir knows about each part (runtime of exactly this code,
-// solve times, wrong answers, determinism), and the refusals. Part 0 is
-// the newest accepted part, else 1.
-func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draft, error) {
+// repoState is what every plan reads first: the year's contract, git's
+// status and history, and the submissions.
+type repoState struct {
+	c    *contract.Contract
+	g    commit.Git
+	st   commit.Status
+	hist []commit.Logged
+	subs []submissions.Record
+}
+
+func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
 	c, err := contract.Find(a.Config.RepoFor(year, "", a.home))
 	if err != nil {
 		return nil, fmt.Errorf("no solutions repo for %d: %w", year, err)
@@ -47,13 +53,32 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 	if err != nil {
 		return nil, err
 	}
+	subs, _, _ := a.Submissions.Read(year)
+	return &repoState{c: c, g: g, st: st, hist: hist, subs: subs}, nil
+}
+
+// facts are the repo's facts, without any day's.
+func (rs *repoState) facts(year int) commit.Facts {
+	f := commit.Facts{Year: year, Runner: version.Runner(), Changes: rs.st.Changes, Busy: rs.st.Busy, Unmerged: rs.st.Unmerged, Unborn: !rs.st.Born, Parts: map[int]commit.Part{}}
+	f.Areas = commit.Classify(rs.c, rs.st.Changes)
+	return f
+}
+
+// PlanCommit plans `aoc commit` for a day of a year: what git says changed,
+// what the data dir knows about each part (runtime of exactly this code,
+// solve times, wrong answers, determinism), and the refusals. Part 0 is
+// the newest accepted part, else 1.
+func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draft, error) {
+	rs, err := a.repoState(ctx, year)
+	if err != nil {
+		return nil, err
+	}
 	if r.Solution == contract.Main {
 		r.Solution = ""
 	}
-	subs, _, _ := a.Submissions.Read(year)
 	if r.Part == 0 {
 		r.Part = 1
-		if a.accepted(subs, year, r.Day, 2) != "" {
+		if a.accepted(rs.subs, year, r.Day, 2) != "" {
 			r.Part = 2
 		}
 	}
@@ -61,33 +86,85 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 		return nil, fmt.Errorf("part must be 1 or 2")
 	}
 	if r.Solution != "" {
-		if ok, err := c.HasSolution(r.Day, r.Solution); err != nil || !ok {
+		if ok, err := rs.c.HasSolution(r.Day, r.Solution); err != nil || !ok {
 			return nil, fmt.Errorf("day %d has no solution %q", r.Day, r.Solution)
 		}
 	}
-
-	f := commit.Facts{Year: year, Runner: version.Runner(), Changes: st.Changes, Busy: st.Busy, Unmerged: st.Unmerged, Parts: map[int]commit.Part{}}
-	f.Areas = commit.Classify(c, st.Changes)
-	if page, ok, err := a.Cache().Cached("puzzle", year, r.Day); err == nil && ok {
-		f.Title = puzzle.Parse(page.BodyBytes).Title
+	f := rs.facts(year)
+	if r.Day > 0 {
+		d := a.dayFacts(rs, year, r.Day, r.Solution)
+		f.Title, f.Parts = d.Title, d.Parts
 	}
-	hash := repofiles.ContractDayHash(c, r.Day)
-	recs, _, _ := a.Runs.Read(year, r.Day)
-	benches, _ := bench.ReadLocal(a.DataDir(), year, r.Day)
+	plan := commit.Build(f, r)
+	a.scanSecrets(&plan, rs.c.Dir, f)
+	return &Draft{Plan: plan, Repo: rs.c.Dir, git: rs.g, st: rs.st}, nil
+}
+
+// PlanCatchUp plans `aoc commit -all`: a solution commit for every day
+// with an accepted part that git history has no solution commit of, the
+// initial skeleton first in a repo without commits (commit.CatchUp).
+func (a *App) PlanCatchUp(ctx context.Context, year int, r commit.Request) (*Draft, error) {
+	rs, err := a.repoState(ctx, year)
+	if err != nil {
+		return nil, err
+	}
+	if r.Solution == contract.Main {
+		r.Solution = ""
+	}
+	f := rs.facts(year)
+	var days []commit.DayFacts
+	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
+		pending := false
+		for p := 1; p <= 2; p++ {
+			if _, ok := commit.Committed(rs.hist, d, p); !ok && a.accepted(rs.subs, year, d, p) != "" {
+				pending = true
+			}
+		}
+		if pending {
+			days = append(days, a.dayFacts(rs, year, d, r.Solution))
+		}
+	}
+	plan := commit.CatchUp(f, days, r)
+	a.scanSecrets(&plan, rs.c.Dir, f)
+	return &Draft{Plan: plan, Repo: rs.c.Dir, git: rs.g, st: rs.st}, nil
+}
+
+// CommitStatus is the year's commit state per day, read from git (nothing
+// is stored), and whether the repo has no commits yet.
+func (a *App) CommitStatus(ctx context.Context, year int) ([]commit.DayStatus, bool, error) {
+	rs, err := a.repoState(ctx, year)
+	if err != nil {
+		return nil, false, err
+	}
+	return commit.Statuses(rs.c, rs.hist, rs.st.Changes, a.Calendar.DaysIn(year)), !rs.st.Born, nil
+}
+
+// dayFacts are what the data dir knows of a day for its commit: the title
+// and, per part, the runtime of exactly this code, the solve times, the
+// wrong answers, determinism, and its commits in git history.
+func (a *App) dayFacts(rs *repoState, year, day int, solution string) commit.DayFacts {
+	c, hist, subs := rs.c, rs.hist, rs.subs
+	out := commit.DayFacts{Day: day, Parts: map[int]commit.Part{}}
+	if page, ok, err := a.Cache().Cached("puzzle", year, day); err == nil && ok {
+		out.Title = puzzle.Parse(page.BodyBytes).Title
+	}
+	hash := repofiles.ContractDayHash(c, day)
+	recs, _, _ := a.Runs.Read(year, day)
+	benches, _ := bench.ReadLocal(a.DataDir(), year, day)
 	var start *solvetime.Record
-	if s, ok, err := solvetime.Read(a.DataDir(), year, r.Day); err == nil && ok {
+	if s, ok, err := solvetime.Read(a.DataDir(), year, day); err == nil && ok {
 		start = &s
 	}
-	stars := solvetime.Stars(subs, year, r.Day, start)
+	stars := solvetime.Stars(subs, year, day, start)
 	for p := 1; p <= 2; p++ {
-		pf := commit.Part{Part: p, Solution: r.Solution}
-		accepted := a.accepted(subs, year, r.Day, p)
+		pf := commit.Part{Part: p, Solution: solution}
+		accepted := a.accepted(subs, year, day, p)
 		pf.Accepted = accepted != ""
-		pf.Runtime = runtimeOf(recs, benches, a.Inputs, year, r.Day, p, r.Solution, hash)
-		if before, l, ok := commit.LastRuntime(hist, r.Day, p, r.Solution); ok {
+		pf.Runtime = runtimeOf(recs, benches, a.Inputs, year, day, p, solution, hash)
+		if before, l, ok := commit.LastRuntime(hist, day, p, solution); ok {
 			pf.Before, pf.BeforeCommit = &before, l.Hash
 		}
-		if l, ok := commit.Committed(hist, r.Day, p); ok {
+		if l, ok := commit.Committed(hist, day, p); ok {
 			pf.Committed = l.Hash
 		}
 		// Solve times to the second, AoC's own resolution: the star's
@@ -104,28 +181,25 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 			}
 		}
 		for _, s := range subs {
-			if s.Day == r.Day && s.Part == p && s.Outcome == submissions.Wrong {
+			if s.Day == day && s.Part == p && s.Outcome == submissions.Wrong {
 				pf.Wrong++
 			}
 		}
-		if set, err := c.Settings(r.Day, p, contract.Main); err == nil {
+		if set, err := c.Settings(day, p, contract.Main); err == nil {
 			pf.Language = set.Executor
 		}
-		if r.Solution != "" {
-			if set, err := c.Settings(r.Day, p, r.Solution); err == nil {
+		if solution != "" {
+			if set, err := c.Settings(day, p, solution); err == nil {
 				pf.Language = set.Executor
 			}
 		}
 		if pf.Accepted {
-			pf.CodeRun = codeRun(recs, p, r.Solution, accepted, hash)
+			pf.CodeRun = codeRun(recs, p, solution, accepted, hash)
 		}
-		pf.Differs = differs(recs, benches, p, r.Solution, hash)
-		f.Parts[p] = pf
+		pf.Differs = differs(recs, benches, p, solution, hash)
+		out.Parts[p] = pf
 	}
-
-	plan := commit.Build(f, r)
-	a.scanSecrets(&plan, c.Dir, f)
-	return &Draft{Plan: plan, Repo: c.Dir, git: g, st: st}, nil
+	return out
 }
 
 // accepted is a part's accepted answer ("" none): the input store's
@@ -231,7 +305,10 @@ func differs(recs []runs.Record, benches []bench.LocalResult, part int, solution
 // equal to the answer). Either names the file, the line and what it found,
 // never the value.
 func (a *App) scanSecrets(p *commit.Plan, dir string, f commit.Facts) {
-	days := []int{p.Day}
+	var days []int
+	if p.Day > 0 {
+		days = append(days, p.Day)
+	}
 	var paths []string
 	for _, c := range p.Commits {
 		for _, file := range c.Files {

@@ -341,3 +341,56 @@ func TestCommitDayThenPerfThenMeasure(t *testing.T) {
 		t.Fatalf("perf after measure: %s %+v", p.Type, p.Commits)
 	}
 }
+
+// The catch-up in a repo without commits (the index has a file staged
+// already): the skeleton first, then each waiting day with the trailers
+// the single flow gives it, made by plain git commits; the status then
+// reads it all back from git, and sees a change since.
+func TestCatchUpUnbornRepo(t *testing.T) {
+	c := newCommitEnv(t)
+	gitT(t, c.repo, "update-ref", "-d", "HEAD")
+	os.WriteFile(filepath.Join(c.repo, "go.mod"), []byte("module example.invalid/aoc\n"), 0o644)
+	os.MkdirAll(filepath.Join(c.repo, "lib"), 0o755)
+	os.WriteFile(filepath.Join(c.repo, "lib", "grid.go"), []byte("package lib\n"), 0o644)
+
+	d, err := c.a.PlanCatchUp(context.Background(), 2026, commit.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan
+	var subjects []string
+	for _, cm := range p.Commits {
+		subjects = append(subjects, cm.Subject())
+	}
+	if got := strings.Join(subjects, " | "); got != "repo: initial skeleton | solution(d03:p1): Invented Puzzle 3" || len(p.Refusals) != 0 || len(p.Needs) != 0 {
+		t.Fatalf("plan: %s %v %v", got, p.Refusals, p.Needs)
+	}
+	if trailer(p.Commits[1], "Wrong-Answers") != "2" || trailer(p.Commits[1], "Solve-Time") != "25h0m3s" {
+		t.Fatalf("trailers: %+v", p.Commits[1].Trailers)
+	}
+	if days, unborn, err := c.a.CommitStatus(context.Background(), 2026); err != nil || !unborn || days[2].Committed(1) != "" {
+		t.Fatalf("before: %+v %v %v", days, unborn, err)
+	}
+	made, err := c.a.MakeCommits(context.Background(), d)
+	if err != nil || len(made) != 2 {
+		t.Fatalf("made %+v: %v", made, err)
+	}
+	if s := gitT(t, c.repo, "status", "--porcelain"); s != "" {
+		t.Fatalf("left: %q", s)
+	}
+	if got := gitT(t, c.repo, "log", "--format=%s", "--name-only", "--reverse"); got != "repo: initial skeleton\n\naoc.toml\ngo.mod\nlib/grid.go\nsolution(d03:p1): Invented Puzzle 3\n\nd03/main.go\n" {
+		t.Fatalf("log:\n%s", got)
+	}
+	days, unborn, err := c.a.CommitStatus(context.Background(), 2026)
+	if err != nil || unborn || days[2].Committed(1) != made[1].Hash || days[2].Mark(1) != "✓" || days[2].Mark(2) != "–" {
+		t.Fatalf("after: %+v %v %v", days[2], unborn, err)
+	}
+	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // faster\n"), 0o644)
+	if days, _, _ := c.a.CommitStatus(context.Background(), 2026); days[2].Mark(1) != "~" {
+		t.Fatalf("changed since: %+v", days[2])
+	}
+	// Nothing waiting any more.
+	if d, err := c.a.PlanCatchUp(context.Background(), 2026, commit.Request{}); err != nil || d.Plan.Ready() {
+		t.Fatalf("again: %+v %v", d.Plan, err)
+	}
+}

@@ -48,6 +48,9 @@ type Facts struct {
 	// refuses the commit.
 	Busy     string
 	Unmerged []string
+	// Unborn: the repo has no commits yet, so a `repo: initial skeleton`
+	// commit of the repo-level files and the shared code goes first.
+	Unborn bool
 }
 
 // Warning is something that asks for one more confirmation (as submit's
@@ -71,7 +74,7 @@ const (
 // Other is a changed path no commit of the plan includes, and why.
 type Other struct {
 	Path string `json:"path"`
-	Why  string `json:"why"` // "day 4", "repo", "excluded", "outside"
+	Why  string `json:"why"` // "day 4", "shared", "repo", "excluded", "outside"
 }
 
 // Plan is what `aoc commit` would do: the commits in order, what stays
@@ -106,6 +109,9 @@ type Plan struct {
 	// Fingerprint names the commits and their files: the dashboard sends
 	// back the one it showed, and a plan that changed since is not made.
 	Fingerprint string `json:"fingerprint"`
+	// All: a catch-up (aoc commit -all), one commit per day in Days.
+	All  bool  `json:"all,omitempty"`
+	Days []int `json:"days,omitempty"`
 }
 
 // Choice is a path the dialog can untick.
@@ -113,6 +119,7 @@ type Choice struct {
 	Path     string `json:"path"`
 	Status   string `json:"status"`
 	Shared   bool   `json:"shared,omitempty"`
+	Repo     bool   `json:"repo,omitempty"` // a repo-level file
 	Excluded bool   `json:"excluded,omitempty"`
 }
 
@@ -134,8 +141,9 @@ func (p Plan) Unacknowledged(acked []string) []Warning {
 // by the first rule that holds; the user can pick another. A part that
 // has no solution commit is a solution; one that has is never suggested
 // one. Faster than the part's last committed Runtime is perf; shared code
-// changed with other days is refactor; shared code alone is lib. Nothing
-// else suggests anything: "" and why not (measure is never suggested).
+// changed with other days is refactor; shared code alone is lib;
+// repo-level files alone are repo. Nothing else suggests anything: "" and
+// why not (measure is never suggested).
 func Suggest(f Facts, day, part int, exclude []string) (string, string) {
 	p := f.Parts[part]
 	shared, mine, others := changed(f, day, exclude)
@@ -148,6 +156,8 @@ func Suggest(f Facts, day, part int, exclude []string) (string, string) {
 		return TypeRefactor, "shared code changed, and other days with it"
 	case len(shared) > 0 && len(mine) == 0:
 		return TypeLib, "only shared code changed"
+	case len(mine) == 0 && len(others) == 0 && len(repoLevel(f, exclude)) > 0:
+		return TypeRepo, "only repo-level files changed"
 	}
 	return "", fmt.Sprintf("part %d is committed (%s) and nothing tells what this change is", part, p.Committed)
 }
@@ -173,6 +183,18 @@ func changed(f Facts, day int, exclude []string) (shared, mine []Change, others 
 	return shared, mine, others
 }
 
+// repoLevel are the changes (minus excluded paths) that are the repo's
+// own: neither shared nor any day's (aoc.toml, go.mod, the README).
+func repoLevel(f Facts, exclude []string) []Change {
+	var out []Change
+	for _, c := range f.Changes {
+		if a := f.Areas[c.Path]; !c.Outside && !a.Shared && a.Day == 0 && !slices.Contains(exclude, c.Path) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func files(cs []Change) []File {
 	out := make([]File, len(cs))
 	for i, c := range cs {
@@ -184,7 +206,10 @@ func files(cs []Change) []File {
 // Build plans the request: lib first when shared code changed, then the
 // part (both parts in one day-scoped solution commit when part 2 is asked
 // and neither was ever committed), or one refactor commit for every
-// changed day; measure alone, with no files.
+// changed day; measure alone, with no files; repo alone, with the
+// repo-level files. In a repo without commits, `repo: initial skeleton`
+// goes first, with the repo-level files and the shared code (lib keeps
+// its shared code).
 func Build(f Facts, r Request) Plan {
 	p := Plan{Year: f.Year, Day: r.Day, Part: r.Part, Solution: r.Solution, Choices: []Choice{}, Commits: []Commit{}, Others: []Other{}, Warnings: []Warning{}, Refusals: []string{}, Needs: []string{}}
 	if p.Solution == "main" {
@@ -207,14 +232,22 @@ func Build(f Facts, r Request) Plan {
 	}
 
 	shared, mine, others := changed(f, r.Day, r.Exclude)
+	repo := repoLevel(f, r.Exclude)
 	note := OneLine(r.Note)
+
+	if f.Unborn && p.Type != TypeRepo && p.Type != "" {
+		sk := append([]Change{}, repo...)
+		if p.Type != TypeLib {
+			sk, shared = append(sk, shared...), nil
+		}
+		if len(sk) > 0 {
+			p.Commits = append(p.Commits, Commit{Type: TypeRepo, Summary: Skeleton, Files: files(sortChanges(sk))})
+		}
+	}
 
 	if p.Type == TypeMeasure {
 		p.Commits = append(p.Commits, measureCommit(f, r, &p))
-		for _, c := range f.Changes {
-			p.Others = append(p.Others, Other{c.Path, areaWhy(f.Areas[c.Path], c.Outside)})
-		}
-		sort.SliceStable(p.Others, func(i, j int) bool { return p.Others[i].Path < p.Others[j].Path })
+		p.Others = left(f, r.Exclude, p.Commits)
 		p.Fingerprint = fingerprint(p.Commits)
 		return p
 	}
@@ -222,10 +255,12 @@ func Build(f Facts, r Request) Plan {
 	// The ticks: every path a commit of this type could take.
 	for _, c := range f.Changes {
 		a := f.Areas[c.Path]
-		if c.Outside || !(a.Shared || (p.Type != TypeLib && a.Day == r.Day) || (p.Type == TypeRefactor && a.Day > 0)) {
+		isRepo := !a.Shared && a.Day == 0
+		if c.Outside || !(a.Shared && (p.Type != TypeRepo || f.Unborn) || isRepo && (p.Type == TypeRepo || f.Unborn) ||
+			(p.Type != TypeLib && p.Type != TypeRepo && a.Day == r.Day && a.Day > 0) || (p.Type == TypeRefactor && a.Day > 0)) {
 			continue
 		}
-		p.Choices = append(p.Choices, Choice{Path: c.Path, Status: c.Status, Shared: a.Shared, Excluded: slices.Contains(r.Exclude, c.Path)})
+		p.Choices = append(p.Choices, Choice{Path: c.Path, Status: c.Status, Shared: a.Shared, Repo: isRepo, Excluded: slices.Contains(r.Exclude, c.Path)})
 	}
 	if p.Type == "" {
 		p.Needs = append(p.Needs, "a type (-type): nothing suggests one")
@@ -233,7 +268,7 @@ func Build(f Facts, r Request) Plan {
 		return p
 	}
 
-	if len(shared) > 0 {
+	if len(shared) > 0 && p.Type != TypeRepo {
 		summary := OneLine(r.Lib)
 		if p.Type == TypeLib {
 			summary = note
@@ -253,11 +288,22 @@ func Build(f Facts, r Request) Plan {
 		if len(shared) == 0 {
 			p.Needs = append(p.Needs, "no shared code changed ([shared] paths in aoc.toml)")
 		}
-		mine = append(mine, flatten(others)...)
-		for _, c := range mine {
-			p.Others = append(p.Others, Other{c.Path, dayWhy(f.Areas[c.Path].Day)})
+	case p.Type == TypeRepo:
+		take := repo
+		if f.Unborn {
+			take = append(append([]Change{}, repo...), shared...)
 		}
-		others = nil
+		summary := note
+		if summary == "" && f.Unborn {
+			summary = Skeleton
+		}
+		if len(take) == 0 {
+			p.Needs = append(p.Needs, "no repo-level files changed (anything outside the days' directories and the [shared] paths)")
+		}
+		if summary == "" {
+			p.Needs = append(p.Needs, "a summary (-m)")
+		}
+		p.Commits = append(p.Commits, Commit{Type: TypeRepo, Summary: summary, Files: files(sortChanges(take))})
 	case p.Type == TypeRefactor:
 		all := append(append([]Change{}, mine...), flatten(others)...)
 		var days []int
@@ -275,28 +321,11 @@ func Build(f Facts, r Request) Plan {
 			p.Needs = append(p.Needs, "a summary (-m)")
 		}
 		p.Commits = append(p.Commits, Commit{Type: TypeRefactor, Scope: DaysScope(days), Summary: note, Files: files(sortChanges(all))})
-		others = nil
 	default:
 		p.Commits = append(p.Commits, partCommits(f, r, &p, mine, note)...)
 	}
 
-	for d, cs := range others {
-		for _, c := range cs {
-			p.Others = append(p.Others, Other{c.Path, dayWhy(d)})
-		}
-	}
-	for _, c := range f.Changes {
-		a := f.Areas[c.Path]
-		switch {
-		case c.Outside:
-			p.Others = append(p.Others, Other{c.Path, "outside"})
-		case slices.Contains(r.Exclude, c.Path):
-			p.Others = append(p.Others, Other{c.Path, "excluded"})
-		case !a.Shared && a.Day == 0:
-			p.Others = append(p.Others, Other{c.Path, "repo"})
-		}
-	}
-	sort.SliceStable(p.Others, func(i, j int) bool { return p.Others[i].Path < p.Others[j].Path })
+	p.Others = left(f, r.Exclude, p.Commits)
 	if foreign := foreignStaged(f.Changes, p.Commits); len(foreign) > 0 {
 		p.Refusals = append(p.Refusals, "you staged changes that are not part of this commit: "+strings.Join(foreign, ", ")+
 			" (commit them first, or unstage them: git restore --staged <path>)")
@@ -471,7 +500,31 @@ func sortChanges(cs []Change) []Change {
 	return cs
 }
 
-// areaWhy is why a change stays out of a commit that takes no files.
+// left are the changes none of the commits takes, and why, by path.
+func left(f Facts, exclude []string, commits []Commit) []Other {
+	taken := map[string]bool{}
+	for _, c := range commits {
+		for _, file := range c.Files {
+			taken[file.Path] = true
+		}
+	}
+	out := []Other{}
+	for _, c := range f.Changes {
+		switch {
+		case c.Outside:
+			out = append(out, Other{c.Path, "outside"})
+		case taken[c.Path]:
+		case slices.Contains(exclude, c.Path):
+			out = append(out, Other{c.Path, "excluded"})
+		default:
+			out = append(out, Other{c.Path, areaWhy(f.Areas[c.Path], false)})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// areaWhy is why a change stays out: where it belongs.
 func areaWhy(a Area, outside bool) string {
 	switch {
 	case outside:
