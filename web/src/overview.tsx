@@ -56,7 +56,7 @@ export function YearOverviewPanel(props: { v: YearOverview; onPick: (day: number
   }
   const cell = (t?: PartTime) => !t ? <td className="num muted">–</td>
     : t.ns === 0 ? <td className="num muted" title="solved, but no correct run or benchmark here">solved, no run</td>
-    : <td className="num">{duration(t.ns)} <span className={t.nondeterministic ? "warn" : "muted"} title={timeMark(t).title}>{timeMark(t).mark}</span></td>;
+    : <td className="num nowrap">{duration(t.ns)} <span className={t.nondeterministic ? "warn" : "muted"} title={timeMark(t).title}>{timeMark(t).mark}</span></td>;
   const solveTd = (s?: Solve) => {
     if (!s) return <td className="num muted">–</td>;
     const c = solveCell(s);
