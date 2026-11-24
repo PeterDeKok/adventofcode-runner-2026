@@ -16,6 +16,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/daycode"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
@@ -97,6 +98,12 @@ func init() {
 				printRepoStart(c, year, res.Repo, res.Start)
 				if err != nil {
 					return err
+				}
+				// The time it was made, for the day card (the same record the
+				// daemon's code before unlock writes; it leaves the day alone).
+				rec := daycode.Result{Repo: res.Repo, Dir: res.Dir, Files: res.Files, RepoFiles: res.Start.Files, GitInit: res.Start.GitInit}
+				if _, err := daycode.RecordNew(a.DataDir(), year, day, rec, a.Clock.Now()); err != nil {
+					a.Log.Warn("recording the day's code", "day", day, "err", err)
 				}
 				if len(res.Files) == 0 {
 					c.Printf("day %d: %s already exists; nothing changed\n", day, res.Dir)

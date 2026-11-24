@@ -215,7 +215,7 @@ func TestDaemonStartingLateActsAfterTheGracePeriod(t *testing.T) {
 
 func TestRestartLeavesARecordedDayAlone(t *testing.T) {
 	dir := t.TempDir()
-	if err := Write(dir, Record{Year: 2026, Day: 3, State: Created, At: utc("2026-12-03T04:55:00Z")}); err != nil {
+	if _, err := Write(dir, Record{Year: 2026, Day: 3, State: Created, At: utc("2026-12-03T04:55:00Z")}); err != nil {
 		t.Fatal(err)
 	}
 	clk := clock.NewFake(utc("2026-12-03T08:00:00Z"))
@@ -280,4 +280,62 @@ func TestNothingNewIsExists(t *testing.T) {
 	if !ok || rec.State != Exists || rec.Dir != "d01" {
 		t.Fatalf("%+v", rec)
 	}
+}
+
+// aoc new records the day it created; nothing when it wrote nothing, and
+// never over a record already there (the daemon's, or an earlier one).
+func TestRecordNewWritesOnceAndOnlyWhenItWrote(t *testing.T) {
+	dir := t.TempDir()
+	at := utc("2026-12-02T04:00:00Z")
+	if ok, err := RecordNew(dir, 2026, 2, Result{Dir: "d02"}, at); ok || err != nil {
+		t.Fatalf("nothing written, recorded anyway: %v %v", ok, err)
+	}
+	if _, ok, _ := Read(dir, 2026, 2); ok {
+		t.Fatal("a record for a day nothing was written for")
+	}
+	res := Result{Repo: "/r", Dir: "d02", Files: []string{"d02/main.go"}}
+	if ok, err := RecordNew(dir, 2026, 2, res, at); !ok || err != nil {
+		t.Fatalf("first: %v %v", ok, err)
+	}
+	if ok, err := RecordNew(dir, 2026, 2, res, at.Add(time.Hour)); ok || err != nil {
+		t.Fatalf("second: %v %v", ok, err)
+	}
+	r, ok, err := Read(dir, 2026, 2)
+	if !ok || err != nil || r.State != Created || r.By != ByNew || !r.At.Equal(at) || r.Files[0] != "d02/main.go" {
+		t.Fatalf("record %+v %v %v", r, ok, err)
+	}
+	if ok, _ := Write(dir, Record{Year: 2026, Day: 2, State: Skipped, At: at}); ok {
+		t.Fatal("replaced a record")
+	}
+}
+
+// A day created by hand before its window is left alone by the daemon, and
+// cannot be skipped any more.
+func TestCreatedByHandBeforeTheWindow(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(utc("2026-12-02T04:00:00Z")) // 55 min before day 2's window
+	called := false
+	c := &Creator{Year: 2026, Clock: clk, DataDir: dir, Create: func(int) (Result, error) { called = true; return Result{}, nil }}
+	Write(dir, Record{Year: 2026, Day: 1, State: Skipped, At: clk.Now()}) // day 1's calendar day still runs
+	if ok, err := RecordNew(dir, 2026, 2, Result{Files: []string{"d02/main.go"}}, clk.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.Run(ctx); close(done) }()
+	if !clk.BlockUntil(1, 2*time.Second) {
+		t.Fatal("not waiting")
+	}
+	clk.Advance(2 * time.Hour) // past day 2's unlock: its window came and went
+	if !clk.BlockUntil(1, 2*time.Second) {
+		t.Fatal("not waiting")
+	}
+	if p, ok := c.Pending(); (ok && p.Day == 2) || called {
+		t.Fatal("acted on a day created by hand")
+	}
+	if err := c.Skip(2); err == nil {
+		t.Fatal("skipped a day created by hand")
+	}
+	cancel()
+	<-done
 }

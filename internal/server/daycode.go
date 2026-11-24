@@ -46,7 +46,8 @@ type earlyCodeView struct {
 	// happens at At unless skipped) | created | exists | skipped | failed.
 	State     string    `json:"state"`
 	At        time.Time `json:"at,omitzero"`
-	Dir       string    `json:"dir"` // relative to the repo
+	By        string    `json:"by,omitempty"` // created by: daemon | new (aoc new, n)
+	Dir       string    `json:"dir"`          // relative to the repo
 	Repo      string    `json:"repo,omitempty"`
 	Files     []string  `json:"files,omitempty"`
 	RepoFiles []string  `json:"repo_files,omitempty"`
@@ -68,7 +69,7 @@ func (s *Server) earlyCode(year, day int, now time.Time, locked bool) *earlyCode
 		v.State, v.Error = daycode.Failed, err.Error()
 		return v
 	case ok:
-		v.State, v.At, v.Repo, v.Files, v.RepoFiles, v.Error = r.State, r.At, r.Repo, r.Files, r.RepoFiles, r.Error
+		v.State, v.At, v.By, v.Repo, v.Files, v.RepoFiles, v.Error = r.State, r.At, r.By, r.Repo, r.Files, r.RepoFiles, r.Error
 		if r.Dir != "" {
 			v.Dir = r.Dir
 		}

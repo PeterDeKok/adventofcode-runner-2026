@@ -147,7 +147,10 @@ the dashboard stays on the day you are on.
   only. If nobody is looking, it goes ahead.
 - **Recorded:** what happened (created, already there, skipped, failed)
   and when, in `daycode/<year>/dDD.json` in the data dir, so a restarted
-  daemon leaves the day alone.
+  daemon leaves the day alone. `aoc new` (and `n`) record there too when
+  they write files (`"by": "new"`), so a day you start by hand before its
+  window is left alone as well. A record is written once and never
+  replaced.
 
 ### Getting ready for an unlock
 
@@ -601,7 +604,8 @@ fetches, the sample suggestions and the notification. Each line turns
 `[done]` (or `[failed]`, with the reason) as it happens, and the list stays
 up after unlock until the story is in. After that, the day's card says
 where the code is and when the data came in: `code d02/ · created 05:55`
-(the full path on hover) and `fetched story 06:00:01 · input 06:00:06`.
+(`created 06:03 by hand` when `aoc new` or `n` made it; the full path on
+hover) and `fetched story 06:00:01 · input 06:00:06`.
 
 A solution repo needs only `aoc.toml` (or a `Makefile`); see `examples/` and
 `aoc formats`. Set `repo = "~/path"` in the profile, pass `-repo`, or run from

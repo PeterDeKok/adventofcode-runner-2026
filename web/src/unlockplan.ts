@@ -78,7 +78,8 @@ export function checklist(view: DayView, now: number, autoFetch: boolean, notify
         const files = (e.files ?? []).join(", ");
         const repo = e.repo ? ` in ${baseName(e.repo)}` : "";
         const fresh = e.repo_files?.length ? " (new repo)" : "";
-        out.push({ key: "create", mark: "done", what, when: at, how: `${files}${repo}${fresh}`, title: e.repo });
+        const hand = e.by === "new" ? " · by hand" : "";
+        out.push({ key: "create", mark: "done", what, when: at, how: `${files}${repo}${fresh}${hand}`, title: e.repo });
         break;
       }
       case "exists":
@@ -129,13 +130,18 @@ export function checklist(view: DayView, now: number, autoFetch: boolean, notify
   return out;
 }
 
-/** The day card's code row: the day's directory and when the daemon made it ("—": no code). */
+/**
+ * The day card's code row: the day's directory and when it was made ("—":
+ * no code), by the daemon or by hand (aoc new, n). No time when neither
+ * recorded it (made before records, or by aoc setup).
+ */
 export function codeRow(view: DayView, timeZone?: string): { text: string; title?: string } | null {
   if (!view.code_dir) return null;
   if (!view.code) return { text: "—" };
   const e = view.early_code;
   const title = `${view.repo.replace(/\/+$/, "")}/${view.code_dir}`;
-  const when = e?.state === "created" && e.at ? ` · created ${hm(e.at, timeZone)}` : "";
+  const hand = e?.by === "new" ? " by hand" : "";
+  const when = e?.state === "created" && e.at ? ` · created ${hm(e.at, timeZone)}${hand}` : "";
   return { text: `${view.code_dir}/${when}`, title };
 }
 

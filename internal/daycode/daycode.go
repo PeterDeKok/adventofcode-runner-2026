@@ -52,7 +52,14 @@ const (
 	Failed  = "failed"  // the error says why; not retried (aoc new still works)
 )
 
-// Schema is the current Record schema.
+// Who created a day's code (Record.By).
+const (
+	ByDaemon = "daemon" // code before unlock; also what a record without by means
+	ByNew    = "new"    // aoc new DAY, or n in the dashboard
+)
+
+// Schema is the current Record schema. By was added without a bump: it is
+// optional, and a reader that ignores it loses only who did it.
 const Schema = 1
 
 // Record is what the daemon did for one day, in daycode/<year>/dDD.json.
@@ -61,6 +68,7 @@ type Record struct {
 	Year      int       `json:"year" doc:"event year"`
 	Day       int       `json:"day" doc:"puzzle day"`
 	State     string    `json:"state" doc:"created | exists (the day had its files; nothing written) | skipped (cancelled in the dashboard) | failed"`
+	By        string    `json:"by,omitempty" doc:"who created the code: daemon (code before unlock; also when absent) | new (aoc new or n in the dashboard, which records only when it wrote files)"`
 	At        time.Time `json:"at" doc:"when it happened"`
 	Repo      string    `json:"repo,omitempty" doc:"the year's solutions repo (absolute path)"`
 	Dir       string    `json:"dir,omitempty" doc:"the day's directory, relative to the repo"`
@@ -74,8 +82,8 @@ func init() {
 	formats.Register(formats.Format{
 		Name: "day-code", Path: "daycode/<year>/d<DD>.json", Encoding: "JSON", Schema: Schema,
 		Doc: "What the daemon did about a day's code before its unlock (profile early_code): created it, found it there, " +
-			"was told to skip it, or failed. One file per day, written once; it makes a restarted daemon leave the day alone " +
-			"and gives the dashboard the time and the files.",
+			"was told to skip it, or failed; or that aoc new created it first (by = new). One file per day, written once and " +
+			"never replaced; it makes a restarted daemon leave the day alone and gives the dashboard the time and the files.",
 		Example: Record{},
 	})
 }
@@ -105,15 +113,40 @@ func Read(dataDir string, year, day int) (Record, bool, error) {
 	return r, true, nil
 }
 
-// Write stores a day's record.
-func Write(dataDir string, r Record) error {
+// Write stores a day's record unless the day has one already, and reports
+// whether it wrote. A record is never replaced: the first word on a day is
+// the one that counts (the daemon leaves a recorded day alone, and the
+// card's "created" time is when the files appeared). The lock makes the
+// check and the write one step against aoc new in another process.
+func Write(dataDir string, r Record) (bool, error) {
+	p := Path(dataDir, r.Year, r.Day)
+	l, err := store.LockFile(p)
+	if err != nil {
+		return false, err
+	}
+	defer l.Unlock()
+	if _, ok, err := Read(dataDir, r.Year, r.Day); ok || err != nil {
+		return false, err
+	}
 	r.Schema = Schema
 	r.At = r.At.UTC()
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
-	return store.WriteFileAtomic(Path(dataDir, r.Year, r.Day), append(b, '\n'))
+	return true, store.WriteFileAtomic(p, append(b, '\n'))
+}
+
+// RecordNew records that aoc new created a day's code by hand, so the card
+// shows when (and the daemon leaves the day alone if its window is still
+// ahead). Nothing is recorded when it wrote no files, or when the day has a
+// record already: false then.
+func RecordNew(dataDir string, year, day int, res Result, at time.Time) (bool, error) {
+	if len(res.Files) == 0 {
+		return false, nil
+	}
+	return Write(dataDir, Record{Year: year, Day: day, State: Created, By: ByNew, At: at, Repo: res.Repo, Dir: res.Dir,
+		Files: res.Files, RepoFiles: res.RepoFiles, GitInit: res.GitInit})
 }
 
 // Window is when the daemon may create a day's code: from Lead before its
@@ -226,8 +259,10 @@ func (c *Creator) Skip(day int) error {
 	} else if ok {
 		return fmt.Errorf("day %d: already %s", day, r.State)
 	}
-	if err := Write(c.DataDir, Record{Year: c.Year, Day: day, State: Skipped, At: now}); err != nil {
+	if ok, err := Write(c.DataDir, Record{Year: c.Year, Day: day, State: Skipped, At: now}); err != nil {
 		return err
+	} else if !ok {
+		return fmt.Errorf("day %d: already acted on", day)
 	}
 	if c.pending != nil && c.pending.Day == day {
 		close(c.skip)
@@ -331,7 +366,7 @@ func (c *Creator) create(day int) {
 		return
 	}
 	res, err := c.Create(day)
-	r := Record{Year: c.Year, Day: day, At: now, Repo: res.Repo, Dir: res.Dir, Files: res.Files,
+	r := Record{Year: c.Year, Day: day, By: ByDaemon, At: now, Repo: res.Repo, Dir: res.Dir, Files: res.Files,
 		RepoFiles: res.RepoFiles, GitInit: res.GitInit}
 	switch {
 	case err != nil:
@@ -343,7 +378,7 @@ func (c *Creator) create(day int) {
 		r.State = Created
 		c.log().Info("code before unlock: created", "year", c.Year, "day", day, "files", res.Files)
 	}
-	if err := Write(c.DataDir, r); err != nil {
+	if _, err := Write(c.DataDir, r); err != nil {
 		c.log().Error("code before unlock: recording", "day", day, "err", err)
 	}
 	go c.changed(day)

@@ -42,6 +42,7 @@ export interface EarlyPending { year: number; day: number; at: string; dir: stri
 export interface EarlyCode {
   state: "off" | "waiting" | "pending" | "created" | "exists" | "skipped" | "failed";
   at?: string; dir: string; repo?: string; files?: string[]; repo_files?: string[]; error?: string;
+  by?: "daemon" | "new"; // who created it (absent: the daemon); new: aoc new or n
 }
 /** When the story and input came in (the first successful response), else why the latest failed. */
 export interface Fetched { story?: string; story_error?: string; input?: string; input_error?: string }

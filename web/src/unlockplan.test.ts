@@ -42,6 +42,8 @@ describe("at-unlock checklist", () => {
     });
     const l = checklist(created, Date.parse("2026-12-02T04:56:00Z"), true, "granted", tz)[0];
     expect([l.mark, l.when, l.how, l.title, l.skip]).toEqual(["done", "05:55:00", "d02/main.go, d02/main_test.go in adventofcode-2026", "/home/me/adventofcode-2026", undefined]);
+    const hand = day({ early_code: { state: "created", at: "2026-12-02T04:10:00Z", dir: "d02", by: "new", files: ["d02/main.go"] } });
+    expect(lines(hand, "2026-12-02T04:56:00Z")[0]).toBe("[done] create d02/ | 05:10:00 | d02/main.go · by hand");
   });
 
   it("says skipped, off, already there and failed", () => {
@@ -88,6 +90,10 @@ describe("day card rows", () => {
   it("code: the directory and when the daemon created it", () => {
     const created = day({ locked: false, code: true, early_code: { state: "created", at: "2026-12-02T04:55:00Z", dir: "d02" } });
     expect(codeRow(created, tz)).toEqual({ text: "d02/ · created 05:55", title: "/home/me/adventofcode-2026/d02" });
+    const byHand = day({ locked: false, code: true, early_code: { state: "created", at: "2026-12-02T05:03:00Z", dir: "d02", by: "new" } });
+    expect(codeRow(byHand, tz)?.text).toBe("d02/ · created 06:03 by hand");
+    expect(codeRow(day({ locked: false, code: true, early_code: { state: "created", at: "2026-12-02T04:55:00Z", dir: "d02", by: "daemon" } }), tz)?.text)
+      .toBe("d02/ · created 05:55");
     expect(codeRow(day({ locked: false, code: true }), tz)?.text).toBe("d02/");
     expect(codeRow(day({ locked: false }), tz)?.text).toBe("—");
     expect(codeRow(day({ code_dir: undefined, code: true }), tz)).toBeNull();
