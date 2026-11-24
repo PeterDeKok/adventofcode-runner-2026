@@ -133,10 +133,14 @@ export function App(props: { token: string }) {
 
   const now = tick + skew;
 
+  // Like loadDay: only the newest request's answer may land.
+  const stateSeq = useRef(0);
   const loadState = useCallback(async () => {
-    api.yearOverview().then(setOverview, () => { /* not essential */ });
+    const seq = ++stateSeq.current;
+    api.yearOverview().then((o) => { if (seq === stateSeq.current) setOverview(o); }, () => { /* not essential */ });
     try {
       const st = await api.state();
+      if (seq !== stateSeq.current) return st;
       setSkew(Date.parse(st.now) - Date.now());
       // Desktop notification when a day's story arrives.
       for (const d of st.days) {
@@ -206,11 +210,17 @@ export function App(props: { token: string }) {
     try { setBenchView(await api.bench()); } catch { /* not essential */ }
   }, [api]);
 
+  // Events, toggles and timers all reload the day, often a few at once; the
+  // answers can arrive out of order, so only the newest request may set the
+  // view (else a reload from mid-run can land last and freeze "running").
+  const daySeq = useRef(0);
   const loadDay = useCallback(async (d: number) => {
+    const seq = ++daySeq.current;
     try {
-      setView(await api.day(d));
+      const v = await api.day(d);
+      if (seq === daySeq.current) setView(v);
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      if (seq === daySeq.current) setError(String(e instanceof Error ? e.message : e));
     }
   }, [api]);
 
