@@ -23,8 +23,9 @@ func Release() bool { return Channel == "release" }
 // package sets it.
 var Dashboard = func() bool { return false }
 
-// String is the one-line version.
-func String() string {
+// commit is the build's short commit: the stamped one, else Go's build
+// info, else "unknown".
+func commit() string {
 	commit := Commit
 	if commit == "" {
 		if bi, ok := debug.ReadBuildInfo(); ok {
@@ -38,6 +39,24 @@ func String() string {
 	if commit == "" {
 		commit = "unknown"
 	}
+	return commit
+}
+
+// Runner is how a commit's Runner trailer names this aoc: "aoc " and the
+// version, a release tag or git's description of the source it was built
+// from ("aoc 61984d0", "aoc v1.2.0"); an unstamped build gives its commit.
+// One word after "aoc", so tools can split it.
+func Runner() string {
+	v := Version
+	if v == "" || v == "dev" {
+		v = commit()
+	}
+	return "aoc " + v
+}
+
+// String is the one-line version.
+func String() string {
+	commit := commit()
 	dash := "dashboard embedded"
 	if !Dashboard() {
 		dash = "dashboard not built (make release)"

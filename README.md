@@ -196,6 +196,7 @@ aoc test 3               # the language's own tests, with the confirmed samples 
 aoc test shared          # the [shared] test command (below)
 aoc runs 3               # run history with verdicts and metrics
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
+aoc commit 3             # commit the part in your repo: solution(d03:p1): <title>, with trailers (below)
 aoc update               # install the latest release now (release binaries)
 aoc version
 ```
@@ -704,6 +705,95 @@ and the day shows the history under its runs.
   unverified. Only the benchmark machine with the gate passing gives
   canonical numbers; elsewhere they are marked ≈.
 
+### Committing a part
+
+```sh
+aoc commit 3                    # the newest accepted part; the type is suggested
+aoc commit 3 -p 2 -type perf -m "a map instead of a slice"
+aoc commit 3 -lib "grid: neighbours with diagonals"   # when shared code changed too
+```
+
+`aoc commit DAY [-p 1|2] [-type T] [-s NAME] [-m SUMMARY] [-lib SUMMARY]`
+makes one commit per part in the year's repo, with a plain `git commit`
+on your machine: your git config applies (signing, hooks), and nothing is
+ever pushed. It shows the plan first and asks (warnings: once more, as
+for submit).
+
+| Type | For | Subject | Trailers |
+| --- | --- | --- | --- |
+| `solution(d03:p1)` | a newly solved part | the puzzle's title: `solution(d03:p1): <title>` | all |
+| `fix(d03:p1)` | a bug fix | your summary (`-m`) | the runtime set |
+| `perf(d03:p1)` | a runtime improvement | your summary | the runtime set, `Runtime-Before`, `Speedup` |
+| `draw(d03:p1)` | a visualisation | your summary | none |
+| `refactor(d03,d05)` | solutions adapted after a shared-code change | your summary; every changed day | none |
+| `lib` | shared code (`[shared] paths`) | your summary (`-lib`, or `-m` with `-type lib`) | none |
+
+The title is the only puzzle text that goes into a commit. `-m` is a
+solution commit's body, and the summary of every other type.
+
+- **Suggested type** (pick another with `-type`): `solution` while the part
+  has no `solution(dDD:pN)` commit in git history; `perf` when its Runtime
+  is below the part's last committed one; `refactor` when shared code
+  changed together with other days; `lib` when only shared code changed;
+  else `fix`.
+- **Which files:** the day's directory and its solutions' directories.
+  Changes under `[shared] paths` go into a `lib` commit made first. Other
+  days' changes and repo-level files (`go.mod`, the README) are listed as
+  not included, never committed (except by `refactor`, which takes every
+  changed day). `-exclude PATH,…` leaves files out.
+- **Order:** `lib`, then part 1, then part 2. Committing part 2 of a day
+  whose part 1 has no solution commit makes both, back to back, confirmed
+  once; part 2's then has no files of its own (they went into part 1's).
+- **Warnings** (one more confirmation, `-ack CODES`): `not_accepted`,
+  `code_changed` (no run of this code printed the accepted answer),
+  `no_benchmark` (Runtime falls back to the fastest run), `nondeterministic`
+  (this code gave different answers), `already_committed` (a second
+  `solution` commit for a part).
+- **No benchmark of this code:** `no benchmark of this code: run `aoc bench
+  3 -p 1` first for a real Runtime, or commit with the fastest run`. aoc
+  never benchmarks by itself.
+- **Refused, with no override:** a file to be committed holds your input or
+  one of your accepted answers (the day's, and each day a refactor
+  touches), verbatim: `d03/main_test.go:12 contains your accepted answer to
+  day 3 part 1`. The value is never printed. An answer counts as a whole
+  token (not inside `51234` or `x1234`), and only from 4 characters on, so a
+  short answer like `42` is never looked for. An input counts verbatim
+  (line endings and surrounding whitespace aside); a single-line input under
+  32 characters as a token, like an answer.
+- **Also refused:** a merge, rebase, cherry-pick or revert in progress,
+  unresolved conflicts, and changes you staged that are not part of the
+  commit (say which). aoc stages only its files and commits them with
+  `git commit --only`; if git fails (a hook, a signature you declined),
+  git's error is shown and the index is put back exactly as it was. Commits
+  made before the one that failed stay.
+
+#### Trailers
+
+Git-standard `Key: value` lines in the message's last paragraph, so `git
+interpret-trailers --parse` and `git log --format='%(trailers:key=Runtime,valueonly)'`
+read them. Values are machine-readable, never prose, and a trailer is
+there only when its data exists. Inputs, answers and puzzle text never are.
+
+| Trailer | Value | Types |
+| --- | --- | --- |
+| `Runtime` | Go duration, exact (`1.320412ms`): the benchmark median of exactly this code (bench code hash = the day's code hash), else its fastest correct `speed` run on your input | solution, fix, perf |
+| `Runtime-Method` | `benchmark-median` \| `fastest-run` | with Runtime |
+| `Runtime-Samples` | integer: the benchmark's measured runs | benchmark only |
+| `Runtime-Gate` | `canonical` \| `non-canonical` | benchmark only |
+| `Runtime-Executor` | `vm-dev` \| `native` \| `vm` (the run's executor) | fastest-run only |
+| `Peak-Memory` | integer, bytes | with Runtime |
+| `Runtime-Before` | Go duration: the `Runtime` of the part's newest commit that has one (same solution), from git history | perf |
+| `Speedup` | decimal, Runtime-Before / Runtime, at most two decimals (`3.2`) | perf |
+| `Solve-Time` | Go duration, unlock to star (the real value, never `>24h`) | solution |
+| `Solve-Time-Mine` | Go duration, your start to star | solution |
+| `Wrong-Answers` | integer, only when above 0 | solution |
+| `Language` | the solution's executor (`go`, `node`) | solution |
+| `Solution` | the solution's name, only when not `main` | with Runtime |
+| `Runner` | `aoc <version>` (`aoc 61984d0`) | solution |
+
+Read back with Go: `time.ParseDuration` for durations, `strconv.Atoi` for
+integers.
+
 ## Dashboard
 
 ```sh
@@ -873,6 +963,7 @@ skip without it; never commit real pages.
 | `internal/watch` | re-run on save: inotify or polling, debounce, cancelling stale runs, idle stop |
 | `internal/repofiles` | which files are code (what a VM gets) and the per-day code hash runs record |
 | `internal/runs` | the run log, verdicts, and the determinism check (the same code's different answers, from runs and benchmarks) |
+| `internal/commit` | `aoc commit`: the plan (types, order, files), messages and trailers, the refusal scan, git status/log/commit |
 | `internal/submit` | `aoc submit`: preview, cooldown, known-wrong refusal, warnings and hints |
 | `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |

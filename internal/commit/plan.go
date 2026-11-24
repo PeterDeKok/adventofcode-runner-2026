@@ -1,0 +1,427 @@
+package commit
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Request is what the user asked for: aoc commit's flags, or the dialog.
+type Request struct {
+	Day  int    `json:"day"`
+	Part int    `json:"part"` // 1 or 2 (the caller picks a default)
+	Type string `json:"type"` // "" takes the suggestion
+	// Solution is the one whose runtime the trailers carry ("" for main).
+	Solution string `json:"solution,omitempty"`
+	// Note is the summary of a type the user words (fix, perf, draw,
+	// refactor, lib), or the body of a solution commit.
+	Note string `json:"note,omitempty"`
+	// Lib is the summary of the lib commit that goes first when shared
+	// code changed (with -type lib, Note is).
+	Lib string `json:"lib,omitempty"`
+	// Exclude are paths left out (unticked in the dashboard).
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+// Area is where a changed path belongs.
+type Area struct {
+	Shared bool // under a [shared] path
+	Day    int  // under that day's directories (0: none)
+}
+
+// Facts are what is known when planning; the app gathers them, so the
+// plan itself is a pure function of them.
+type Facts struct {
+	Year  int
+	Title string // the puzzle's title from the stored page ("" if not stored)
+	// Runner is `aoc <version>`.
+	Runner  string
+	Changes []Change
+	// Areas classifies each change's path ([shared] paths, day directories).
+	Areas map[string]Area
+	Parts map[int]Part // 1 and 2
+	// Busy: a merge or rebase in progress; Unmerged: conflicts. Either
+	// refuses the commit.
+	Busy     string
+	Unmerged []string
+}
+
+// Warning is something that asks for one more confirmation (as submit's
+// warnings do): the commit is likely not what was meant.
+type Warning struct {
+	Code string `json:"code"`
+	Part int    `json:"part,omitempty"`
+	Text string `json:"text"`
+}
+
+// Warning codes, stable: the dashboard passes the ones it showed as -ack.
+const (
+	WarnNotAccepted      = "not_accepted"      // the part has no accepted answer
+	WarnCodeChanged      = "code_changed"      // no run of this code gave the accepted answer
+	WarnNoBenchmark      = "no_benchmark"      // Runtime falls back to the fastest run (or is absent)
+	WarnNondeterministic = "nondeterministic"  // this code gave different answers on your input
+	WarnCommitted        = "already_committed" // the part has a solution commit already
+)
+
+// Other is a changed path no commit of the plan includes, and why.
+type Other struct {
+	Path string `json:"path"`
+	Why  string `json:"why"` // "day 4", "repo", "excluded", "outside"
+}
+
+// Plan is what `aoc commit` would do: the commits in order, what stays
+// out, the warnings and what stops it.
+type Plan struct {
+	Year      int    `json:"year"`
+	Day       int    `json:"day"`
+	Part      int    `json:"part"`
+	Solution  string `json:"solution,omitempty"`
+	Type      string `json:"type"`
+	Suggested string `json:"suggested"`
+	Why       string `json:"why"` // why the suggestion
+	// Choices is every changed path a commit could take, for the dialog's
+	// ticks: the day's (or, refactor, the days') and the shared ones.
+	Choices  []Choice  `json:"choices"`
+	Commits  []Commit  `json:"commits"`
+	Others   []Other   `json:"others"`
+	Warnings []Warning `json:"warnings"`
+	// Refusals stop the commit with no override: secrets in a file, a
+	// merge in progress, foreign staged changes.
+	Refusals []string `json:"refusals"`
+	// Needs are what the request lacks (a summary, something to commit).
+	Needs []string `json:"needs"`
+	// NoBenchmark: Runtime is not a benchmark of this code; Bench is the
+	// command that makes one (`aoc bench 3 -p 1`).
+	NoBenchmark bool   `json:"no_benchmark,omitempty"`
+	Bench       string `json:"bench,omitempty"`
+	// Fingerprint names the commits and their files: the dashboard sends
+	// back the one it showed, and a plan that changed since is not made.
+	Fingerprint string `json:"fingerprint"`
+}
+
+// Choice is a path the dialog can untick.
+type Choice struct {
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Shared   bool   `json:"shared,omitempty"`
+	Excluded bool   `json:"excluded,omitempty"`
+}
+
+// Ready reports whether the plan can be made as it is.
+func (p Plan) Ready() bool { return len(p.Refusals) == 0 && len(p.Needs) == 0 && len(p.Commits) > 0 }
+
+// Unacknowledged are the warnings whose codes are not in acked.
+func (p Plan) Unacknowledged(acked []string) []Warning {
+	var out []Warning
+	for _, w := range p.Warnings {
+		if !slices.Contains(acked, w.Code) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// Suggest is the type that fits what changed (minus the excluded paths);
+// the user can pick another.
+func Suggest(f Facts, day, part int, exclude []string) (string, string) {
+	p := f.Parts[part]
+	shared, mine, others := changed(f, day, exclude)
+	switch {
+	case p.Committed == "":
+		return TypeSolution, fmt.Sprintf("part %d has no solution commit yet", part)
+	case p.Runtime != nil && p.Before != nil && time.Duration(p.Runtime.NS) < *p.Before:
+		return TypePerf, fmt.Sprintf("faster than the last committed Runtime (%s → %s)", Duration(*p.Before), Duration(time.Duration(p.Runtime.NS)))
+	case len(shared) > 0 && len(others) > 0:
+		return TypeRefactor, "shared code changed, and other days with it"
+	case len(shared) > 0 && len(mine) == 0:
+		return TypeLib, "only shared code changed"
+	}
+	return TypeFix, fmt.Sprintf("part %d is committed and its code changed", part)
+}
+
+// changed splits the changes (minus excluded paths) into shared, the day's
+// own, and other days' (by day).
+func changed(f Facts, day int, exclude []string) (shared, mine []Change, others map[int][]Change) {
+	others = map[int][]Change{}
+	for _, c := range f.Changes {
+		if c.Outside || slices.Contains(exclude, c.Path) {
+			continue
+		}
+		a := f.Areas[c.Path]
+		switch {
+		case a.Shared:
+			shared = append(shared, c)
+		case a.Day == day:
+			mine = append(mine, c)
+		case a.Day > 0:
+			others[a.Day] = append(others[a.Day], c)
+		}
+	}
+	return shared, mine, others
+}
+
+func files(cs []Change) []File {
+	out := make([]File, len(cs))
+	for i, c := range cs {
+		out[i] = File{Path: c.Path, Status: c.Status}
+	}
+	return out
+}
+
+// Build plans the request: lib first when shared code changed, then the
+// part (part 2's solution right after part 1's when part 1 was never
+// committed), or one refactor commit for every changed day.
+func Build(f Facts, r Request) Plan {
+	p := Plan{Year: f.Year, Day: r.Day, Part: r.Part, Solution: r.Solution, Choices: []Choice{}, Commits: []Commit{}, Others: []Other{}, Warnings: []Warning{}, Refusals: []string{}, Needs: []string{}}
+	if p.Solution == "main" {
+		p.Solution = ""
+	}
+	p.Suggested, p.Why = Suggest(f, r.Day, r.Part, r.Exclude)
+	p.Type = r.Type
+	if p.Type == "" {
+		p.Type = p.Suggested
+	}
+	if !KnownType(p.Type) {
+		p.Needs = append(p.Needs, fmt.Sprintf("unknown type %q (%s)", p.Type, typeNames()))
+		return p
+	}
+	if f.Busy != "" {
+		p.Refusals = append(p.Refusals, fmt.Sprintf("%s is in progress: finish or abort it first, then commit", f.Busy))
+	}
+	if len(f.Unmerged) > 0 {
+		p.Refusals = append(p.Refusals, "unresolved conflicts: "+strings.Join(f.Unmerged, ", "))
+	}
+
+	shared, mine, others := changed(f, r.Day, r.Exclude)
+	note := OneLine(r.Note)
+
+	// The ticks: every path a commit of this type could take.
+	for _, c := range f.Changes {
+		a := f.Areas[c.Path]
+		if c.Outside || !(a.Shared || (p.Type != TypeLib && a.Day == r.Day) || (p.Type == TypeRefactor && a.Day > 0)) {
+			continue
+		}
+		p.Choices = append(p.Choices, Choice{Path: c.Path, Status: c.Status, Shared: a.Shared, Excluded: slices.Contains(r.Exclude, c.Path)})
+	}
+
+	if len(shared) > 0 {
+		summary := OneLine(r.Lib)
+		if p.Type == TypeLib {
+			summary = note
+		}
+		if summary == "" {
+			if p.Type == TypeLib {
+				p.Needs = append(p.Needs, "a summary for the lib commit (-m)")
+			} else {
+				p.Needs = append(p.Needs, "shared code changed: a summary for the lib commit that goes first (-lib), or leave the shared files out")
+			}
+		}
+		p.Commits = append(p.Commits, Commit{Type: TypeLib, Summary: summary, Files: files(shared)})
+	}
+
+	switch {
+	case p.Type == TypeLib:
+		if len(shared) == 0 {
+			p.Needs = append(p.Needs, "no shared code changed ([shared] paths in aoc.toml)")
+		}
+		mine = append(mine, flatten(others)...)
+		for _, c := range mine {
+			p.Others = append(p.Others, Other{c.Path, dayWhy(f.Areas[c.Path].Day)})
+		}
+		others = nil
+	case p.Type == TypeRefactor:
+		all := append(append([]Change{}, mine...), flatten(others)...)
+		var days []int
+		if len(mine) > 0 {
+			days = append(days, r.Day)
+		}
+		for d := range others {
+			days = append(days, d)
+		}
+		sort.Ints(days)
+		if len(all) == 0 {
+			p.Needs = append(p.Needs, "no day's code changed to refactor")
+		}
+		if note == "" {
+			p.Needs = append(p.Needs, "a summary (-m)")
+		}
+		p.Commits = append(p.Commits, Commit{Type: TypeRefactor, Scope: DaysScope(days), Summary: note, Files: files(sortChanges(all))})
+		others = nil
+	default:
+		p.Commits = append(p.Commits, partCommits(f, r, &p, mine, note)...)
+	}
+
+	for d, cs := range others {
+		for _, c := range cs {
+			p.Others = append(p.Others, Other{c.Path, dayWhy(d)})
+		}
+	}
+	for _, c := range f.Changes {
+		a := f.Areas[c.Path]
+		switch {
+		case c.Outside:
+			p.Others = append(p.Others, Other{c.Path, "outside"})
+		case slices.Contains(r.Exclude, c.Path):
+			p.Others = append(p.Others, Other{c.Path, "excluded"})
+		case !a.Shared && a.Day == 0:
+			p.Others = append(p.Others, Other{c.Path, "repo"})
+		}
+	}
+	sort.SliceStable(p.Others, func(i, j int) bool { return p.Others[i].Path < p.Others[j].Path })
+	if foreign := foreignStaged(f.Changes, p.Commits); len(foreign) > 0 {
+		p.Refusals = append(p.Refusals, "you staged changes that are not part of this commit: "+strings.Join(foreign, ", ")+
+			" (commit them first, or unstage them: git restore --staged <path>)")
+	}
+	p.Fingerprint = fingerprint(p.Commits)
+	return p
+}
+
+// partCommits are a part-scoped type's commits, with their warnings.
+func partCommits(f Facts, r Request, p *Plan, mine []Change, note string) []Commit {
+	parts := []int{r.Part}
+	if p.Type == TypeSolution && r.Part == 2 && f.Parts[1].Committed == "" {
+		parts = []int{1, 2} // back to back, confirmed once
+	}
+	if p.Type != TypeSolution && len(mine) == 0 {
+		p.Needs = append(p.Needs, fmt.Sprintf("nothing changed in day %d's code", r.Day))
+	}
+	var out []Commit
+	for i, n := range parts {
+		pf := f.Parts[n]
+		pf.Solution = p.Solution
+		c := Commit{Type: p.Type, Scope: PartScope(r.Day, n), Part: n, Files: []File{}}
+		if i == 0 {
+			c.Files = files(mine)
+		}
+		c.Empty = len(c.Files) == 0
+		switch p.Type {
+		case TypeSolution:
+			c.Summary = OneLine(f.Title)
+			if c.Summary == "" {
+				p.Needs = append(p.Needs, fmt.Sprintf("the puzzle's title: day %d's page is not stored (aoc fetch %d)", r.Day, r.Day))
+			}
+			if n == r.Part {
+				c.Body = strings.TrimSpace(r.Note)
+			}
+		default:
+			c.Summary = note
+			if note == "" && i == 0 {
+				p.Needs = append(p.Needs, "a summary (-m)")
+			}
+		}
+		c.Trailers = Trailers(p.Type, pf, f.Runner)
+		out = append(out, c)
+		p.Warnings = append(p.Warnings, partWarnings(p.Type, pf, len(parts) > 1, n == r.Part, r.Day)...)
+		if carriesRuntime(p.Type) && (pf.Runtime == nil || pf.Runtime.Method != MethodBenchmark) {
+			p.NoBenchmark = true
+			if p.Bench == "" || n == r.Part {
+				p.Bench = BenchCommand(r.Day, n, p.Solution)
+			}
+		}
+	}
+	return out
+}
+
+// foreignStaged are the paths staged in the index that none of the
+// commits takes: the user's own work in progress, which a commit made now
+// would either sweep in or have to work around. aoc does neither.
+func foreignStaged(cs []Change, commits []Commit) []string {
+	mine := map[string]bool{}
+	for _, c := range commits {
+		for _, f := range c.Files {
+			mine[f.Path] = true
+		}
+	}
+	var out []string
+	for _, c := range cs {
+		if c.Staged && (c.Outside || !mine[c.Path]) {
+			out = append(out, c.Path)
+		}
+	}
+	return out
+}
+
+func carriesRuntime(t string) bool { return t == TypeSolution || t == TypeFix || t == TypePerf }
+
+// BenchCommand is the benchmark that would give a part a real Runtime.
+func BenchCommand(day, part int, solution string) string {
+	s := fmt.Sprintf("aoc bench %d -p %d", day, part)
+	if solution != "" && solution != "main" {
+		s += " -s " + solution
+	}
+	return s
+}
+
+func partWarnings(t string, p Part, several, asked bool, day int) []Warning {
+	var ws []Warning
+	add := func(code, text string) {
+		if several {
+			text = fmt.Sprintf("part %d: %s", p.Part, text)
+		}
+		ws = append(ws, Warning{Code: code, Part: p.Part, Text: text})
+	}
+	if t == TypeSolution && asked && p.Committed != "" {
+		add(WarnCommitted, fmt.Sprintf("part %d already has a solution commit (%s)", p.Part, p.Committed))
+	}
+	if !p.Accepted {
+		add(WarnNotAccepted, fmt.Sprintf("part %d is not accepted yet", p.Part))
+	} else if p.CodeRun != "" {
+		add(WarnCodeChanged, p.CodeRun)
+	}
+	if carriesRuntime(t) {
+		switch {
+		case p.Runtime == nil:
+			add(WarnNoBenchmark, "no benchmark and no correct speed run of this code: no Runtime")
+		case p.Runtime.Method != MethodBenchmark:
+			add(WarnNoBenchmark, "no benchmark of this code: Runtime is its fastest run")
+		}
+	}
+	if p.Differs != "" {
+		add(WarnNondeterministic, "this code gave different answers on your input ("+p.Differs+")")
+	}
+	return ws
+}
+
+func flatten(m map[int][]Change) []Change {
+	var out []Change
+	for _, cs := range m {
+		out = append(out, cs...)
+	}
+	return sortChanges(out)
+}
+
+func sortChanges(cs []Change) []Change {
+	sort.Slice(cs, func(i, j int) bool { return cs[i].Path < cs[j].Path })
+	return cs
+}
+
+func dayWhy(d int) string {
+	if d == 0 {
+		return "repo"
+	}
+	return fmt.Sprintf("day %d", d)
+}
+
+func typeNames() string {
+	names := make([]string, len(Types))
+	for i, t := range Types {
+		names[i] = t.Name
+	}
+	return strings.Join(names, ", ")
+}
+
+func fingerprint(cs []Commit) string {
+	h := sha256.New()
+	for _, c := range cs {
+		fmt.Fprintf(h, "%s\x00", c.Message())
+		for _, f := range c.Files {
+			fmt.Fprintf(h, "%s\x00%s\x00", f.Path, f.Status)
+		}
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}

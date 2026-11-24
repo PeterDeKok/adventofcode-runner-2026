@@ -1,0 +1,285 @@
+// Package commit is `aoc commit`: one commit per part of a day in the
+// year's solutions repo, with a conventional subject (`solution(d03:p1):
+// <the puzzle's title>`) and git trailers that later tooling can read back
+// with `git interpret-trailers --parse`: the runtime and how it was
+// measured, the solve times, the wrong answers, what ran it.
+//
+// aoc only proposes and runs a plain `git commit` in the repo: the user's own
+// git config (signing, hooks) applies, nothing is pushed, and git history is
+// the source of truth for what was committed before (a part's solution
+// commit, its last Runtime). Puzzle text never enters a commit, except the
+// title; inputs and answers never do: a file that contains one is refused.
+package commit
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Commit types. The scope says what a commit is about: a part (`d03:p1`),
+// several days (`d03,d05`, refactor) or nothing (lib).
+const (
+	TypeSolution = "solution" // a newly solved part
+	TypeLib      = "lib"      // shared code ([shared] paths)
+	TypeFix      = "fix"      // a bug fix in a solution
+	TypeRefactor = "refactor" // solutions adapted after a shared-code change
+	TypePerf     = "perf"     // a runtime improvement
+	TypeDraw     = "draw"     // a visualisation added or changed
+)
+
+// TypeInfo is a type and what it is for, in one line: the dialog and
+// `aoc help commit` show them.
+type TypeInfo struct {
+	Name string `json:"name"`
+	Use  string `json:"use"`
+}
+
+// Types are every type, in the order they are offered.
+var Types = []TypeInfo{
+	{TypeSolution, "a newly solved part: the subject is the puzzle's title, with every trailer"},
+	{TypeFix, "a bug fix in a solution: you write the summary; the runtime trailers"},
+	{TypePerf, "a runtime improvement: Runtime, Runtime-Before (the part's last commit) and Speedup"},
+	{TypeDraw, "a visualisation added or changed: you write the summary"},
+	{TypeRefactor, "solutions adapted after a shared-code change: every changed day, one commit"},
+	{TypeLib, "shared code alone: always its own commit, before the commit that needs it"},
+}
+
+// KnownType reports whether t is one of Types.
+func KnownType(t string) bool {
+	for _, x := range Types {
+		if x.Name == t {
+			return true
+		}
+	}
+	return false
+}
+
+// partScoped types are about one part of one day.
+func partScoped(t string) bool {
+	return t == TypeSolution || t == TypeFix || t == TypePerf || t == TypeDraw
+}
+
+// Trailer keys. Values are machine-readable, never prose: durations in Go's
+// syntax (time.ParseDuration reads them back exactly), counts and bytes as
+// integers, and fixed words.
+const (
+	KeyRuntime         = "Runtime"
+	KeyRuntimeMethod   = "Runtime-Method"   // benchmark-median | fastest-run
+	KeyRuntimeSamples  = "Runtime-Samples"  // measured runs (benchmark only)
+	KeyRuntimeGate     = "Runtime-Gate"     // canonical | non-canonical (benchmark only)
+	KeyRuntimeExecutor = "Runtime-Executor" // vm-dev | native | vm (fastest-run only)
+	KeyPeakMemory      = "Peak-Memory"      // bytes
+	KeyRuntimeBefore   = "Runtime-Before"   // perf: the part's previous Runtime, from git
+	KeySpeedup         = "Speedup"          // perf: Runtime-Before / Runtime
+	KeySolveTime       = "Solve-Time"       // unlock to star
+	KeySolveTimeMine   = "Solve-Time-Mine"  // your start to star
+	KeyWrongAnswers    = "Wrong-Answers"    // only when > 0
+	KeyLanguage        = "Language"         // the solution's executor
+	KeySolution        = "Solution"         // only when not main
+	KeyRunner          = "Runner"           // aoc and its version
+)
+
+// Runtime methods and gates.
+const (
+	MethodBenchmark = "benchmark-median"
+	MethodFastest   = "fastest-run"
+	GateCanonical   = "canonical"
+	GateNon         = "non-canonical"
+)
+
+// Trailer is one `Key: value` line.
+type Trailer struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// File is one path a commit includes (relative to the contract's
+// directory, slash-separated) and what happened to it.
+type File struct {
+	Path   string `json:"path"`
+	Status string `json:"status"` // added | modified | deleted
+}
+
+// Commit is one commit of a plan, as it will be made.
+type Commit struct {
+	Type     string    `json:"type"`
+	Scope    string    `json:"scope,omitempty"` // d03:p1, d03,d05; none for lib
+	Part     int       `json:"part,omitempty"`  // part-scoped types
+	Summary  string    `json:"summary"`
+	Body     string    `json:"body,omitempty"`
+	Trailers []Trailer `json:"trailers,omitempty"`
+	Files    []File    `json:"files"`
+	// Empty: the commit has no files of its own, only its message (part 2's
+	// solution commit right after part 1's, which took the shared files of
+	// both, or a part whose code was committed by hand).
+	Empty bool `json:"empty,omitempty"`
+}
+
+// Subject is the first line: `type(scope): summary`.
+func (c Commit) Subject() string {
+	if c.Scope == "" {
+		return c.Type + ": " + c.Summary
+	}
+	return fmt.Sprintf("%s(%s): %s", c.Type, c.Scope, c.Summary)
+}
+
+// Message is the whole commit message: the subject, the body if any, then
+// the trailers as the last paragraph, where git looks for them.
+func (c Commit) Message() string {
+	var b strings.Builder
+	b.WriteString(c.Subject())
+	b.WriteString("\n")
+	if body := strings.TrimSpace(c.Body); body != "" {
+		b.WriteString("\n" + body + "\n")
+	}
+	if len(c.Trailers) > 0 {
+		b.WriteString("\n")
+		for _, t := range c.Trailers {
+			b.WriteString(t.Key + ": " + t.Value + "\n")
+		}
+	}
+	return b.String()
+}
+
+// PartScope is a part's scope, `d03:p1`.
+func PartScope(day, part int) string { return fmt.Sprintf("d%02d:p%d", day, part) }
+
+// DaysScope is a refactor's scope, `d03,d05`.
+func DaysScope(days []int) string {
+	parts := make([]string, len(days))
+	for i, d := range days {
+		parts[i] = fmt.Sprintf("d%02d", d)
+	}
+	return strings.Join(parts, ",")
+}
+
+// OneLine makes a summary one line: a subject cannot span lines.
+func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// Runtime is a part's runtime of exactly the code being committed: the
+// median of its benchmark when there is one, else its fastest correct speed
+// run on your input.
+type Runtime struct {
+	NS       int64  `json:"ns"`
+	Method   string `json:"method"`             // MethodBenchmark | MethodFastest
+	Samples  int    `json:"samples,omitempty"`  // benchmark: measured runs
+	Gate     string `json:"gate,omitempty"`     // benchmark: GateCanonical | GateNon
+	Executor string `json:"executor,omitempty"` // fastest run: where it ran
+	PeakRSS  int64  `json:"peak_rss,omitempty"` // bytes; 0: not measured
+	Run      int    `json:"run,omitempty"`      // fastest run: its #N in the day's log
+}
+
+// Part is what is known about one part for its commit; nil pointers and
+// zero values are unknown, and their trailers are left out.
+type Part struct {
+	Part     int    `json:"part"`
+	Solution string `json:"solution,omitempty"` // "" for main
+	Runtime  *Runtime
+	// Before is the Runtime trailer of the part's latest commit that has
+	// one (same solution), read from git; BeforeCommit is that commit.
+	Before       *time.Duration
+	BeforeCommit string
+	Official     *time.Duration // unlock to star
+	Yours        *time.Duration // your start to star
+	Wrong        int            // wrong answers submitted
+	Language     string
+	Accepted     bool
+	// Committed is the part's solution commit (short hash), "" when git
+	// history has none: the part was never committed.
+	Committed string
+	// CodeRun is why the current code is not known to give the accepted
+	// answer ("" when a run of it did): the code_changed warning.
+	CodeRun string
+	// Differs is the current code's disagreement on your input for the
+	// part ("" when none was seen): the nondeterministic warning.
+	Differs string
+}
+
+// Duration is d in Go's duration syntax, exactly (1.320412ms).
+func Duration(d time.Duration) string { return d.String() }
+
+// Speedup is before/now, rounded to two decimals and printed without
+// trailing zeros: 3.2, 1.04, 12.35.
+func Speedup(before, now time.Duration) string {
+	if now <= 0 {
+		return ""
+	}
+	x := float64(before) / float64(now)
+	return strconv.FormatFloat(float64(int64(x*100+0.5))/100, 'f', -1, 64)
+}
+
+// runtimeTrailers are the runtime set: the Runtime with how it was
+// measured, the peak memory, and the solution it belongs to.
+func runtimeTrailers(p Part) []Trailer {
+	rt := p.Runtime
+	if rt == nil {
+		return nil
+	}
+	ts := []Trailer{{KeyRuntime, Duration(time.Duration(rt.NS))}, {KeyRuntimeMethod, rt.Method}}
+	if rt.Method == MethodBenchmark {
+		if rt.Samples > 0 {
+			ts = append(ts, Trailer{KeyRuntimeSamples, strconv.Itoa(rt.Samples)})
+		}
+		if rt.Gate != "" {
+			ts = append(ts, Trailer{KeyRuntimeGate, rt.Gate})
+		}
+	} else if rt.Executor != "" {
+		ts = append(ts, Trailer{KeyRuntimeExecutor, rt.Executor})
+	}
+	if rt.PeakRSS > 0 {
+		ts = append(ts, Trailer{KeyPeakMemory, strconv.FormatInt(rt.PeakRSS, 10)})
+	}
+	return ts
+}
+
+func solutionTrailer(p Part) []Trailer {
+	if p.Solution == "" || p.Solution == "main" {
+		return nil
+	}
+	return []Trailer{{KeySolution, p.Solution}}
+}
+
+// Trailers are the trailers a commit of type t carries for a part, in a
+// fixed order, each only when its data exists: solution the full set, fix
+// the runtime set, perf the runtime set with Runtime-Before and Speedup,
+// the others none. runner is `aoc <version>`.
+func Trailers(t string, p Part, runner string) []Trailer {
+	var ts []Trailer
+	switch t {
+	case TypeSolution:
+		ts = runtimeTrailers(p)
+		if p.Official != nil {
+			ts = append(ts, Trailer{KeySolveTime, Duration(*p.Official)})
+		}
+		if p.Yours != nil {
+			ts = append(ts, Trailer{KeySolveTimeMine, Duration(*p.Yours)})
+		}
+		if p.Wrong > 0 {
+			ts = append(ts, Trailer{KeyWrongAnswers, strconv.Itoa(p.Wrong)})
+		}
+		if p.Language != "" {
+			ts = append(ts, Trailer{KeyLanguage, p.Language})
+		}
+		ts = append(ts, solutionTrailer(p)...)
+		if runner != "" {
+			ts = append(ts, Trailer{KeyRunner, runner})
+		}
+	case TypeFix:
+		if ts = runtimeTrailers(p); ts != nil {
+			ts = append(ts, solutionTrailer(p)...)
+		}
+	case TypePerf:
+		if ts = runtimeTrailers(p); ts != nil {
+			if p.Before != nil {
+				ts = append(ts, Trailer{KeyRuntimeBefore, Duration(*p.Before)})
+				if s := Speedup(*p.Before, time.Duration(p.Runtime.NS)); s != "" {
+					ts = append(ts, Trailer{KeySpeedup, s})
+				}
+			}
+			ts = append(ts, solutionTrailer(p)...)
+		}
+	}
+	return ts
+}
