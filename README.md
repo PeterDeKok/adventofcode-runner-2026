@@ -717,7 +717,12 @@ aoc commit 3 -lib "grid: neighbours with diagonals"   # when shared code changed
 makes one commit per part in the year's repo, with a plain `git commit`
 on your machine: your git config applies (signing, hooks), and nothing is
 ever pushed. It shows the plan first and asks (warnings: once more, as
-for submit).
+for submit). On the dashboard, `C` opens the same plan as a dialog for the
+selected day, part and solution: pick the type (`1`-`6`, each explained in
+a line), write the summary, untick files, read the messages and trailers
+as they will be written, then `enter` (warnings: once more). It commits
+with `aoc commit … -plan FP -yes`, so a plan that changed in between is
+refused rather than made.
 
 | Type | For | Subject | Trailers |
 | --- | --- | --- | --- |
@@ -740,7 +745,7 @@ solution commit's body, and the summary of every other type.
   Changes under `[shared] paths` go into a `lib` commit made first. Other
   days' changes and repo-level files (`go.mod`, the README) are listed as
   not included, never committed (except by `refactor`, which takes every
-  changed day). `-exclude PATH,…` leaves files out.
+  changed day). `-exclude PATH,…` (the dialog's ticks) leaves files out.
 - **Order:** `lib`, then part 1, then part 2. Committing part 2 of a day
   whose part 1 has no solution commit makes both, back to back, confirmed
   once; part 2's then has no files of its own (they went into part 1's).
@@ -751,7 +756,9 @@ solution commit's body, and the summary of every other type.
   `solution` commit for a part).
 - **No benchmark of this code:** `no benchmark of this code: run `aoc bench
   3 -p 1` first for a real Runtime, or commit with the fastest run`. aoc
-  never benchmarks by itself.
+  never benchmarks by itself; the dialog's `[benchmark first] b` runs the
+  normal benchmark, waits (nothing can be committed meanwhile) and
+  refreshes the trailers.
 - **Refused, with no override:** a file to be committed holds your input or
   one of your accepted answers (the day's, and each day a refactor
   touches), verbatim: `d03/main_test.go:12 contains your accepted answer to
@@ -802,7 +809,7 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
-`w` watch (re-run on save), `s` submit, `c` confirm sample, `j`/`k` runs, `v` next view (Mine, Team,
+`w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `j`/`k` runs, `v` next view (Mine, Team,
 Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status

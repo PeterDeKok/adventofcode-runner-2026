@@ -16,6 +16,8 @@ import {
   About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Samples, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
+import { CommitDialog } from "./commit";
+import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
 
 type Tab = "mine" | "team" | "settings";
@@ -111,6 +113,8 @@ export function App(props: { token: string }) {
   // A confirmation the running command waits on; answer resolves it.
   const [confirm, setConfirm] = useState<{ prompt: string; answer: (yes: boolean) => void } | null>(null);
   const [help, setHelp] = useState(false);
+  // The commit dialog (C) for the shown day, part and solution.
+  const [committing, setCommitting] = useState(false);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
@@ -266,6 +270,7 @@ export function App(props: { token: string }) {
     setRunLimit(RUNS_PAGE);
     setDetails(false);
     setPart(null);
+    setCommitting(false);
   }, [day, loadDay]);
 
   useEffect(() => {
@@ -667,6 +672,7 @@ export function App(props: { token: string }) {
         if (e.key === "n" || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
         return;
       }
+      if (committing) return; // the dialog has its own keys
       if (typing) {
         if (e.key === "Escape") (target as HTMLInputElement).blur();
         return;
@@ -724,6 +730,7 @@ export function App(props: { token: string }) {
           break;
         }
         case "submit": if (!locked) void submit(); break;
+        case "commit": if (canCommit(view)) setCommitting(true); break;
         case "confirm": {
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
           if (s) {
@@ -750,7 +757,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -875,13 +882,17 @@ export function App(props: { token: string }) {
             <div id="confirm-title" className="muted">-- confirm --</div>
             <p style={{ color: "var(--bright)" }}>{confirm.prompt}</p>
             {staleSubmit.current && <p className="warn" style={{ fontSize: 13 }}>This answer is from run #{partView?.from_run}: the code changed since, and the current code has not produced it.</p>}
-            <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>
+            {confirm.prompt.startsWith("Submit") && <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>}
             <div className="actions">
               <button className="ghost-btn" onClick={() => confirm.answer(false)}>[n] cancel</button>
-              <button className="primary" autoFocus onClick={() => confirm.answer(true)}>[y] submit</button>
+              <button className="primary" autoFocus onClick={() => confirm.answer(true)}>[y] {confirm.prompt.startsWith("Submit") ? "submit" : "yes"}</button>
             </div>
           </div>
         </div>
+      )}
+      {committing && tab === "mine" && view && view.day === day && (
+        <CommitDialog api={api} view={view} part={curPart} solution={curSol} onClose={() => setCommitting(false)}
+          onCommand={runCommand} onBench={(d, p) => void benchMine(d, p)} />
       )}
       {help && (
         <div className="backdrop" role="dialog" aria-modal="true" aria-label="Keys" onClick={() => setHelp(false)}>

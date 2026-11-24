@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import type { CommitPlan } from "./api";
+import { canCommit, commitAckKey, commitButton, commitLine, commitStep, noteLabel, subject, toggle, typeForKey, wantsLib } from "./commitflow";
+import { handleKey } from "./keys";
+
+function plan(p: Partial<CommitPlan>): CommitPlan {
+  return {
+    year: 2026, day: 3, part: 1, type: "solution", suggested: "solution", why: "part 1 has no solution commit yet",
+    choices: [{ path: "d03/main.go", status: "modified" }],
+    commits: [{ type: "solution", scope: "d03:p1", part: 1, summary: "Invented Puzzle 3", files: [{ path: "d03/main.go", status: "modified" }] }],
+    others: [], warnings: [], refusals: [], needs: [], fingerprint: "0123456789ab", repo: "/r",
+    types: [{ name: "solution", use: "" }, { name: "fix", use: "" }, { name: "perf", use: "" }, { name: "draw", use: "" }, { name: "refactor", use: "" }, { name: "lib", use: "" }],
+    ...p,
+  };
+}
+const warned = plan({ warnings: [{ code: "no_benchmark", text: "no benchmark of this code: Runtime is its fastest run" }, { code: "not_accepted", part: 1, text: "part 1 is not accepted yet" }] });
+
+describe("the commit key", () => {
+  it("is C, c stays confirm-sample", () => {
+    expect(handleKey({ pending: null }, "C", 25).action).toEqual({ kind: "commit" });
+    expect(handleKey({ pending: null }, "c", 25).action).toEqual({ kind: "confirm" });
+  });
+  it("opens only on an unlocked day with code", () => {
+    expect(canCommit({ locked: false, code: true })).toBe(true);
+    expect(canCommit({ locked: true, code: true })).toBe(false);
+    expect(canCommit({ locked: false, code: false })).toBe(false);
+    expect(canCommit(null)).toBe(false);
+  });
+});
+
+describe("commit presses", () => {
+  it("commit at once without warnings", () => {
+    expect(commitStep(plan({}), null, false)).toBe("commit");
+    expect(commitButton(plan({}), null, false)).toEqual({ label: "[commit]", ack: false });
+    expect(commitButton(plan({ commits: [...plan({}).commits, ...plan({}).commits] }), null, false).label).toBe("[commit 2]");
+  });
+  it("acknowledge warnings with one press, for this plan and these warnings only", () => {
+    expect(commitStep(warned, null, false)).toBe("ack");
+    expect(commitButton(warned, null, false)).toEqual({ label: "⚠ commit anyway", ack: true });
+    const acked = commitAckKey(warned);
+    expect(commitStep(warned, acked, false)).toBe("commit");
+    expect(commitStep({ ...warned, fingerprint: "ffffffffffff" }, acked, false)).toBe("ack");
+    expect(commitStep({ ...warned, warnings: [...warned.warnings, { code: "nondeterministic", text: "x" }] }, acked, false)).toBe("ack");
+  });
+  it("are blocked by refusals, missing summaries, no plan, or a benchmark running", () => {
+    expect(commitStep(plan({ refusals: ["d03/input.txt:1 contains your input for day 3"] }), null, false)).toBe("blocked");
+    expect(commitStep(plan({ needs: ["a summary (-m)"] }), null, false)).toBe("blocked");
+    expect(commitStep(plan({ commits: [] }), null, false)).toBe("blocked");
+    expect(commitStep(null, null, false)).toBe("blocked");
+    expect(commitStep(plan({}), null, true)).toBe("blocked");
+  });
+});
+
+describe("the command", () => {
+  it("repeats exactly the plan shown, its acknowledgements, and -yes", () => {
+    const line = commitLine({ ...warned, solution: "fast", type: "solution" }, { type: "", note: "it's a BFS", lib: "grid: N", exclude: ["d03/draw.go", "lib/x.go"] });
+    expect(line).toBe("commit 3 -p 1 -type solution -s fast -m 'it'\\''s a BFS' -lib 'grid: N' -exclude 'd03/draw.go,lib/x.go' -ack no_benchmark,not_accepted -plan 0123456789ab -yes");
+    expect(commitLine(plan({ type: "fix" }), { type: "fix", note: "", lib: "", exclude: [] })).toBe("commit 3 -p 1 -type fix -plan 0123456789ab -yes");
+  });
+});
+
+describe("dialog bits", () => {
+  it("labels the note by type", () => {
+    expect(noteLabel("solution")).toMatch(/^body/);
+    expect(noteLabel("perf")).toBe("summary");
+  });
+  it("asks for a lib summary only when a lib commit goes before another", () => {
+    const lib = { type: "lib", summary: "", files: [{ path: "lib/x.go", status: "modified" as const }] };
+    expect(wantsLib(plan({ commits: [lib, ...plan({}).commits] }))).toBe(true);
+    expect(wantsLib(plan({ type: "lib", commits: [lib] }))).toBe(false);
+    expect(wantsLib(plan({}))).toBe(false);
+  });
+  it("ticks files in and out", () => {
+    expect(toggle([], "b")).toEqual(["b"]);
+    expect(toggle(["c"], "a")).toEqual(["a", "c"]);
+    expect(toggle(["a", "c"], "a")).toEqual(["c"]);
+  });
+  it("numbers the types", () => {
+    expect(typeForKey(plan({}), "3")).toBe("perf");
+    expect(typeForKey(plan({}), "7")).toBeNull();
+    expect(typeForKey(plan({}), "b")).toBeNull();
+    expect(typeForKey(null, "1")).toBeNull();
+  });
+  it("writes subjects as git will", () => {
+    expect(subject(plan({}).commits[0])).toBe("solution(d03:p1): Invented Puzzle 3");
+    expect(subject({ type: "lib", summary: "grid: N", files: [] })).toBe("lib: grid: N");
+  });
+});

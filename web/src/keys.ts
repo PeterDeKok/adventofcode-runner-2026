@@ -5,7 +5,7 @@ export type Action =
   | { kind: "goto"; day: number }
   | { kind: "part" } | { kind: "run" } | { kind: "samples" } | { kind: "submit" }
   | { kind: "confirm" } | { kind: "select"; delta: number } | { kind: "details" }
-  | { kind: "help" } | { kind: "command" } | { kind: "escape" } | { kind: "view" } | { kind: "solution" } | { kind: "year"; delta: number } | { kind: "bench" } | { kind: "new" } | { kind: "overview" } | { kind: "watch" } | { kind: "upcoming" } | { kind: "skipcode" };
+  | { kind: "help" } | { kind: "command" } | { kind: "escape" } | { kind: "view" } | { kind: "solution" } | { kind: "year"; delta: number } | { kind: "bench" } | { kind: "new" } | { kind: "overview" } | { kind: "watch" } | { kind: "upcoming" } | { kind: "skipcode" } | { kind: "commit" };
 
 /** Pending "g" prefix: digits typed after it. */
 export interface KeyState { pending: string | null }
@@ -39,6 +39,8 @@ export function handleKey(st: KeyState, key: string, max: number): { st: KeyStat
     v: { kind: "view" }, S: { kind: "solution" }, b: { kind: "bench" }, n: { kind: "new" }, o: { kind: "overview" }, w: { kind: "watch" }, G: { kind: "upcoming" },
     // X: skip the announced code creation (x cancels a running command).
     X: { kind: "skipcode" },
+    // C: commit the part (c confirms a sample).
+    C: { kind: "commit" },
     "[": { kind: "year", delta: -1 }, "]": { kind: "year", delta: 1 },
   };
   if (key === "g") return { st: { pending: "" }, wait: true };

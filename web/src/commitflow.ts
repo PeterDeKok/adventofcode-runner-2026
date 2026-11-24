@@ -1,0 +1,88 @@
+import type { CommitPlan, PlannedCommit } from "./api";
+import { quote } from "./format";
+
+/** The dialog's choices, which the plan is asked for and the command repeats. */
+export interface CommitChoice {
+  type: string; // "" takes the suggestion
+  note: string; // the summary, or a solution commit's body
+  lib: string; // the lib commit's summary, when shared code goes first
+  exclude: string[]; // unticked paths
+}
+
+export const emptyChoice: CommitChoice = { type: "", note: "", lib: "", exclude: [] };
+
+/** C opens the dialog: only on an unlocked day that has code. */
+export function canCommit(view: { locked: boolean; code: boolean } | null | undefined): boolean {
+  return !!view && !view.locked && view.code;
+}
+
+/** What the note field is for, given the type. */
+export function noteLabel(type: string): string {
+  if (type === "solution") return "body (optional; the subject is the puzzle's title)";
+  if (type === "lib") return "summary of the lib commit";
+  return "summary";
+}
+
+/** Whether the lib summary field is needed: a lib commit goes first (and the type is not lib, whose summary is the note). */
+export function wantsLib(plan: CommitPlan | null): boolean {
+  return !!plan && plan.type !== "lib" && plan.commits.some((c) => c.type === "lib");
+}
+
+/** Ticks a path in or out. */
+export function toggle(exclude: string[], path: string): string[] {
+  return exclude.includes(path) ? exclude.filter((p) => p !== path) : [...exclude, path].sort();
+}
+
+/** `type(scope): summary`, as git will show it. */
+export function subject(c: PlannedCommit): string {
+  return c.scope ? `${c.type}(${c.scope}): ${c.summary}` : `${c.type}: ${c.summary}`;
+}
+
+export const statusLetter: Record<string, string> = { added: "A", modified: "M", deleted: "D" };
+
+/** Identifies what an acknowledgement covers: this plan with exactly these warnings. */
+export function commitAckKey(plan: CommitPlan): string {
+  return `${plan.fingerprint}\u0000${plan.warnings.map((w) => w.code).join(",")}`;
+}
+
+/**
+ * What a commit press (enter, the button) does:
+ * - "blocked": a refusal, something missing, or a benchmark running;
+ * - "ack": warnings not yet acknowledged; the press acknowledges them;
+ * - "commit": the command runs.
+ */
+export function commitStep(plan: CommitPlan | null, acked: string | null, benching: boolean): "blocked" | "ack" | "commit" {
+  if (!plan || benching || plan.refusals.length > 0 || plan.needs.length > 0 || plan.commits.length === 0) return "blocked";
+  if (plan.warnings.length > 0 && acked !== commitAckKey(plan)) return "ack";
+  return "commit";
+}
+
+/** The button's label for commitStep's state. */
+export function commitButton(plan: CommitPlan | null, acked: string | null, benching: boolean): { label: string; ack: boolean } {
+  const step = commitStep(plan, acked, benching);
+  if (step === "ack") return { label: "⚠ commit anyway", ack: true };
+  const n = plan?.commits.length ?? 0;
+  return { label: n > 1 ? `[commit ${n}]` : "[commit]", ack: false };
+}
+
+/**
+ * The command the dialog runs: exactly the plan it showed (-plan, so one
+ * that changed since is refused), its warnings acknowledged here (-ack),
+ * and no second question (-yes: the dialog was it).
+ */
+export function commitLine(plan: CommitPlan, c: CommitChoice): string {
+  const args = [`commit ${plan.day} -p ${plan.part} -type ${plan.type}`];
+  if (plan.solution) args.push(`-s ${quote(plan.solution)}`);
+  if (c.note.trim()) args.push(`-m ${quote(c.note.trim())}`);
+  if (c.lib.trim()) args.push(`-lib ${quote(c.lib.trim())}`);
+  if (c.exclude.length) args.push(`-exclude ${quote(c.exclude.join(","))}`);
+  if (plan.warnings.length) args.push(`-ack ${[...new Set(plan.warnings.map((w) => w.code))].join(",")}`);
+  args.push(`-plan ${plan.fingerprint} -yes`);
+  return args.join(" ");
+}
+
+/** Keys 1..6 pick a type, in the order the plan offers them. */
+export function typeForKey(plan: CommitPlan | null, key: string): string | null {
+  const i = Number(key) - 1;
+  return plan && /^[1-9]$/.test(key) && i < plan.types.length ? plan.types[i].name : null;
+}

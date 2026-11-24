@@ -650,7 +650,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [["C"], "commit this part"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -672,6 +672,7 @@ export const allKeys: [string, string][] = [
   ["o", "year overview: stars, total and median runtime, box plots per part"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
+  ["C", "commit this part in your repo (aoc commit): the plan, its type, files and trailers; asks first, never pushes"],
   ["x / ctrl-c", "cancel the running command"],
   ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the strip at the top)"],
   ["X", "skip the announced code creation (\"creating d02/ in 30 s\"; that day only, n still starts it)"],

@@ -106,6 +106,22 @@ export interface Submission {
 /** A reason to doubt an answer (internal/submit Warning): warnings need one
  * acknowledgement before the usual confirmation, hints are only shown. */
 export interface Warning { code: string; text: string }
+/** One file of a commit, relative to the repo. */
+export interface CommitFile { path: string; status: "added" | "modified" | "deleted" }
+/** One commit of a plan, as `aoc commit` would make it. */
+export interface PlannedCommit {
+  type: string; scope?: string; part?: number; summary: string; body?: string;
+  trailers?: { key: string; value: string }[] | null; files: CommitFile[]; empty?: boolean;
+}
+/** GET /api/day/{day}/commit: what `aoc commit` would do with the dialog's choices. */
+export interface CommitPlan {
+  year: number; day: number; part: number; solution?: string; type: string; suggested: string; why: string;
+  choices: { path: string; status: CommitFile["status"]; shared?: boolean; excluded?: boolean }[];
+  commits: PlannedCommit[]; others: { path: string; why: string }[];
+  warnings: (Warning & { part?: number })[]; refusals: string[]; needs: string[];
+  no_benchmark?: boolean; bench?: string; fingerprint: string;
+  repo: string; types: { name: string; use: string }[];
+}
 export interface Preview {
   year: number; day: number; part: number; answer: string; cooldown_until: string;
   wrong: Submission[] | null; bounds?: string; refusal?: string;
@@ -284,6 +300,12 @@ export class Api {
     if (run) q.set("run", run);
     if (this.year) q.set("year", String(this.year));
     return this.call(`/api/day/${day}/preview?${q}`);
+  }
+  /** The commit dialog's plan (nothing is committed). */
+  commitPlan(day: number, o: { part: number; type: string; solution: string; note: string; lib: string; exclude: string[] }): Promise<CommitPlan> {
+    const q = new URLSearchParams({ part: String(o.part), type: o.type, solution: o.solution === "main" ? "" : o.solution, note: o.note, lib: o.lib, exclude: o.exclude.join(",") });
+    if (this.year) q.set("year", String(this.year));
+    return this.call(`/api/day/${day}/commit?${q}`);
   }
   runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
