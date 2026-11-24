@@ -57,7 +57,7 @@ func TestSeveralSolutionsPerDay(t *testing.T) {
 		t.Fatalf("runs:\n%s", out)
 	}
 	out, _, _ = h.run("contract", "3", "-p", "2")
-	for _, want := range []string{"day 3 solutions: main, fast", "team bench: main", "fast · part 2 · d03/fast", "go build -o bin/{bin} ./{dir}  (aoc.toml)"} {
+	for _, want := range []string{"day 3 solutions: main, fast", "team bench: main", "fast · part 2 · d03/fast", `go build -tags "{tags}" -o bin/{bin} ./{dir}  (aoc.toml)`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("contract lacks %q:\n%s", want, out)
 		}

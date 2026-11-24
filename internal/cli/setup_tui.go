@@ -199,7 +199,9 @@ func settingsList(c *Ctx, d *Draft, t tui.Terminal, st tui.Style) error {
 	fields := Fields()
 	orig := d.P
 	origAuto := d.Autostart
-	dirty := func() bool { return !reflect.DeepEqual(orig, d.P) || d.Cookie != "" || d.Autostart != origAuto }
+	dirty := func() bool {
+		return !reflect.DeepEqual(orig, d.P) || d.Cookie != "" || d.Autostart != origAuto || d.AddTags
+	}
 	sel := 0
 	note := ""
 	for {

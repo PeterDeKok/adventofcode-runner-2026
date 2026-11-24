@@ -2,7 +2,8 @@
 # day file dNN/aoc.toml) -> part -> solution; `aoc contract DAY` shows the result.
 # The answer is the last line on stdout; {"aoc_timing_ns": N} on stderr is optional.
 # TypeScript runs directly with Node's built-in type stripping (Node 22.18+).
-# {dir} is a solution's directory (the day directory for main).
+# {dir} is a solution's directory (the day directory for main). The run mode
+# (speed, debug, draw) is in process.env.AOC_MODE.
 schema   = 1
 layout   = "{{.Layout}}"
 executor = "node"

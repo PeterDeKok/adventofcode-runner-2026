@@ -420,3 +420,29 @@ func TestSetupEarlyCode(t *testing.T) {
 	}
 	t.Fatal("no early_code field")
 }
+
+// An older managed repo's go build gains -tags "{tags}" only when setup is
+// told to (-build-tags yes, or the question): -yes alone leaves it alone.
+func TestSetupOffersModeTags(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go"); code != 0 {
+		t.Fatal(e)
+	}
+	toml := filepath.Join(h.env["HOME"], "adventofcode-2026", "aoc.toml")
+	old := "schema = 1\nlayout = \"d{dd}\"\nexecutor = \"go\"\nbuild = \"go build -o bin/{bin} ./{dir}\"\nrun = \"bin/{bin} {part} {input}\"\ntest = \"go test ./{dir}\"\n"
+	os.WriteFile(toml, []byte(old), 0o644)
+	if _, e, code := h.run("setup", "-yes"); code != 0 {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile(toml); string(b) != old {
+		t.Fatalf("changed without being asked:\n%s", b)
+	}
+	out, e, code := h.run("setup", "-yes", "-build-tags", "yes")
+	if code != 0 || !strings.Contains(out, `take -tags "{tags}"`) {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if b, _ := os.ReadFile(toml); !strings.Contains(string(b), `build = "go build -tags \"{tags}\" -o bin/{bin} ./{dir}"`) ||
+		!strings.Contains(string(b), `test = "go test -tags \"{tags}\" ./{dir}"`) {
+		t.Fatalf("not added:\n%s", b)
+	}
+}

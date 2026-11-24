@@ -32,7 +32,7 @@ type SolutionResult struct {
 // commands are a language's per-solution commands, for repos whose root
 // commands predate {dir}.
 var commands = map[string][3]string{ // build, run, test
-	"go":   {"go build -o bin/{bin} ./{dir}", "bin/{bin} {part} {input}", "go test ./{dir}"},
+	"go":   {`go build -tags "{tags}" -o bin/{bin} ./{dir}`, "bin/{bin} {part} {input}", `go test -tags "{tags}" ./{dir}`},
 	"node": {"", "node --disable-warning=ExperimentalWarning {dir}/main.ts {part} {input}", "node --disable-warning=ExperimentalWarning --test {dir}/main.test.ts"},
 }
 

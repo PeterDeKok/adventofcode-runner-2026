@@ -2,10 +2,11 @@
 # day file dNN/aoc.toml) -> part -> solution; `aoc contract DAY` shows the result.
 # The answer is the last line on stdout; {"aoc_timing_ns": N} on stderr is optional.
 # {dir} is a solution's directory (the day directory for main), {bin} the same
-# with / as - (a binary name).
+# with / as - (a binary name). {tags} is the run mode's build tags: "" (speed),
+# DEBUG (debug) or DEBUG,DRAW (draw); the mode is also in $AOC_MODE.
 schema   = 1
 layout   = "{{.Layout}}"
 executor = "go"
-build    = "go build -o bin/{bin} ./{dir}"
+build    = 'go build -tags "{tags}" -o bin/{bin} ./{dir}'
 run      = "bin/{bin} {part} {input}"
-test     = "go test ./{dir}"
+test     = 'go test -tags "{tags}" ./{dir}'

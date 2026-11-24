@@ -397,7 +397,9 @@ debug and drawing code costs nothing when it is not wanted:
   mode is built separately. A build command without them keeps working;
   the mode then reaches it only as `AOC_MODE` (in the build's environment
   too, natively and in the VMs). Node has no build step: check
-  `process.env.AOC_MODE`.
+  `process.env.AOC_MODE`. New managed Go repos build and test with
+  `-tags "{tags}"`; for an older managed repo, `aoc setup` offers to add
+  it ("Mode in builds", `-build-tags yes`) and never changes it unasked.
 - **Defaults:** samples run in `debug`, your input in `speed`.
   `aoc run -mode speed|debug|draw` runs everything in one mode, and
   `-mode auto` is the defaults. `aoc test` runs in `debug`.

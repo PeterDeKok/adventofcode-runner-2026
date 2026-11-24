@@ -89,8 +89,11 @@ type Draft struct {
 	Force        bool // use a repo directory that has foreign files
 	Git          bool // git init a new repo
 	Day          int  // day to scaffold (0: latest unlocked)
-	FirstRun     bool // no profile existed: scaffold, fetch, explain next steps
-	Scaffolded   int  // set by Apply: the day it scaffolded or fetched (0: none)
+	// AddTags: add -tags "{tags}" to the repo's go build (and go test)
+	// command, which predates run modes (scaffold.AddModeTags).
+	AddTags    bool
+	FirstRun   bool // no profile existed: scaffold, fetch, explain next steps
+	Scaffolded int  // set by Apply: the day it scaffolded or fetched (0: none)
 	// InDaemon: the daemon applies this draft itself (the dashboard), so
 	// Apply does not call out to a running daemon.
 	InDaemon bool
@@ -323,6 +326,18 @@ func Fields() []Field {
 			Options: boolOptions("the day's code is there when the story is", "you start each day yourself (n, aoc new)"),
 			Get:     func(d *Draft) string { return yesNo(d.P.EarlyCode) },
 			Set:     func(d *Draft, v string) error { d.P.EarlyCode = v == "yes"; return nil },
+		},
+		{
+			Key: "build_tags", CLIOnly: true, Section: "Solutions", Title: "Mode in builds", Kind: KindBool,
+			Help: "Your aoc.toml builds Go code without the run mode. Add -tags \"{tags}\" to its go build (and go test), " +
+				"so code behind //go:build DEBUG or DRAW is compiled only in debug and draw runs. Without it the mode " +
+				"still reaches your code as $AOC_MODE, at run time.",
+			Show: func(d *Draft) bool {
+				return (d.P.Level == "" || d.P.Level == config.LevelManaged) && !d.InDaemon && scaffold.NeedsModeTags(d.repoAbs())
+			},
+			Options: boolOptions(`aoc.toml's go build (and go test) get -tags "{tags}"`, "aoc.toml stays as it is"),
+			Get:     func(d *Draft) string { return yesNo(d.AddTags) },
+			Set:     func(d *Draft, v string) error { d.AddTags = v == "yes"; return nil },
 		},
 		{
 			Key: "notify_unlock", Section: "Dashboard", Title: "Notify before unlock", Kind: KindBool,
@@ -685,6 +700,13 @@ func Apply(ctx context.Context, d *Draft) ([]Result, error) {
 			ok("repo %s: wrote aoc.toml", repo)
 		} else {
 			info("%s/aoc.toml exists and was kept; your commands are in the profile", repo)
+		}
+	}
+	if level == config.LevelManaged && d.AddTags {
+		if changed, err := scaffold.AddModeTags(repo); err != nil {
+			warn("adding {tags} to %s/aoc.toml: %v", repo, err)
+		} else if changed {
+			ok(`%s/aoc.toml: go build (and go test) take -tags "{tags}"`, repo)
 		}
 	}
 	if level != "untouched" && d.Git && p.Level != config.LevelBYO && !app.InsideGit(repo) {

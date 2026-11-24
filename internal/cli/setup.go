@@ -35,6 +35,7 @@ func init() {
 			fs.StringVar(&o.readme, "readme", "", "yes|no: keep a stars and benchmark table in each year's README")
 			fs.StringVar(&o.earlyCode, "early-code", "", "yes|no: the daemon creates each day's code 5 minutes before its unlock (managed)")
 			fs.StringVar(&o.notifyUnlock, "notify-unlock", "", "yes|no: the dashboard notifies 10 minutes before each day's unlock")
+			fs.StringVar(&o.buildTags, "build-tags", "", "yes|no: add -tags \"{tags}\" to an older managed repo's go build and go test, so the run mode reaches the compiler (asked; never done silently)")
 			fs.StringVar(&o.outputCap, "output-cap", "", "MiB of each run's output to record, 1 to 64 (default 4)")
 			fs.StringVar(&o.repo, "repo", "", "solution repo directory (default ~/adventofcode-YEAR; created if missing)")
 			fs.StringVar(&o.level, "level", "", "handholding: managed (scaffolded days), assisted (your commands), byo (existing aoc.toml or Makefile)")
@@ -167,7 +168,7 @@ func init() {
 type setupOpts struct {
 	contact, repo, level, lang, layout string
 	github, readme, earlyCode          string
-	notifyUnlock, outputCap            string
+	notifyUnlock, outputCap, buildTags string
 	executor, build, run, test         string
 	cookieFile                         string
 	store, agentKey                    string
@@ -230,7 +231,7 @@ func setup(c *Ctx, o setupOpts) error {
 	}
 	// Flags set fields first, in field order (the level decides what the
 	// repo has to look like).
-	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "contact": o.contact, "level": o.level, "repo": o.repo, "lang": o.lang,
+	flags := map[string]string{"github": o.github, "readme_stats": o.readme, "early_code": o.earlyCode, "notify_unlock": o.notifyUnlock, "output_cap": o.outputCap, "build_tags": o.buildTags, "contact": o.contact, "level": o.level, "repo": o.repo, "lang": o.lang,
 		"executor": o.executor, "build": o.build, "run": o.run, "test": o.test, "store": o.store, "agent_key": o.agentKey}
 	for _, f := range Fields() {
 		if v := flags[f.Key]; v != "" {
