@@ -48,6 +48,48 @@ func TestListWithoutGitIsEveryFileButGit(t *testing.T) {
 	}
 }
 
+// A repo reached through a symlink lists the same files as the real
+// directory; a symlink inside the repo is one file (its target is what
+// counts, as in the VM's repo tar), never the tree it points to. With git
+// and without.
+func TestListSymlinks(t *testing.T) {
+	for _, withGit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "git"}[withGit], func(t *testing.T) {
+			if _, err := exec.LookPath("git"); withGit && err != nil {
+				t.Skip("git not available")
+			}
+			tmp := t.TempDir()
+			real := filepath.Join(tmp, "repo")
+			write(t, real, "aoc.toml", "schema = 1\n")
+			write(t, real, "d01/main.go", "package main\n")
+			write(t, tmp, "shared/x.go", "package shared\n")
+			if err := os.Symlink(filepath.Join(tmp, "shared"), filepath.Join(real, "lib")); err != nil {
+				t.Fatal(err)
+			}
+			if withGit {
+				cmd := exec.Command("git", "-C", real, "init", "-q")
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v %s", err, out)
+				}
+			}
+			link := filepath.Join(tmp, "repo-2026")
+			if err := os.Symlink(real, link); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"aoc.toml", "d01/main.go", "lib"}
+			for _, dir := range []string{real, link} {
+				if files, err := List(dir); err != nil || !reflect.DeepEqual(files, want) {
+					t.Errorf("List(%s) = %q, %v; want %q", dir, files, err, want)
+				}
+			}
+			if DayHash(link, 1) != DayHash(real, 1) || DayHash(link, 1) == "" {
+				t.Error("the hash differs through the link")
+			}
+		})
+	}
+}
+
 // In a git repo, ignored files (build output, inputs) are not code.
 func TestListLeavesIgnoredFilesOut(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
