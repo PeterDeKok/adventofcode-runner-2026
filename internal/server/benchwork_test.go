@@ -109,7 +109,7 @@ func (r *rig) benchStatus() (*benchStatus, int) {
 	r.api("GET", "/api/day/1", nil, &v)
 	var bs []any
 	json.Unmarshal(v.Benchmarks, &bs)
-	if v.BenchStatus != nil && v.BenchStatus.State != "failed" && v.BenchJob != v.BenchStatus.State {
+	if v.BenchStatus != nil && v.BenchStatus.State != "failed" && v.BenchStatus.State != "cached" && v.BenchJob != v.BenchStatus.State {
 		r.t.Fatalf("bench_job %q beside status %+v", v.BenchJob, v.BenchStatus)
 	}
 	return v.BenchStatus, len(bs)
@@ -347,6 +347,61 @@ func TestBenchStatusInDayView(t *testing.T) {
 	r.clk.Advance(failedBenchShown + time.Minute)
 	if st, _ := r.benchStatus(); st != nil {
 		t.Fatalf("an old failure: %+v", st)
+	}
+}
+
+// The same code benchmarked again finishes at once with nothing measured:
+// the day view says so (cached, and when the reused result was measured)
+// instead of showing nothing. force measures it again; both results are
+// kept, the history shows the version once, with the newest.
+func TestBenchCachedThenForced(t *testing.T) {
+	m := &benchMachine{}
+	r, _ := benchRig(t, m)
+	bench1 := func(force bool) {
+		t.Helper()
+		r.api("POST", "/api/bench/jobs", map[string]any{"mine": true, "days": []int{1}, "part": 1, "force": force}, nil)
+		if err := r.s.workBench(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bench1(false)
+	if st, n := r.benchStatus(); st != nil || n != 1 {
+		t.Fatalf("first: %s", describe(st, n))
+	}
+	first, _ := bench.ReadLocal(r.s.App.DataDir(), 2026, 1)
+	runsBefore := m.runs
+	r.clk.Advance(time.Hour)
+	bench1(false)
+	st, n := r.benchStatus()
+	if st == nil || st.State != "cached" || st.Part != 1 || !st.Reused.Equal(first[0].At) || st.Finished.IsZero() || n != 1 || m.runs != runsBefore {
+		t.Fatalf("again: %+v (%d benchmarks, %d runs, was %d)", st, n, m.runs, runsBefore)
+	}
+	r.clk.Advance(time.Hour)
+	bench1(true)
+	if st, n := r.benchStatus(); st != nil || n != 1 || m.runs == runsBefore {
+		t.Fatalf("forced: %s, %d runs", describe(st, n), m.runs)
+	}
+	rs, _ := bench.ReadLocal(r.s.App.DataDir(), 2026, 1)
+	if len(rs) != 2 || rs[0].Key != rs[1].Key {
+		t.Fatalf("both kept: %+v", rs)
+	}
+	var v struct {
+		Benchmarks []bench.Version `json:"benchmarks"`
+	}
+	r.api("GET", "/api/day/1", nil, &v)
+	if len(v.Benchmarks) != 1 || !v.Benchmarks[0].At.Equal(rs[1].At) {
+		t.Fatalf("history: %+v", v.Benchmarks)
+	}
+	// A cached notice goes after a day, like a failure. (Job ids sort by
+	// the second they were queued in, then at random.)
+	r.clk.Advance(time.Minute)
+	bench1(false)
+	if st, _ := r.benchStatus(); st == nil || st.State != "cached" || !st.Reused.Equal(rs[1].At) {
+		t.Fatalf("cached after force: %+v", st)
+	}
+	r.clk.Advance(failedBenchShown + time.Minute)
+	if st, _ := r.benchStatus(); st != nil {
+		t.Fatalf("an old notice: %+v", st)
 	}
 }
 

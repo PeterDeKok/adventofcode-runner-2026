@@ -60,6 +60,7 @@ type Job struct {
 type Summary struct {
 	Entries  int            `json:"entries" doc:"member × day × part × input entries in scope"`
 	Cached   int            `json:"cached" doc:"entries skipped: a result with the same key exists"`
+	Reused   time.Time      `json:"reused,omitzero" doc:"when the newest of the results the cached entries reuse was measured (your own benchmarks)"`
 	Ran      int            `json:"ran" doc:"entries run"`
 	Verdicts map[string]int `json:"verdicts,omitempty" doc:"verdict -> count, for entries run"`
 	Skipped  []string       `json:"skipped,omitempty" doc:"members or days skipped, with the reason"`

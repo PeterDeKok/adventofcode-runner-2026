@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BenchStatus } from "./api";
 import { benchLine, ordinal } from "./benchstatus";
+import { handleKey } from "./keys";
 
 const now = Date.parse("2026-11-24T13:40:00Z");
 const st = (over: Partial<BenchStatus>): BenchStatus => ({ job: "j", state: "running", ...over });
@@ -41,6 +42,26 @@ describe("benchLine", () => {
   it("shows a failure with a retry", () => {
     expect(benchLine(st({ state: "failed", error: "contract: no aoc.toml" }), undefined, now))
       .toEqual({ text: "failed: contract: no aoc.toml", tone: "bad", retry: true });
+  });
+  it("says when nothing was measured because this code was", () => {
+    const reused = "2026-11-24T12:45:00Z";
+    const d = new Date(reused);
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    expect(benchLine(st({ state: "cached", part: 1, reused }), undefined, now, 1))
+      .toEqual({ text: `already benchmarked: same code as the ${hm} result`, tone: "warn", retry: false, again: true });
+    // Viewing the other part: named.
+    expect(benchLine(st({ state: "cached", part: 1, reused }), undefined, now, 2)?.text).toBe(`already benchmarked: same code as the ${hm} result (part 1)`);
+    // Another day: with the date.
+    const older = benchLine(st({ state: "cached", reused: "2026-11-20T12:45:00Z" }), undefined, now)?.text ?? "";
+    expect(older).toMatch(/^already benchmarked: same code as the .*20.* result$/);
+    expect(benchLine(st({ state: "cached" }), undefined, now)?.text).toBe("already benchmarked: same code as an earlier result");
+  });
+});
+
+describe("bench keys", () => {
+  it("b benchmarks, B forces a fresh measurement", () => {
+    expect(handleKey({ pending: null }, "b", 25).action).toEqual({ kind: "bench" });
+    expect(handleKey({ pending: null }, "B", 25).action).toEqual({ kind: "bench", force: true });
   });
 });
 
