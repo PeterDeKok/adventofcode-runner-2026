@@ -339,9 +339,11 @@ yours, and aoc keeps it:
   stream, and JSON lines on stderr (e.g. Go's `slog` JSON handler) as a log
   table with level filters.
 - **Replay:** a run that redraws its state can be replayed in its details:
-  a small terminal emulator shows the screen at any point, plays it at its
-  own pace (long pauses shortened, 0.25× to 8×) and steps write by write or
-  frame by frame. All three ways of drawing work: cursor home or clear
+  a small terminal emulator shows the screen at any point, plays it frame
+  by frame at 2 to 30 frames a second (the default when it has frames: a
+  redrawn grid's writes are often nanoseconds apart) or at its own pace
+  (long pauses shortened, 0.25× to 8×), and steps write by write or frame
+  by frame. All three ways of drawing work: cursor home or clear
   screen; saving the cursor and moving up the grid's height to redraw it
   (any height: unlike a terminal, the replay can move up into what scrolled
   away, so grids taller than your terminal replay whole); and printing

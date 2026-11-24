@@ -1,3 +1,4 @@
+import { clampPos, defaultPace, paces, step } from "./replay";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
@@ -155,9 +156,16 @@ export function Replay(props: { chunks: Chunk[] }) {
     return out;
   }, [writes, every]);
   const frames = useMemo(() => writes.map((w, i) => (frameStart.test(w.data) ? i : -1)).filter((i) => i >= 0), [writes]);
-  const [pos, setPos] = useState(0); // writes applied
+  const [rawPos, setPos] = useState(0); // writes applied
+  // Switching to one stream shortens writes before the effect below resets
+  // the position: clamp, or the screen reads past the end (a blank page).
+  const pos = clampPos(rawPos, writes.length);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [paceKey, setPaceKey] = useState<string | null>(null); // null: the default for this output
+  // One object per choice: a new one each render would restart the timer.
+  const hasFrames = frames.length > 1;
+  const pace = useMemo(() => paces.find((p) => p.value === paceKey)?.pace ?? defaultPace(hasFrames ? 2 : 0), [paceKey, hasFrames]);
+  const paceValue = paceKey ?? (hasFrames ? "f10" : "t1");
   useEffect(() => { setPos(writes.length); setPlaying(false); }, [writes]);
 
   const screen = useMemo(() => {
@@ -168,14 +176,14 @@ export function Replay(props: { chunks: Chunk[] }) {
     return t;
   }, [pos, snaps, writes, every]);
 
+  const times = useMemo(() => writes.map((w) => w.at_ns), [writes]);
   useEffect(() => {
     if (!playing) return;
-    if (pos >= writes.length) { setPlaying(false); return; }
-    const prev = pos > 0 ? writes[pos - 1].at_ns : writes[0].at_ns;
-    const gap = Math.min(1000, Math.max(0, (writes[pos].at_ns - prev) / 1e6)) / speed;
-    const t = setTimeout(() => setPos((p) => p + 1), gap);
+    const next = step(times, frames, pos, pace);
+    if (!next) { setPlaying(false); return; }
+    const t = setTimeout(() => setPos(next.pos), next.wait);
     return () => clearTimeout(t);
-  }, [playing, pos, speed, writes]);
+  }, [playing, pos, pace, times, frames]);
 
   // pos at a frame's first write shows the frame before it complete.
   const nextFrame = () => { setPlaying(false); setPos(frames.find((i) => i > pos) ?? writes.length); };
@@ -194,8 +202,8 @@ export function Replay(props: { chunks: Chunk[] }) {
         <button className="link-btn" onClick={() => setPos(Math.max(0, pos - 1))}>[◀]</button>
         <button className="link-btn" onClick={() => setPos(Math.min(writes.length, pos + 1))}>[▶]</button>
         <button className="link-btn" onClick={nextFrame} disabled={frames.length === 0}>[frame ⏭]</button>
-        <select aria-label="speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-          {[0.25, 0.5, 1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}
+        <select aria-label="pace" value={paceValue} onChange={(e) => setPaceKey(e.target.value)}>
+          {paces.filter((p) => p.pace.kind === "time" || hasFrames).map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
         <select aria-label="streams" value={streams} onChange={(e) => setStreams(e.target.value as "all" | "err" | "out")}>
           <option value="all">stdout + stderr</option><option value="err">stderr</option><option value="out">stdout</option>
