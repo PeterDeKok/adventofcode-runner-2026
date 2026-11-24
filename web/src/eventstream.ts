@@ -39,24 +39,30 @@ export interface StreamDeps {
 
 const CLOSED = 2;
 
-export function followEvents(onChange: (day: number, kind: string) => void, d: StreamDeps): () => void {
+/** What a stream tells its user; see runStream. */
+export interface StreamHooks {
+  message: (data: string) => void; // every message, heartbeats included
+  opened: (afterLoss: boolean) => void; // afterLoss: events may have been missed
+  replacing?: (why: string) => void;
+}
+
+/** One self-healing EventSource: replaced when silent or closed for good. */
+export function runStream(d: StreamDeps, h: StreamHooks): () => void {
   let es: Source | null = null;
   let last = d.now();
   let lost = false;
   let retry: unknown = null;
   let stopped = false;
 
-  const reloadAll = (why: string) => {
-    d.log(`aoc: live updates ${why}; reloading`);
-    onChange(0, "reconnect");
-  };
   const connect = () => {
     es = d.open();
     last = d.now();
     const mine = es;
     es.onopen = () => {
       last = d.now();
-      if (lost) { lost = false; reloadAll("reconnected"); }
+      const was = lost;
+      lost = false;
+      h.opened(was);
     };
     es.onerror = () => {
       lost = true;
@@ -66,16 +72,14 @@ export function followEvents(onChange: (day: number, kind: string) => void, d: S
     };
     es.onmessage = (e) => {
       last = d.now();
-      try {
-        const m = JSON.parse(e.data) as { day: number; kind: string };
-        if (m.kind !== "ping") onChange(m.day, m.kind);
-      } catch { /* ignore */ }
+      h.message(String(e.data));
     };
   };
   const replace = (why: string) => {
     if (stopped) return;
     es?.close();
     d.log(`aoc: live updates ${why}; opening a new stream`);
+    h.replacing?.(why);
     lost = true; // its onopen reloads everything
     connect();
   };
@@ -84,12 +88,37 @@ export function followEvents(onChange: (day: number, kind: string) => void, d: S
   const watchdog = d.setInterval(() => {
     if (d.now() - last > STALE_STREAM_MS) replace(`silent for ${Math.round((d.now() - last) / 1000)} s`);
   }, 10_000);
-  const unVisible = d.onVisible?.(() => reloadAll("tab visible again"));
   return () => {
     stopped = true;
     d.clearInterval(watchdog);
     if (retry !== null) d.clearTimeout(retry);
-    unVisible?.();
     es?.close();
+  };
+}
+
+/** Parses a stream message; heartbeats and garbage give null. */
+export function parseEvent(data: string): { day: number; kind: string } | null {
+  try {
+    const m = JSON.parse(data) as { day: number; kind: string };
+    return m && typeof m.kind === "string" && m.kind !== "ping" ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A stream for this tab alone (see sharedstream.ts for one per browser). */
+export function followEvents(onChange: (day: number, kind: string) => void, d: StreamDeps): () => void {
+  const reloadAll = (why: string) => {
+    d.log(`aoc: live updates ${why}; reloading`);
+    onChange(0, "reconnect");
+  };
+  const stop = runStream(d, {
+    message: (data) => { const m = parseEvent(data); if (m) onChange(m.day, m.kind); },
+    opened: (afterLoss) => { if (afterLoss) reloadAll("reconnected"); },
+  });
+  const unVisible = d.onVisible?.(() => reloadAll("tab visible again"));
+  return () => {
+    unVisible?.();
+    stop();
   };
 }

@@ -125,6 +125,9 @@ day shows the progress), syncs
 the team's stats repo, runs the jobs your profile asks for (leaderboard poller,
 benchmarks, the day's code before unlock), checks for updates, and serves the dashboard on
 http://127.0.0.1:8026/. It is the only process that holds the cookie.
+Dashboard tabs share one live-updates stream (one tab holds it and relays to
+the others, another takes over when it closes or freezes), so any number of
+tabs stays within the browser's 6 connections per host.
 
 ```sh
 aoc daemon start         # in the background; the agent store asks for approval now

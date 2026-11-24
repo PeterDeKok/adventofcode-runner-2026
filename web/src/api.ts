@@ -1,5 +1,5 @@
 // Hand-written mirror of the Go API types (internal/server/views.go).
-import { followEvents } from "./eventstream";
+import { eventHub, type EventHub } from "./sharedstream";
 
 export interface UnlockRef { day: number; at: string }
 /** An on-demand fetch of a day (internal/server/fetchq.go). */
@@ -417,21 +417,50 @@ export class Api {
     const r = await this.call<{ items: Completion[] }>(`/api/complete?line=${encodeURIComponent(line)}${day ? `&day=${day}` : ""}`);
     return r.items;
   }
-  /** Live updates; see eventstream.ts for how a dead stream is replaced. */
+  /**
+   * Live updates, one stream per browser shared by its dashboard tabs; see
+   * sharedstream.ts (sharing) and eventstream.ts (replacing a dead stream).
+   */
   events(onChange: (day: number, kind: string) => void): () => void {
-    return followEvents(onChange, {
-      open: () => new EventSource(`/api/events?token=${this.token}`),
-      now: () => Date.now(),
-      setInterval: (f, ms) => window.setInterval(f, ms),
-      clearInterval: (t) => window.clearInterval(t as number),
-      setTimeout: (f, ms) => window.setTimeout(f, ms),
-      clearTimeout: (t) => window.clearTimeout(t as number),
-      log: (m) => console.info(m),
-      onVisible: (f) => {
-        const h = () => { if (document.visibilityState === "visible") f(); };
-        document.addEventListener("visibilitychange", h);
-        return () => document.removeEventListener("visibilitychange", h);
-      },
-    });
+    let hub = hubs.get(this.token);
+    if (!hub) {
+      hub = browserHub(this.token);
+      hubs.set(this.token, hub);
+    }
+    return hub.subscribe(onChange);
   }
+}
+
+// One hub per session token: a full daemon restart changes the token, and
+// tabs of the old and the new session must not share a stream.
+const hubs = new Map<string, EventHub>();
+
+function browserHub(token: string): EventHub {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  return eventHub({
+    name: `aoc-events ${token}`, // Web Locks and BroadcastChannel are per origin already
+    open: () => new EventSource(`/api/events?token=${token}`),
+    now: () => Date.now(),
+    setInterval: (f, ms) => window.setInterval(f, ms),
+    clearInterval: (t) => window.clearInterval(t as number),
+    setTimeout: (f, ms) => window.setTimeout(f, ms),
+    clearTimeout: (t) => window.clearTimeout(t as number),
+    log: (m) => console.info(m),
+    onVisible: (f) => {
+      const h = () => { if (document.visibilityState === "visible") f(); };
+      document.addEventListener("visibilitychange", h);
+      return () => document.removeEventListener("visibilitychange", h);
+    },
+    locks: locks && typeof locks.request === "function"
+      ? { request: (n, opts, cb) => locks.request(n, opts, () => cb()) }
+      : null,
+    channel: typeof BroadcastChannel === "function"
+      ? (n, onMessage) => {
+          const bc = new BroadcastChannel(n);
+          bc.onmessage = (e) => onMessage(e.data);
+          return { post: (m) => bc.postMessage(m), close: () => bc.close() };
+        }
+      : null,
+    random: Math.random,
+  });
 }
