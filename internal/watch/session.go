@@ -23,7 +23,7 @@ const (
 )
 
 // Settings say what a watcher runs. One watcher serves one repo and day;
-// part, solution and samples-only can change while it runs.
+// part, solution, samples-only and mode can change while it runs.
 type Settings struct {
 	Year        int    `json:"year"`
 	Day         int    `json:"day"`
@@ -31,6 +31,9 @@ type Settings struct {
 	Solution    string `json:"solution,omitempty"` // "" or "main": the main solution
 	SamplesOnly bool   `json:"samples_only,omitempty"`
 	Repo        string `json:"repo"`
+	// Mode is the run mode choice (contract.Modes; "" is auto), the
+	// dashboard's switch or aoc run -watch -mode.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Result is one finished run after a save: the samples, then (unless a
@@ -452,17 +455,18 @@ func (s *Session) Status() Status {
 	return s.st
 }
 
-// Update changes part, solution or samples-only; a change checks the code
+// Update changes part, solution, samples-only or mode; a change checks the code
 // at once against the new settings' baseline (the result on screen should
 // match the settings). It reports whether
 // anything changed.
 func (s *Session) Update(set Settings) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if set.Part == s.set.Part && solution(set.Solution) == solution(s.set.Solution) && set.SamplesOnly == s.set.SamplesOnly {
+	if set.Part == s.set.Part && solution(set.Solution) == solution(s.set.Solution) && set.SamplesOnly == s.set.SamplesOnly &&
+		mode(set.Mode) == mode(s.set.Mode) {
 		return false
 	}
-	s.set.Part, s.set.Solution, s.set.SamplesOnly = set.Part, set.Solution, set.SamplesOnly
+	s.set.Part, s.set.Solution, s.set.SamplesOnly, s.set.Mode = set.Part, set.Solution, set.SamplesOnly, set.Mode
 	s.st.Settings = s.set
 	st := s.st
 	s.publishLocked(Event{Status: &st})
@@ -471,6 +475,13 @@ func (s *Session) Update(set Settings) bool {
 	default:
 	}
 	return true
+}
+
+func mode(m string) string {
+	if m == "" {
+		return contract.ModeAuto
+	}
+	return m
 }
 
 func solution(s string) string {

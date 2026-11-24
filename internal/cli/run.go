@@ -33,7 +33,7 @@ func init() {
 		Name:    "run",
 		Runs:    true,
 		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input (in the dev VM; -native: this machine)",
-		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-watch] [-repo DIR] [-timeout D] [-output-cap MiB] DAY",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-mode auto|speed|debug|draw] [-native | -vm] [-o | -q] [-watch] [-repo DIR] [-timeout D] [-output-cap MiB] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -48,6 +48,7 @@ func init() {
 			sol := solutionFlag(fs)
 			stdout := fs.Bool("o", false, "also show what the solution prints on stdout, as it prints it")
 			quiet := fs.Bool("q", false, "don't show what the solution prints (it is still recorded)")
+			mode := fs.String("mode", contract.ModeAuto, "run mode, passed to build and run as AOC_MODE and {tags}: speed, debug, draw, or auto (samples debug, your input speed)")
 			outputCap := fs.Int("output-cap", 0, "MiB of this run's output to record, 1 to 64 (default: the profile's output_cap, else 4)")
 			watchMode := fs.Bool("watch", false, "re-run on every save (samples, then your input) and print a line per run, until ctrl-c; with a daemon, its watcher (the dashboard shows it too)")
 			return func(args []string) error {
@@ -63,6 +64,9 @@ func init() {
 				sols, err := c.solutions(year, d, *repo, *sol)
 				if err != nil {
 					return err
+				}
+				if err := contract.CheckMode(*mode); err != nil {
+					return usageErr("-mode: %v", err)
 				}
 				capSet := false
 				fs.Visit(func(f *flag.Flag) { capSet = capSet || f.Name == "output-cap" })
@@ -81,7 +85,7 @@ func init() {
 						return usageErr("-watch follows one solution: -s NAME, not -s all")
 					}
 					return runWatch(c, a, runOpts{year: year, day: d, part: p, sol: sols[0], repo: *repo, samplesOnly: *samplesOnly,
-						native: *native, inVM: *inVM, ids: ids})
+						native: *native, inVM: *inVM, ids: ids, mode: *mode})
 				}
 				var failed []string
 				for _, s := range sols {
@@ -89,7 +93,7 @@ func init() {
 						c.Printf("== solution %s\n", s)
 					}
 					o := runOpts{year: year, day: d, part: p, sol: s, repo: *repo, timeout: *timeout, samplesOnly: *samplesOnly,
-						native: *native, inVM: *inVM, ids: ids, stdout: *stdout, quiet: *quiet, outputCap: *outputCap}
+						native: *native, inVM: *inVM, ids: ids, stdout: *stdout, quiet: *quiet, outputCap: *outputCap, mode: *mode}
 					if err := runOne(c, a, o); err != nil {
 						if len(sols) == 1 {
 							return err
@@ -136,7 +140,7 @@ func init() {
 					shown = shown[len(shown)-*n:]
 				}
 				tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "WHEN\tPART\tSOLUTION\tINPUT\tANSWER\tVERDICT\tWALL\tCPU\tMEM")
+				fmt.Fprintln(tw, "WHEN\tPART\tSOLUTION\tMODE\tINPUT\tANSWER\tVERDICT\tWALL\tCPU\tMEM")
 				for _, r := range shown {
 					if e, err := a.Inputs.Find(year, d, r.Input); err == nil {
 						r = runs.Rejudge(r, e.Answers)
@@ -145,7 +149,7 @@ func init() {
 					if r.Personal {
 						in = "mine"
 					}
-					fmt.Fprintf(tw, "%s\t%d\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, orStr(r.Solution, contract.Main), in, r.Input[:8],
+					fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, orStr(r.Solution, contract.Main), contract.RunMode(r.Variant), in, r.Input[:8],
 						orDash(r.Answer), r.Verdict, dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
 				}
 				return tw.Flush()
@@ -438,6 +442,9 @@ func metricsLine(r runs.Record) string {
 	if r.Mode == "vm" {
 		s += "  [vm]"
 	}
+	if v := contract.RunMode(r.Variant); v != contract.ModeSpeed {
+		s += "  [" + v + "]" // timings with debug code in them
+	}
 	return s
 }
 
@@ -462,8 +469,9 @@ type runOpts struct {
 	samplesOnly     bool
 	native, inVM    bool
 	ids             []string
-	stdout, quiet   bool // show the solution's stdout too; show nothing it prints
-	outputCap       int  // MiB of output recorded (0: the profile's)
+	stdout, quiet   bool   // show the solution's stdout too; show nothing it prints
+	outputCap       int    // MiB of output recorded (0: the profile's)
+	mode            string // run mode choice (contract.Modes)
 }
 
 func runOne(c *Ctx, a *app.App, o runOpts) error {
@@ -483,7 +491,7 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 	}
 	out, err := r.Run(c, runner.Request{
 		Year: year, Day: d, Part: p, RepoDir: a.Config.RepoFor(year, o.repo, c.home()), // not $HOME: empty inside the daemon
-		SamplesOnly: o.samplesOnly, Inputs: o.ids, Solution: sol,
+		SamplesOnly: o.samplesOnly, Inputs: o.ids, Solution: sol, Mode: o.mode,
 	})
 	pt.finish()
 	printWarnings(c, out.Warnings)

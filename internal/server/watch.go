@@ -21,7 +21,7 @@ import (
 // closed tab and the CLI and the dashboard see the same one.
 //
 //	POST /api/watch          the dashboard's toggle: {"day", "part",
-//	                         "solution", "samples_only", "on"}; on starts the
+//	                         "solution", "samples_only", "mode", "on"}; on starts the
 //	                         watcher (or takes new settings) and holds it,
 //	                         off stops it for everyone
 //	POST /api/watch/follow   `aoc run -watch`: start or join, then NDJSON:
@@ -82,6 +82,9 @@ func (s *Server) watchFor(year, day int, repo string) *watch.Session {
 func (s *Server) startWatch(set watch.Settings) (*watch.Session, bool, error) {
 	if set.Part != 1 && set.Part != 2 {
 		return nil, false, errors.New("part must be 1 or 2")
+	}
+	if err := contract.CheckMode(set.Mode); err != nil {
+		return nil, false, err
 	}
 	if err := s.App.Calendar.Check(set.Year, set.Day); err != nil {
 		return nil, false, err

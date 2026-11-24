@@ -377,9 +377,37 @@ path only the dashboard learns. A page can load files it wrote next to
 itself, but nothing from the internet, and it cannot send anything
 anywhere.
 
+### Run modes: speed, debug, draw
+
+Every run has a mode, and aoc passes it to both the build and the run, so
+debug and drawing code costs nothing when it is not wanted:
+
+| Mode | `AOC_MODE` | `{tags}` | What the solution adds |
+| --- | --- | --- | --- |
+| `speed` | `speed` | (empty) | nothing: only the answer |
+| `debug` | `debug` | `DEBUG` | debug output on stderr |
+| `draw` | `draw` | `DEBUG,DRAW` | drawings in `$AOC_OUT`, plus debug's output |
+
+- **Three channels, never shared:** stdout is the answer (its last line);
+  stderr is debug output (text, or JSON log lines); drawings go to
+  `.jsonl` frames files in `$AOC_OUT`, one file per visualisation.
+- **Build:** `{tags}` and `{mode}` in an `aoc.toml` command expand per
+  run, e.g. `build = 'go build -tags "{tags}" -o bin/{bin} ./{dir}'`. Each
+  mode is built separately. A build command without them keeps working;
+  the mode then reaches it only as `AOC_MODE` (in the build's environment
+  too, natively and in the VMs). Node has no build step: check
+  `process.env.AOC_MODE`.
+- **Defaults:** samples run in `debug`, your input in `speed`.
+  `aoc run -mode speed|debug|draw` runs everything in one mode, and
+  `-mode auto` is the defaults. `aoc test` runs in `debug`.
+- **Benchmarks** always build and run in `speed`, whatever is chosen.
+- **Recorded:** each run records its mode (`variant` in the run log; runs
+  from before modes count as `speed`), `aoc runs` has a `MODE` column, and
+  `aoc run` marks timings taken with debug code in them (`[debug]`).
+
 ### Re-run on save
 
-`aoc run 3 -watch [-p P] [-s NAME] [-samples]` (or `w` on the dashboard, or
+`aoc run 3 -watch [-p P] [-s NAME] [-samples] [-mode M]` (or `w` on the dashboard, or
 its runs section's `[watch: off]` toggle) runs the part's samples, then your input
 when they pass, every time you save the day's code: the day's directory
 and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
@@ -391,8 +419,9 @@ and its solutions' directories, plus the repo's `aoc.toml`, `Makefile`,
   watch run). The same code runs nothing. With no runs yet, it compares
   with the untouched template that `aoc new` writes, so a freshly scaffolded
   day, a save of the unchanged template, or edits undone back to it run
-  nothing either. New settings (part, solution, samples only) are compared
-  the same way, with that part's and solution's latest run. Without
+  nothing either. New settings (part, solution, samples only, mode) are
+  compared the same way, with that part's and solution's latest run in the
+  mode the watcher would run it in (switching to `draw` runs once to draw). Without
   samples only, a run that only ran the samples doesn't count (unless a
   failing sample blocked your input), so turning `[samples only]` off runs
   your input for code that has only run its samples.

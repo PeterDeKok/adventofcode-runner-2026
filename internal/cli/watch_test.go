@@ -199,8 +199,8 @@ func TestWatchBaseline(t *testing.T) {
 	// Samples-only runs are a baseline for samples only; the input needs a
 	// run that reached it, or a failing gate that blocked it.
 	for _, r := range []runs.Record{
-		{Part: 1, Code: "s-ok", InputKind: "sample", Gate: true, Verdict: runs.Correct, Repo: repo},
-		{Part: 1, Code: "s-plain", InputKind: "sample", Verdict: runs.Wrong, Repo: repo},
+		{Part: 1, Code: "s-ok", InputKind: "sample", Gate: true, Verdict: runs.Correct, Repo: repo, Variant: "debug"},
+		{Part: 1, Code: "s-plain", InputKind: "sample", Verdict: runs.Wrong, Repo: repo, Variant: "debug"},
 	} {
 		r.Year, r.Day = 2026, 3
 		a.Runs.Append(r)
@@ -214,9 +214,36 @@ func TestWatchBaseline(t *testing.T) {
 	if got := baseline(only); got != (watch.Baseline{Code: "s-plain", Run: 6}) {
 		t.Errorf("samples only: %+v", got)
 	}
-	a.Runs.Append(runs.Record{Year: 2026, Day: 3, Part: 1, Code: "s-gate", InputKind: "sample", Gate: true, Verdict: runs.Wrong, Repo: repo})
+	a.Runs.Append(runs.Record{Year: 2026, Day: 3, Part: 1, Code: "s-gate", InputKind: "sample", Gate: true, Verdict: runs.Wrong, Repo: repo, Variant: "debug"})
 	if got := baseline(full); got != (watch.Baseline{Code: "s-gate", Run: 7}) {
 		t.Errorf("a failing gate blocks the input: %+v", got)
+	}
+	// The baseline is of the watcher's mode: under auto the input's
+	// speed run (older runs without a mode count as speed), a draw watcher
+	// needs a draw run, and samples only under auto a debug sample.
+	for _, r := range []runs.Record{
+		{Part: 2, Code: "p2-draw", Variant: "draw", Repo: repo},
+		{Part: 2, Code: "p2-debug-sample", Variant: "debug", InputKind: "sample", Repo: repo},
+	} {
+		r.Year, r.Day = 2026, 3
+		a.Runs.Append(r)
+	}
+	p2 := watch.Settings{Year: 2026, Day: 3, Part: 2, Repo: repo}
+	for _, c := range []struct {
+		mode    string
+		samples bool
+		want    watch.Baseline
+	}{
+		{"", false, watch.Baseline{Code: "p2", Run: 2}},
+		{"draw", false, watch.Baseline{Code: "p2-draw", Run: 8}},
+		{"auto", true, watch.Baseline{Code: "p2-debug-sample", Run: 9}},
+		{"speed", true, watch.Baseline{Code: "p2", Run: 2}},
+	} {
+		set := p2
+		set.Mode, set.SamplesOnly = c.mode, c.samples
+		if got := baseline(set); got != c.want {
+			t.Errorf("mode %q samples only %v: %+v, want %+v", c.mode, c.samples, got, c.want)
+		}
 	}
 	if got := UnchangedText(watch.Baseline{Code: "p1", Run: 12}); got != "no change since run #12" {
 		t.Errorf("%q", got)

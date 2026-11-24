@@ -301,8 +301,17 @@ func TestSession(t *testing.T) {
 	if last.Part != 2 || !last.SamplesOnly || last.Year != 2026 || last.Day != 3 {
 		t.Fatalf("settings %+v", last)
 	}
+	// The mode is a setting like the others ("" and auto are the same).
+	if s.Update(Settings{Part: 2, SamplesOnly: true, Mode: "auto"}) || !s.Update(Settings{Part: 2, SamplesOnly: true, Mode: "draw"}) {
+		t.Fatal("Update: auto is no change, draw is")
+	}
+	waitRuns(4)
+	if mu.Lock(); seen[3].Mode != "draw" {
+		t.Fatalf("mode %+v", seen[3])
+	}
+	mu.Unlock()
 	st := s.Status()
-	if st.Runs != 3 || st.Last == nil || st.Last.Input.Answer != "42" || st.State != StateIdle || st.Clients != 1 || st.LastSave == nil {
+	if st.Mode != "draw" || st.Runs != 4 || st.Last == nil || st.Last.Input.Answer != "42" || st.State != StateIdle || st.Clients != 1 || st.LastSave == nil {
 		t.Fatalf("status %+v", st)
 	}
 	var results int
@@ -311,7 +320,7 @@ func TestSession(t *testing.T) {
 			results++
 		}
 	}
-	if results != 3 {
+	if results != 4 {
 		t.Fatalf("%d result events", results)
 	}
 	s.SetDashboard(true)

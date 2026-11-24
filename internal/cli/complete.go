@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"flag"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"io"
 	"sort"
 	"strconv"
@@ -156,6 +157,8 @@ func Complete(line string, cc CompleteCtx) []Completion {
 		switch pending {
 		case "p", "part":
 			vals = []string{"1", "2"}
+		case "mode":
+			vals = contract.Modes
 		case "day":
 			if cc.Day > 0 {
 				vals = []string{strconv.Itoa(cc.Day)}

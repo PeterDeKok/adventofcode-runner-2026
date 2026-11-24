@@ -45,7 +45,7 @@ func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 		}
 		out, err := r.Run(ctx, runner.Request{
 			Year: set.Year, Day: set.Day, Part: set.Part, Solution: set.Solution, RepoDir: set.Repo,
-			SamplesOnly: set.SamplesOnly, Trigger: runs.TriggerWatch,
+			SamplesOnly: set.SamplesOnly, Trigger: runs.TriggerWatch, Mode: set.Mode,
 		})
 		if ctx.Err() != nil || errors.Is(err, runner.ErrCancelled) {
 			return watch.Result{}, false
@@ -66,6 +66,11 @@ func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 // running again could do no more). Turning samples only off therefore runs
 // the input for code that only ran its samples, as turning watch off and on
 // with the new setting would.
+//
+// The baseline is also of the watcher's mode: a run counts only when it ran
+// in the mode this watcher would give it (samples and input may differ
+// under auto; runs from before modes count as speed). Switching to draw
+// therefore runs once to draw, as switching part or solution would.
 func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline {
 	return func(set watch.Settings) watch.Baseline {
 		recs, _, _ := a.Runs.Read(set.Year, set.Day)
@@ -77,6 +82,9 @@ func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline 
 			}
 			if !set.SamplesOnly && r.InputKind == "sample" && (!r.Gate || r.Verdict == runs.Correct) {
 				continue // never reached the input
+			}
+			if contract.RunMode(r.Variant) != contract.ModeFor(set.Mode, r.InputKind == inputs.KindSample) {
+				continue // another mode: other code ran
 			}
 			return watch.Baseline{Code: r.Code, Run: i + 1} // #N as the run list numbers them
 		}
@@ -164,7 +172,7 @@ func runWatch(c *Ctx, a *app.App, o runOpts) error {
 		return usageErr("-watch runs your input: drop -input")
 	}
 	set := watch.Settings{Year: o.year, Day: o.day, Part: o.part, Solution: o.sol, SamplesOnly: o.samplesOnly,
-		Repo: a.Config.RepoFor(o.year, o.repo, c.home())}
+		Repo: a.Config.RepoFor(o.year, o.repo, c.home()), Mode: o.mode}
 	if abs, err := filepath.Abs(set.Repo); err == nil {
 		set.Repo = abs
 	}
@@ -315,6 +323,9 @@ func (p *watchPrinter) header(st watch.Status, how string) {
 	}
 	if st.SamplesOnly {
 		what += ", samples only"
+	}
+	if st.Mode != "" && st.Mode != contract.ModeAuto {
+		what += ", mode " + st.Mode
 	}
 	if how == "" {
 		how = "watching here (no daemon)"

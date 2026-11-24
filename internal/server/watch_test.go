@@ -144,6 +144,20 @@ func TestWatchFromTheDashboard(t *testing.T) {
 		t.Fatalf("run -watch from the dashboard: %d %s", w.Code, w.Body.String())
 	}
 
+	// The dashboard's mode switch: the watcher takes the mode and runs the
+	// code once in it (its baseline is per mode); an unknown mode is refused.
+	r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "mode": "draw", "on": true}, &resp)
+	if resp.Watch == nil || resp.Watch.Mode != "draw" {
+		t.Fatalf("mode switch: %+v", resp.Watch)
+	}
+	r.dayUntil("the draw run", func(dv dayView) bool { return dv.Watch.Runs == 3 })
+	if ws := watchRuns(t, r); ws[len(ws)-1].Variant != "draw" || ws[len(ws)-2].Variant != "draw" {
+		t.Fatalf("watch runs after the switch: %+v", ws[len(ws)-2:])
+	}
+	if w := r.do("POST", "/api/watch", "127.0.0.1:8026", "", r.s.Token, map[string]any{"day": 1, "part": 1, "mode": "fast", "on": true}); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown mode: %d %s", w.Code, w.Body.String())
+	}
+
 	r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "on": false}, &resp)
 	r.api("GET", "/api/day/1", nil, &dv)
 	if dv.Watch != nil || resp.Watch != nil {
