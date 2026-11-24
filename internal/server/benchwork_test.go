@@ -440,3 +440,39 @@ func TestRunNowWhileRunningRunsAgain(t *testing.T) {
 		t.Fatalf("%d runs, want 2 (asking twice meanwhile is one more run)", runs)
 	}
 }
+
+// A cached job from before jobs recorded when the reused result was measured
+// (Summary.Reused): the day view takes the newest of your results for the
+// part measured before the job, so the notice still names a time.
+func TestBenchCachedFromBeforeReused(t *testing.T) {
+	m := &benchMachine{}
+	r, _ := benchRig(t, m)
+	bench1 := func() {
+		t.Helper()
+		r.api("POST", "/api/bench/jobs", map[string]any{"mine": true, "days": []int{1}, "part": 1}, nil)
+		if err := r.s.workBench(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bench1()
+	first, _ := bench.ReadLocal(r.s.App.DataDir(), 2026, 1)
+	r.clk.Advance(time.Hour)
+	bench1()
+	done, _ := r.s.App.BenchQueue().List(bench.Done)
+	last := done[len(done)-1]
+	path := filepath.Join(r.s.App.DataDir(), "jobs", "done", last.ID+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var j map[string]any
+	json.Unmarshal(raw, &j)
+	delete(j["summary"].(map[string]any), "reused")
+	raw, _ = json.Marshal(j)
+	os.WriteFile(path, raw, 0o600)
+
+	st, _ := r.benchStatus()
+	if st == nil || st.State != "cached" || !st.Reused.Equal(first[0].At) {
+		t.Fatalf("legacy cached job: %+v (want reused %s)", st, first[0].At)
+	}
+}

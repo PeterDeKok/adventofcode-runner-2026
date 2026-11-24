@@ -651,7 +651,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b"], "benchmark"], [["C"], "commit this part"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b", "B"], "benchmark / measure again"], [["C"], "commit this part"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -726,6 +726,11 @@ function benchMarks(v: BenchVersion): string {
 }
 
 /** Your own benchmarks for the day: newest code version first, per solution and part. */
+/** Whether a history row is the result a cached benchmark reused (same part, measured then). */
+function reusedRow(st: DayView["bench_status"], b: { part: number; at: string }): boolean {
+  return st?.state === "cached" && !!st.reused && (!st.part || st.part === b.part) && Date.parse(st.reused) === Date.parse(b.at);
+}
+
 export function Benchmarks(props: { view: DayView; part: number; solution: string; onBench: (force?: boolean) => void }) {
   const { view } = props;
   const benchmarks = view.benchmarks ?? []; // a daemon from before benchmarks sends none
@@ -735,15 +740,18 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
   const bench = <button className="link-btn" onClick={() => props.onBench()}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
   return (
     <section>
-      <div className="sec-head">
+      {/* Title and keys on one line each; the status gets its own line, so a
+          long one never squeezes the title. */}
+      <div className="sec-head runs-head">
         <span>-- benchmarks --</span>
-        <span className="keys">
-          {line && <span className={line.tone}>{line.text}</span>}
-          {line?.again && !busy && <> · <button className="link-btn" onClick={() => props.onBench(true)}>[measure again]</button> <kbd>B</kbd></>}
-          {line && !busy && " · "}
-          {!busy && bench} <kbd>b</kbd>
-        </span>
+        {!busy && (
+          <span className="keys">
+            {bench} <kbd>b</kbd>
+            {line?.again && <> · <button className="link-btn" onClick={() => props.onBench(true)}>[measure again]</button> <kbd>B</kbd></>}
+          </span>
+        )}
       </div>
+      {line && <div className={`bench-line ${line.tone}`} role="status">{line.text}</div>}
       {benchmarks.length === 0 ? (
         <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (a fresh VM per run, 2 warmups, 10 measured runs)</div>
       ) : (
@@ -763,7 +771,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
                   <td className={`num${odd ? " unreliable" : ""}`}>{b.runs ? duration(b.median_ns) : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
-                  <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</td>
+                  <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}{reusedRow(view.bench_status, b) && <span className="warn" title="the benchmark you just started measured nothing: this is the result of the same code"> ↺ reused</span>}</td>
                 </tr>
                 );
               })}
