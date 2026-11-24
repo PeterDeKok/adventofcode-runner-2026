@@ -263,19 +263,7 @@ func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, erro
 func (d *Dev) sweep() {
 	for {
 		time.Sleep(time.Minute)
-		d.mu.Lock()
-		var idle []*devVM
-		for k, v := range d.vms {
-			v.mu.Lock()
-			old := time.Since(v.last) > d.Idle
-			v.mu.Unlock()
-			if old {
-				idle = append(idle, v)
-				delete(d.vms, k)
-			}
-		}
-		d.mu.Unlock()
-		for _, v := range idle {
+		for _, v := range d.idle() {
 			if d.Log != nil {
 				fmt.Fprintf(d.Log, "dev VM (%s): idle for %s, shutting down\n", v.executor, d.Idle)
 			}
@@ -284,7 +272,28 @@ func (d *Dev) sweep() {
 	}
 }
 
-// Run executes one phase in the repo's dev VM.
+// idle takes the VMs unused for d.Idle out of the pool. A VM whose lock is
+// taken is running something, so it is not idle; it is never waited for
+// here, because d.mu is held and a long run would block everything that
+// asks the pool meanwhile (the dashboard's state, for one).
+func (d *Dev) idle() []*devVM {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []*devVM
+	for k, v := range d.vms {
+		if !v.mu.TryLock() {
+			continue
+		}
+		old := time.Since(v.last) > d.Idle
+		v.mu.Unlock()
+		if old {
+			out = append(out, v)
+			delete(d.vms, k)
+		}
+	}
+	return out
+}
+
 // held gets the executor's VM and holds it (v.mu locked). The VM can die
 // while a run waits for it: get hands out the live VM a cancelled run still
 // holds, and cancelling that run kills it. A VM found dead once held is
@@ -320,6 +329,7 @@ func (d *Dev) held(ctx context.Context, executorName, repo string) (*devVM, erro
 	}
 }
 
+// Run executes one phase in the repo's dev VM.
 func (d *Dev) Run(ctx context.Context, s executor.Spec) executor.Result {
 	start := time.Now()
 	r, err := d.run(ctx, s)
