@@ -49,6 +49,7 @@ type Dev struct {
 type devVM struct {
 	mu        sync.Mutex // one exec at a time
 	sess      *Session
+	exited    <-chan struct{} // the session's, kept: sess is cleared on close
 	px        *Proxy
 	pxDir     string
 	unlock    func()
@@ -84,12 +85,19 @@ func (d *Dev) Warm(ctx context.Context, executorName, repo string) error {
 	return err
 }
 
-// Running lists the warm VMs as "executor repo".
+// Running lists the warm VMs as "executor repo": only live ones. A VM
+// that died (a cancelled run kills it) stays in the pool until the next
+// run replaces it, and must not show as warm meanwhile.
 func (d *Dev) Running() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var out []string
 	for _, v := range d.vms {
+		select {
+		case <-v.exited:
+			continue
+		default:
+		}
 		out = append(out, v.executor+" "+v.repo)
 	}
 	return out
@@ -134,7 +142,7 @@ func (d *Dev) get(ctx context.Context, executorName, repo string) (*devVM, error
 	d.mu.Lock()
 	if v, ok := d.vms[key]; ok {
 		select {
-		case <-v.sess.exited:
+		case <-v.exited:
 			delete(d.vms, key) // it died: boot a new one
 			d.mu.Unlock()
 			v.close()
@@ -243,6 +251,7 @@ func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, erro
 		v.close()
 		return nil, err
 	}
+	v.exited = v.sess.exited
 	proxy := "http://" + ProxyAddr
 	v.buildEnv = append(envList(m.BuildEnv), "HTTPS_PROXY="+proxy, "https_proxy="+proxy, "HTTP_PROXY="+proxy, "http_proxy="+proxy, "NO_PROXY=localhost,127.0.0.1")
 	// Runs and tests use the build environment too (Go's GOCACHE on the
@@ -276,6 +285,41 @@ func (d *Dev) sweep() {
 }
 
 // Run executes one phase in the repo's dev VM.
+// held gets the executor's VM and holds it (v.mu locked). The VM can die
+// while a run waits for it: get hands out the live VM a cancelled run still
+// holds, and cancelling that run kills it. A VM found dead once held is
+// dropped and a fresh one booted, instead of failing every step with "VM
+// stopped" (a watch run cancelled by r did exactly that).
+func (d *Dev) held(ctx context.Context, executorName, repo string) (*devVM, error) {
+	for attempt := 0; ; attempt++ {
+		v, err := d.get(ctx, executorName, repo)
+		if err != nil {
+			return nil, err
+		}
+		v.mu.Lock()
+		if v.sess == nil {
+			v.mu.Unlock()
+			return nil, errors.New("the dev VM was shut down")
+		}
+		select {
+		case <-v.sess.exited:
+		default:
+			return v, nil
+		}
+		why := v.sess.why()
+		v.mu.Unlock()
+		if attempt > 0 {
+			return nil, fmt.Errorf("VM stopped: %s", why)
+		}
+		d.mu.Lock()
+		if d.vms[devKey(executorName)] == v {
+			delete(d.vms, devKey(executorName))
+		}
+		d.mu.Unlock()
+		v.close()
+	}
+}
+
 func (d *Dev) Run(ctx context.Context, s executor.Spec) executor.Result {
 	start := time.Now()
 	r, err := d.run(ctx, s)
@@ -293,16 +337,12 @@ func (d *Dev) Run(ctx context.Context, s executor.Spec) executor.Result {
 
 func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error) {
 	var r executor.Result
-	v, err := d.get(ctx, s.Executor, s.Dir)
+	v, err := d.held(ctx, s.Executor, s.Dir)
 	if err != nil {
 		return r, err
 	}
-	v.mu.Lock()
 	defer v.mu.Unlock()
 	defer func() { v.last = time.Now() }()
-	if v.sess == nil {
-		return r, errors.New("the dev VM was shut down")
-	}
 	ctx, cancel := phaseContext(ctx, s.Timeout)
 	defer cancel()
 

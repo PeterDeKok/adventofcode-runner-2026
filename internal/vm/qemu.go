@@ -259,9 +259,15 @@ func (s *Session) call(ctx context.Context, send func() error, reply func() erro
 	case err := <-done:
 		return err
 	case <-s.exited:
+		<-done // its connection is closed: the reader returns
 		return fmt.Errorf("VM stopped: %s", s.why())
 	case <-ctx.Done():
+		// Wait until it is gone, and for the reader too: the caller then
+		// lets go of the VM, and the next run must find it dead (and boot
+		// another, closing this session), not take over one still dying.
 		s.kill()
+		<-s.exited
+		<-done
 		return ctx.Err()
 	}
 }

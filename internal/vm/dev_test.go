@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -109,6 +110,34 @@ func TestDevVM(t *testing.T) {
 	}
 	if len(d.Running()) != 1 {
 		t.Fatal("a second VM was booted")
+	}
+
+	// A run waiting for the VM while the run holding it is cancelled (r
+	// cancelling a watch run): the cancel kills that VM, and the waiting run
+	// boots a fresh one instead of failing with "VM stopped".
+	{
+		cctx, ccancel := context.WithCancel(ctx)
+		started := make(chan struct{})
+		var once sync.Once
+		firstDone := make(chan executor.Result, 1)
+		go func() {
+			firstDone <- d.Run(cctx, executor.Spec{Executor: "go", Dir: repo, Command: "echo go; sleep 60", Phase: "run", Timeout: 2 * time.Minute,
+				Output: func(executor.Stream, time.Duration, []byte) { once.Do(func() { close(started) }) }})
+		}()
+		<-started
+		killed := d.vms[devKey("go")].sess.p
+		second := make(chan executor.Result, 1)
+		go func() {
+			second <- d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: "echo fresh", Phase: "run", Timeout: time.Minute})
+		}()
+		time.Sleep(300 * time.Millisecond) // the second run has the VM and waits for it
+		ccancel()
+		<-firstDone
+		r := <-second
+		if r.Err != nil || strings.TrimSpace(string(r.Stdout)) != "fresh" {
+			t.Fatalf("waiting run after a cancel: %v %q %q", r.Err, r.Stdout, r.Stderr)
+		}
+		reaped(t, killed)
 	}
 
 	// QEMU dying by itself: the next run boots a new VM, and the dead one
