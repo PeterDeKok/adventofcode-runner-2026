@@ -79,8 +79,16 @@ vm-agent: ## build the guest agent (linux/amd64, static) into bin/vm/aoc-agent
 vm: build vm-agent ## build the VM kernel and executor images with Docker into $(VM_ASSETS)
 	$(BIN) vm build -agent bin/vm/aoc-agent -dir $(VM_ASSETS)
 
-test-vm: ## the VM tests (KVM + assets from make vm): example repos in VMs, cookie and network invariants
-	AOC_VM_ASSETS=$(abspath $(VM_ASSETS)) $(GO) test -count=1 -run 'VM|Boot' ./internal/vm ./internal/runner
+# One VM test run at a time per machine: they boot guests from the shared
+# image dir on one /dev/kvm, and two at once (worktrees, or an agent's check
+# next to yours) fail in ways that look like regressions. flock(1) queues
+# them; without it (macOS) they run unlocked.
+VM_TEST_LOCK ?= $(HOME)/.cache/aoc/test-vm.lock
+VM_LOCK := $(shell command -v flock >/dev/null 2>&1 && echo "flock $(VM_TEST_LOCK)")
+
+test-vm: ## the VM tests (KVM + assets from make vm): example repos in VMs, cookie and network invariants (one run at a time per machine)
+	@mkdir -p $(dir $(VM_TEST_LOCK))
+	AOC_VM_ASSETS=$(abspath $(VM_ASSETS)) $(VM_LOCK) $(GO) test -count=1 -run 'VM|Boot' ./internal/vm ./internal/runner
 
 test: ## run all Go tests (never contacts adventofcode.com)
 	$(GO) test -race -count=1 $(PKGS)
