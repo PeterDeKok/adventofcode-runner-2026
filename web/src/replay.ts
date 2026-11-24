@@ -39,3 +39,35 @@ export function step(at: number[], frames: number[], pos: number, pace: Pace): {
 export function clampPos(pos: number, n: number): number {
   return Math.max(0, Math.min(pos, n));
 }
+
+// A frame starts where the cursor goes home, the screen is cleared, or the
+// cursor is saved (before moving up to redraw, as a grid helper does).
+export const frameStart = /\x1b\[(?:H|1;1H|2J|s|1;1f)|\x1bc|\x1b7/;
+const frameStarts = new RegExp(frameStart.source, "g");
+const onlyStarts = new RegExp(`^(?:${frameStart.source})*$`);
+
+/**
+ * Splits writes at every frame start, so each frame is its own step: output
+ * is buffered, and one write often carries many frames (a run's few writes
+ * showed as "2 frames"). The pieces keep their write's time. Starts right
+ * after one another (home, then clear) begin one frame, not several.
+ */
+export function splitFrames<T extends { at_ns: number; data: string }>(writes: T[]): T[] {
+  const out: T[] = [];
+  for (const w of writes) {
+    let from = 0;
+    for (const m of w.data.matchAll(frameStarts)) {
+      const i = m.index ?? 0;
+      if (i === from || onlyStarts.test(w.data.slice(from, i))) continue; // still the same frame's start
+      out.push({ ...w, data: w.data.slice(from, i) });
+      from = i;
+    }
+    out.push(from === 0 ? w : { ...w, data: w.data.slice(from) });
+  }
+  return out;
+}
+
+/** The steps that begin a frame. */
+export function frameIndexes(writes: { data: string }[]): number[] {
+  return writes.map((w, i) => (frameStart.test(w.data) ? i : -1)).filter((i) => i >= 0);
+}

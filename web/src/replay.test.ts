@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPos, defaultPace, step } from "./replay";
+import { clampPos, defaultPace, frameIndexes, splitFrames, step } from "./replay";
 
 describe("replay pacing", () => {
   const at = [0, 10, 20, 30, 40, 50]; // ns apart: real time is instant
@@ -23,5 +23,25 @@ describe("replay pacing", () => {
     expect(clampPos(120, 40)).toBe(40);
     expect(clampPos(12, 40)).toBe(12);
     expect(clampPos(-1, 40)).toBe(0);
+  });
+});
+
+describe("frames within writes", () => {
+  const H = "\x1b[H", C = "\x1b[2J";
+  it("splits a buffered write at every frame start", () => {
+    const w = [{ at_ns: 5, stream: "err", data: `${H}a\n${H}b\n${H}c\n` }, { at_ns: 9, stream: "out", data: "2\n" }];
+    const s = splitFrames(w);
+    expect(s.map((x) => x.data)).toEqual([`${H}a\n`, `${H}b\n`, `${H}c\n`, "2\n"]);
+    expect(s.map((x) => x.at_ns)).toEqual([5, 5, 5, 9]);
+    expect(frameIndexes(s)).toEqual([0, 1, 2]);
+  });
+  it("keeps home-then-clear as one frame, and text before the first start", () => {
+    const s = splitFrames([{ at_ns: 1, data: `log\n${H}${C}a${H}${C}b` }]);
+    expect(s.map((x) => x.data)).toEqual(["log\n", `${H}${C}a`, `${H}${C}b`]);
+    expect(frameIndexes(s)).toEqual([1, 2]);
+  });
+  it("leaves writes without frames alone", () => {
+    const w = [{ at_ns: 1, data: "plain\n" }];
+    expect(splitFrames(w)).toEqual(w);
   });
 });

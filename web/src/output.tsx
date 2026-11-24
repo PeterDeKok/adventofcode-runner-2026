@@ -1,4 +1,4 @@
-import { clampPos, defaultPace, paces, step } from "./replay";
+import { clampPos, defaultPace, frameIndexes, paces, splitFrames, step } from "./replay";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
@@ -110,9 +110,6 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
 // Writes between snapshots, for seeking: at least 200, at most ~50 snapshots
 // (each copies the canvas, up to Term.MaxLines lines).
 const snapEvery = (n: number) => Math.max(200, Math.ceil(n / 50));
-// A frame starts where the cursor goes home, the screen is cleared, or the
-// cursor is saved (before moving up to redraw, as a grid helper does).
-const frameStart = /\x1b\[(?:H|1;1H|2J|s|1;1f)|\x1bc|\x1b7/;
 
 /** Rows of a screen as styled runs. */
 function ScreenView(props: { lines: Cell[][] }) {
@@ -143,7 +140,8 @@ function ScreenView(props: { lines: Cell[][] }) {
  */
 export function Replay(props: { chunks: Chunk[] }) {
   const [streams, setStreams] = useState<"all" | "err" | "out">("all");
-  const writes = useMemo(() => props.chunks.filter((c) => (streams === "all" ? c.stream === "err" || c.stream === "out" : c.stream === streams)), [props.chunks, streams]);
+  // Steps: the writes, split at each frame start (one write often holds many).
+  const writes = useMemo(() => splitFrames(props.chunks.filter((c) => (streams === "all" ? c.stream === "err" || c.stream === "out" : c.stream === streams))), [props.chunks, streams]);
   // Snapshots of the terminal before write k*every.
   const every = snapEvery(writes.length);
   const snaps = useMemo(() => {
@@ -155,7 +153,7 @@ export function Replay(props: { chunks: Chunk[] }) {
     });
     return out;
   }, [writes, every]);
-  const frames = useMemo(() => writes.map((w, i) => (frameStart.test(w.data) ? i : -1)).filter((i) => i >= 0), [writes]);
+  const frames = useMemo(() => frameIndexes(writes), [writes]);
   const [rawPos, setPos] = useState(0); // writes applied
   // Switching to one stream shortens writes before the effect below resets
   // the position: clamp, or the screen reads past the end (a blank page).
