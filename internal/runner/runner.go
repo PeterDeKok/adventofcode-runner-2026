@@ -36,6 +36,9 @@ type Runner struct {
 	// Live, when set, gets each run's output as it is written (the CLI
 	// passes it through); nil for none. The record says which run it is.
 	Live func(rec runs.Record) executor.OutputFunc
+	// Recorded, when set, is told about each run once it is in the runs
+	// log, while the batch goes on (a watcher's dashboard shows it then).
+	Recorded func(rec runs.Record)
 	// NoRecord turns off recording what runs print (tests of other things).
 	NoRecord bool
 	// OutputMax is how much of what a run prints its recording keeps, in
@@ -158,6 +161,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		if err := r.Runs.Append(rec); err != nil {
 			return out, err
 		}
+		r.recorded(rec)
 		out.Samples = append(out.Samples, rec)
 		ok := rec.Verdict == runs.Correct
 		switch {
@@ -179,9 +183,16 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		if err := r.Runs.Append(rec); err != nil {
 			return out, err
 		}
+		r.recorded(rec)
 		out.Main = append(out.Main, rec)
 	}
 	return out, nil
+}
+
+func (r *Runner) recorded(rec runs.Record) {
+	if r.Recorded != nil {
+		r.Recorded(rec)
+	}
 }
 
 func describe(rec runs.Record) string {

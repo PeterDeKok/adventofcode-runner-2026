@@ -5,14 +5,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
@@ -232,4 +235,62 @@ func TestWatchFollow(t *testing.T) {
 		t.Fatal("the dashboard's watcher stopped with a client")
 	}
 	r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "on": false}, &resp)
+}
+
+// A watch run's runs reach the dashboard as they are recorded, not when the
+// cycle ends: with a slow second sample, the first one's event comes while
+// the second still runs (else the run list stays old until a refresh).
+func TestWatchEventPerRecordedRun(t *testing.T) {
+	r, repo := watchRig(t)
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte(`schema = 1
+executor = "go"
+run = "if [ -f slow ] && grep -q SLOW {input}; then sleep 30; fi; cat d01/answer"
+`), 0o644)
+	// The slow sample must run second (samples run in the store's order).
+	for i := 0; ; i++ {
+		content := []byte(fmt.Sprintf("SLOW %d\n", i))
+		if i > 50 {
+			t.Fatal("no slow sample that sorts last")
+		}
+		if inputs.ID(content) < firstSampleID(t, r) {
+			continue
+		}
+		if _, err := r.s.App.Inputs.Add(2026, 1, content, inputs.Answers{Schema: 1, Kind: inputs.KindSample,
+			P1: &inputs.Answer{Value: "41", Provenance: inputs.Suggested}}); err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	os.WriteFile(filepath.Join(repo, "slow"), nil, 0o644)
+	t.Cleanup(func() {
+		os.Remove(filepath.Join(repo, "slow"))
+		r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "on": false}, nil)
+	})
+
+	ch := r.s.events.subscribe()
+	defer r.s.events.unsubscribe(ch)
+	r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "samples_only": true, "on": true}, nil)
+	for deadline := time.After(10 * time.Second); ; {
+		select {
+		case m := <-ch:
+			if !strings.Contains(m, `"kind":"watch"`) {
+				continue
+			}
+			// What a dashboard reloading now would see.
+			if len(watchRuns(t, r)) == 1 {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no event once the first sample was recorded (%d watch runs)", len(watchRuns(t, r)))
+		}
+	}
+}
+
+func firstSampleID(t *testing.T, r *rig) string {
+	t.Helper()
+	ss, err := r.s.App.Inputs.Samples(2026, 1)
+	if err != nil || len(ss) != 1 {
+		t.Fatalf("samples: %d %v", len(ss), err)
+	}
+	return ss[0].ID
 }

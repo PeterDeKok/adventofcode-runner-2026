@@ -34,15 +34,19 @@ import (
 // with their output; a cancelled run is not recorded.
 func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 	return func(ctx context.Context, set watch.Settings, state func(string)) (watch.Result, bool) {
-		state(watch.StateSamples)
+		cur := watch.StateSamples
+		state(cur)
 		r := a.Runner(10*time.Minute, nil)
 		r.Exec = ex
 		r.Live = func(rec runs.Record) executor.OutputFunc {
 			if rec.InputKind != inputs.KindSample {
-				state(watch.StateInput)
+				cur = watch.StateInput
+				state(cur)
 			}
 			return nil
 		}
+		// Each recorded run, at once: the state again (watch.Cycle).
+		r.Recorded = func(runs.Record) { state(cur) }
 		out, err := r.Run(ctx, runner.Request{
 			Year: set.Year, Day: set.Day, Part: set.Part, Solution: set.Solution, RepoDir: set.Repo,
 			SamplesOnly: set.SamplesOnly, Trigger: runs.TriggerWatch, Mode: set.Mode,

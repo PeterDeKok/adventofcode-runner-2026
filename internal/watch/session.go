@@ -114,7 +114,10 @@ type Event struct {
 }
 
 // Cycle runs once after a save with the settings at that moment; state
-// reports progress (StateQueued, StateSamples, StateInput). ok is false when
+// reports progress (StateQueued, StateSamples, StateInput). Every call tells
+// the subscribers, even with the state unchanged: a cycle repeats its state
+// when it recorded a run, so a dashboard shows that run before the cycle
+// ends (a slow second sample or input can take minutes). ok is false when
 // ctx ended before a result: a cancelled run reports nothing.
 type Cycle func(ctx context.Context, set Settings, state func(string)) (res Result, ok bool)
 
