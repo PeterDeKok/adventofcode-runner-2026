@@ -10,9 +10,9 @@ import (
 )
 
 // Secret is something that must never be committed: your input or an
-// accepted answer. Kind names it in a refusal ("your input for day 3",
-// "your accepted answer to day 3 part 1"), since the value itself is never
-// printed.
+// accepted answer. Kind names it in a refusal or warning ("your input for
+// day 3", "your accepted answer to day 3 part 1"), since the value itself
+// is never printed.
 type Secret struct {
 	Kind  string
 	Value []byte
@@ -28,11 +28,16 @@ const MinToken = 4
 // line rather than as a token: long enough that a match cannot be chance.
 const MinVerbatim = 32
 
-// Found is one secret found in one file.
+// Found is one secret found in one file. Verbatim: a long input found as
+// it is (MinVerbatim and up), which cannot be chance, so it refuses the
+// commit; otherwise it is a token equal to an answer or a short input,
+// which can be (a constant that happens to equal the answer), so it is a
+// warning the user can acknowledge.
 type Found struct {
-	File string `json:"file"`
-	Line int    `json:"line"`
-	Kind string `json:"kind"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Kind     string `json:"kind"`
+	Verbatim bool   `json:"verbatim,omitempty"`
 }
 
 func (f Found) String() string {
@@ -66,13 +71,14 @@ func ScanContent(name string, content []byte, secrets []Secret) []Found {
 			continue
 		}
 		var at int
-		if len(v) >= MinVerbatim {
+		verbatim := len(v) >= MinVerbatim
+		if verbatim {
 			at = bytes.Index(text, v)
 		} else {
 			at = tokenIndex(text, v)
 		}
 		if at >= 0 {
-			out = append(out, Found{File: name, Line: 1 + bytes.Count(text[:at], []byte("\n")), Kind: s.Kind})
+			out = append(out, Found{File: name, Line: 1 + bytes.Count(text[:at], []byte("\n")), Kind: s.Kind, Verbatim: verbatim})
 		}
 	}
 	return out

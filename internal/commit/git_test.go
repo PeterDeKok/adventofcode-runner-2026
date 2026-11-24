@@ -2,6 +2,7 @@ package commit
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,5 +235,93 @@ func TestHistoryFromGit(t *testing.T) {
 	}
 	if _, _, ok := LastRuntime(hist, 3, 2, ""); ok {
 		t.Fatal("part 2 has no runtime")
+	}
+}
+
+// LastRuntime reads a part's newest Runtime from every form git history
+// holds it in: plain Runtime on a commit scoped to the part (solution,
+// perf, an empty measure commit), P1-/P2-Runtime on a day commit; other
+// days, other solutions and trailer-less commits are skipped. Each commit
+// is made with git and read back from git log.
+func TestLastRuntimeReadsEveryForm(t *testing.T) {
+	dir := newRepo(t)
+	ctx := context.Background()
+	g := Git{Dir: dir}
+	n := 0
+	mk := func(c Commit) {
+		t.Helper()
+		if !c.Empty {
+			n++
+			file := fmt.Sprintf("d%s/f%d.go", c.Scope[1:3], n)
+			write(t, dir, file, "package main\n")
+			c.Files = []File{{Path: file, Status: "added"}}
+		}
+		st, err := g.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.Make(ctx, st, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part := func(n int, ns int64, sol string) Part {
+		return Part{Part: n, Accepted: true, Solution: sol, Runtime: &Runtime{NS: ns, Method: MethodBenchmark}}
+	}
+	last := func(day, p int, sol string) string {
+		t.Helper()
+		hist, err := g.History(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, l, ok := LastRuntime(hist, day, p, sol)
+		if !ok {
+			return "none"
+		}
+		return d.String() + " " + strings.SplitN(l.Subject, "): ", 2)[0] + ")"
+	}
+	committed := func(day, p int) string {
+		hist, _ := g.History(ctx)
+		l, ok := Committed(hist, day, p)
+		if !ok {
+			return "none"
+		}
+		return strings.SplitN(l.Subject, "): ", 2)[0] + ")"
+	}
+
+	mk(Commit{Type: TypeSolution, Scope: DayScope(3), Summary: "Invented Puzzle 3", Trailers: DayTrailers([]Part{part(1, 3e6, ""), part(2, 8e6, "")}, "aoc x")})
+	if last(3, 1, "") != "3ms solution(d03)" || last(3, 2, "") != "8ms solution(d03)" || committed(3, 1) != "solution(d03)" || committed(3, 2) != "solution(d03)" {
+		t.Fatalf("day commit: %s / %s / %s", last(3, 1, ""), last(3, 2, ""), committed(3, 2))
+	}
+	mk(Commit{Type: TypePerf, Scope: PartScope(3, 2), Summary: "faster", Trailers: Trailers(TypePerf, part(2, 6e6, ""), "")})
+	mk(Commit{Type: TypeRefactor, Scope: DaysScope([]int{3}), Summary: "use grid"}) // scope d03, no trailers
+	mk(Commit{Type: TypeSolution, Scope: PartScope(4, 1), Summary: "Invented Puzzle 4", Trailers: Trailers(TypeSolution, part(1, 1e6, ""), "")})
+	mk(Commit{Type: TypeMeasure, Scope: PartScope(3, 1), Summary: "Invented Puzzle 3", Empty: true, Trailers: Trailers(TypeMeasure, part(1, 2e6, ""), "")})
+	mk(Commit{Type: TypeMeasure, Scope: PartScope(3, 1), Summary: "Invented Puzzle 3", Empty: true, Trailers: Trailers(TypeMeasure, part(1, 1e3, "fast"), "")})
+	mk(Commit{Type: TypeSolution, Scope: DayScope(3), Summary: "Invented Puzzle 3", Trailers: DayTrailers([]Part{part(1, 9e3, "fast"), part(2, 7e3, "fast")}, "")})
+	for _, c := range []struct {
+		day, part int
+		sol, want string
+	}{
+		{3, 1, "", "2ms measure(d03:p1)"},
+		{3, 2, "", "6ms perf(d03:p2)"},
+		{3, 1, "main", "2ms measure(d03:p1)"},
+		{3, 1, "fast", "9µs solution(d03)"},
+		{3, 2, "fast", "7µs solution(d03)"},
+		{4, 1, "", "1ms solution(d04:p1)"},
+		{4, 2, "", "none"},
+	} {
+		if got := last(c.day, c.part, c.sol); got != c.want {
+			t.Errorf("day %d part %d %q: %s, want %s", c.day, c.part, c.sol, got, c.want)
+		}
+	}
+	// A measure commit is not a solution commit, and it took no files.
+	if committed(3, 1) != "solution(d03)" {
+		t.Fatalf("committed: %s", committed(3, 1))
+	}
+	if files := strings.TrimSpace(git(t, dir, "show", "--name-only", "--format=", "HEAD~1")); files != "" {
+		t.Fatalf("measure took files: %s", files)
+	}
+	if v := strings.TrimSpace(git(t, dir, "log", "-1", "--skip=2", "--format=%(trailers:key=Runtime,valueonly)")); v != "2ms" {
+		t.Fatalf("git reads the measure's Runtime: %q", v)
 	}
 }

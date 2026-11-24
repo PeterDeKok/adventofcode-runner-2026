@@ -109,4 +109,29 @@ func TestCommitCommand(t *testing.T) {
 	if _, e, code := h.run("commit", "3", "-type", "fix", "-m", "x", "-yes"); code == 0 || !strings.Contains(e, "nothing changed in day 3") {
 		t.Fatalf("nothing: %d %s", code, e)
 	}
+
+	// Committed, and changed with nothing to say what it is: no type is
+	// suggested, and -type is needed, the types listed with what they are.
+	os.WriteFile(filepath.Join(repo, "d03", "main.go"), []byte("package main // changed\n"), 0o644)
+	out, e, code = h.run("commit", "3")
+	if code == 0 || !strings.Contains(e, "needs a type (-type)") || !strings.Contains(out, "no type suggested (part 1 is committed (") ||
+		!strings.Contains(out, "    measure   a part's numbers recorded after the fact") || !strings.Contains(out, "    fix       a bug fix") {
+		t.Fatalf("no type: %d\n%s\n%s", code, out, e)
+	}
+
+	// An accepted answer as a token in a file: a warning, asked like the
+	// others, naming the file and line, never the value.
+	if _, e, code := h.run("import", "3", "-p1", "918273"); code != 0 {
+		t.Fatal(e)
+	}
+	os.WriteFile(filepath.Join(repo, "d03", "main_test.go"), []byte("package main\n\n// want 918273\n"), 0o644)
+	out, e, prompts, code = h.runConfirm([]bool{false}, "commit", "3", "-type", "fix", "-m", "x")
+	if code != 0 || len(prompts) != 1 || !strings.HasPrefix(prompts[0], "⚠ ") || !strings.Contains(out, "not committed") ||
+		!strings.Contains(out, "⚠ contains_answer: d03/main_test.go:3 contains your accepted answer to day 3 part 1") || strings.Contains(out, "918273") {
+		t.Fatalf("answer in a file: %d %q\n%s\n%s", code, prompts, out, e)
+	}
+	out, e, code = h.run("commit", "3", "-type", "fix", "-m", "x", "-ack", "contains_answer,no_benchmark,code_changed", "-yes")
+	if code != 0 || !strings.Contains(out, "committed ") {
+		t.Fatalf("acknowledged: %d\n%s\n%s", code, out, e)
+	}
 }

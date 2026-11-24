@@ -44,7 +44,7 @@ func TestCommitPlanAPI(t *testing.T) {
 
 	var v commitView
 	r.api("GET", "/api/day/2/commit?part=1", nil, &v)
-	if v.Type != "solution" || len(v.Commits) != 1 || v.Commits[0].Subject() != "solution(d02:p1): Invented Puzzle 2" || len(v.Types) != 6 || v.Repo != repo {
+	if v.Type != "solution" || len(v.Commits) != 1 || v.Commits[0].Subject() != "solution(d02:p1): Invented Puzzle 2" || len(v.Types) != 7 || v.Types[6].Name != "measure" || v.Repo != repo {
 		t.Fatalf("plan: %+v", v)
 	}
 	if len(v.Choices) != 2 || v.Fingerprint == "" || !strings.Contains(codes(v), "not_accepted") {
@@ -69,6 +69,13 @@ func TestCommitPlanAPI(t *testing.T) {
 	}
 	if s := git("status", "--porcelain"); s != "?? d02/draw.go\n" {
 		t.Fatalf("left: %q", s)
+	}
+	// Part 1 committed, draw.go left: no rule says what it is, so no type
+	// is picked and nothing is planned; the dialog asks for one.
+	v = commitView{}
+	r.api("GET", "/api/day/2/commit?part=1", nil, &v)
+	if v.Type != "" || v.Suggested != "" || len(v.Commits) != 0 || len(v.Needs) != 1 || len(v.Choices) != 1 {
+		t.Fatalf("no type: %+v", v)
 	}
 }
 

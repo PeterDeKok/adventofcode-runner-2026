@@ -21,10 +21,12 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
-// Invented data only: a made-up input and answers.
+// Invented data only: a made-up input (long enough to be looked for
+// verbatim) and answers.
 const (
-	testInput  = "7,1,9\n4,4,2\n8,0,3\n6,6,5\n"
-	testAnswer = "918273"
+	testInput   = "7,1,9\n4,4,2\n8,0,3\n6,6,5\n3,9,1\n2,2,8\n"
+	testAnswer  = "918273"
+	testAnswer2 = "4455"
 )
 
 type commitEnv struct {
@@ -215,18 +217,28 @@ func TestCommitWarningsFromRuns(t *testing.T) {
 	}
 }
 
-// Your input or an accepted answer in a file to be committed is refused,
-// naming the file and what it holds, never the value.
-func TestCommitRefusesInputsAndAnswers(t *testing.T) {
+// Your input in a file to be committed is refused; an accepted answer as
+// a token is the contains_answer warning, which can be acknowledged (a
+// constant can equal it by chance). Both name the file and what it holds,
+// never the value.
+func TestCommitInputsRefusedAnswersWarned(t *testing.T) {
 	c := newCommitEnv(t)
 	os.WriteFile(filepath.Join(c.repo, "d03", "input.txt"), []byte(testInput), 0o644)
 	os.WriteFile(filepath.Join(c.repo, "d03", "main_test.go"), []byte("package main\n\n// want "+testAnswer+"\n"), 0o644)
 	os.MkdirAll(filepath.Join(c.repo, "lib"), 0o755)
 	os.WriteFile(filepath.Join(c.repo, "lib", "x.go"), []byte("package lib // "+testAnswer+"\n"), 0o644)
 	p := c.plan(t, commit.Request{Day: 3, Lib: "x"})
-	all := strings.Join(p.Refusals, "\n")
+	if len(p.Refusals) != 1 || p.Refusals[0] != "d03/input.txt:1 contains your input for day 3: inputs never go into a commit" {
+		t.Fatalf("refusals: %v", p.Refusals)
+	}
+	var warned []string
+	for _, w := range p.Warnings {
+		if w.Code == commit.WarnContainsAnswer {
+			warned = append(warned, w.Text)
+		}
+	}
+	all := strings.Join(warned, "\n")
 	for _, want := range []string{
-		"d03/input.txt:1 contains your input for day 3",
 		"d03/main_test.go:3 contains your accepted answer to day 3 part 1",
 		"lib/x.go:1 contains your accepted answer to day 3 part 1",
 	} {
@@ -234,16 +246,98 @@ func TestCommitRefusesInputsAndAnswers(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
 	}
-	if strings.Contains(all, testAnswer) || strings.Contains(all, "7,1,9") {
-		t.Fatalf("a refusal prints the secret:\n%s", all)
+	if s := all + strings.Join(p.Refusals, ""); strings.Contains(s, testAnswer) || strings.Contains(s, "7,1,9") {
+		t.Fatalf("the secret is printed:\n%s", s)
 	}
 	d, _ := c.a.PlanCommit(context.Background(), 2026, commit.Request{Day: 3, Lib: "x"})
 	if _, err := c.a.MakeCommits(context.Background(), d); err == nil {
 		t.Fatal("a refused plan was committed")
 	}
-	// Unticked, they stay out, and the rest can go.
-	p = c.plan(t, commit.Request{Day: 3, Exclude: []string{"d03/input.txt", "d03/main_test.go", "lib/x.go"}})
-	if len(p.Refusals) != 0 || !p.Ready() {
-		t.Fatalf("excluded: %v %v", p.Refusals, p.Needs)
+	// The input unticked: only warnings are left, so it can go.
+	p = c.plan(t, commit.Request{Day: 3, Lib: "x", Exclude: []string{"d03/input.txt"}})
+	if len(p.Refusals) != 0 || !p.Ready() || !strings.Contains(warningCodes(p), "contains_answer") {
+		t.Fatalf("input excluded: %v %v %s", p.Refusals, p.Needs, warningCodes(p))
+	}
+}
+
+// Part 2 of a day never committed: one solution(d03) commit with every
+// file of the day and each accepted part's trailers under its prefix. A
+// perf of part 2 then reads its Runtime-Before from P2-Runtime; a measure
+// commit records part 1 later, empty, and is read back the same way.
+func TestCommitDayThenPerfThenMeasure(t *testing.T) {
+	c := newCommitEnv(t)
+	unlock := calendar.Unlock(2026, 3)
+	if err := c.a.Inputs.Accept(c.input, 2, testAnswer2, "", unlock.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	c.a.Submissions.Append(submissions.Record{Year: 2026, Day: 3, Part: 2, Answer: testAnswer2, Outcome: submissions.Accepted, At: unlock.Add(26 * time.Hour)})
+	benchOf := func(part int, ns ...int64) {
+		b := bench.LocalResult{Schema: bench.LocalSchema, Year: 2026, Day: 3, Part: part, Input: c.input.ID, Personal: true, Code: c.hash, Verdict: runs.Correct,
+			Bench: "non-canonical", WallNS: ns, PeakRSS: 8192}
+		store.AppendJSON(filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl"), b)
+	}
+	benchOf(1, 1_000_000, 1_100_000, 1_200_000)
+	benchOf(2, 5_000_000, 5_000_000, 5_000_000)
+	os.WriteFile(filepath.Join(c.repo, "d03", "util.go"), []byte("package main\n"), 0o644)
+	c.hash = repofiles.DayHash(c.repo, 3)
+	benchOf(1, 1_000_000, 1_100_000, 1_200_000)
+	benchOf(2, 5_000_000, 5_000_000, 5_000_000)
+
+	d, err := c.a.PlanCommit(context.Background(), 2026, commit.Request{Day: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := d.Plan; p.Part != 2 || p.Type != commit.TypeSolution || len(p.Commits) != 1 || p.Commits[0].Subject() != "solution(d03): Invented Puzzle 3" || len(p.Commits[0].Files) != 2 {
+		t.Fatalf("day plan: %+v", p)
+	}
+	if _, err := c.a.MakeCommits(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	msg := gitT(t, c.repo, "log", "-1", "--format=%B")
+	for _, want := range []string{"\nP1-Runtime: 1.1ms\n", "\nP1-Wrong-Answers: 2\n", "\nP2-Runtime: 5ms\n", "\nP2-Solve-Time: 26h0m0s\n", "\nLanguage: go\n"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("missing %q in:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "\nRuntime:") || strings.Count(msg, "Language:") != 1 {
+		t.Fatalf("plain part keys in a day commit:\n%s", msg)
+	}
+	if v := strings.TrimSpace(gitT(t, c.repo, "log", "-1", "--format=%(trailers:key=P2-Runtime,valueonly)")); v != "5ms" {
+		t.Fatalf("git reads P2-Runtime: %q", v)
+	}
+
+	// Both parts committed: nothing suggests solution again, and a faster
+	// part 2 is perf against P2-Runtime.
+	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // faster\n"), 0o644)
+	c.hash = repofiles.DayHash(c.repo, 3)
+	benchOf(2, 2_000_000, 2_000_000, 2_000_000)
+	p := c.plan(t, commit.Request{Day: 3, Part: 2, Note: "a map"})
+	if p.Type != commit.TypePerf || p.Commits[0].Subject() != "perf(d03:p2): a map" || trailer(p.Commits[0], "Runtime-Before") != "5ms" || trailer(p.Commits[0], "Speedup") != "2.5" {
+		t.Fatalf("perf: %s %+v", p.Type, p.Commits)
+	}
+	if p := c.plan(t, commit.Request{Day: 3, Part: 1}); p.Type != "" || p.Suggested != "" || len(p.Commits) != 0 {
+		t.Fatalf("part 1, no rule: %s", p.Type)
+	}
+
+	// measure part 1: empty, its own trailers, read back as part 1's.
+	benchOf(1, 700_000, 700_000, 700_000)
+	d, err = c.a.PlanCommit(context.Background(), 2026, commit.Request{Day: 3, Part: 1, Type: commit.TypeMeasure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Plan.Ready() || len(d.Plan.Others) != 1 || d.Plan.Others[0].Path != "d03/main.go" {
+		t.Fatalf("measure: %+v", d.Plan)
+	}
+	if _, err := c.a.MakeCommits(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if s := gitT(t, c.repo, "status", "--porcelain"); s != " M d03/main.go\n" {
+		t.Fatalf("measure took files: %q", s)
+	}
+	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // faster still\n"), 0o644)
+	c.hash = repofiles.DayHash(c.repo, 3)
+	benchOf(1, 100_000, 100_000, 100_000)
+	if p := c.plan(t, commit.Request{Day: 3, Part: 1, Note: "x"}); p.Type != commit.TypePerf || trailer(p.Commits[0], "Runtime-Before") != "700µs" {
+		t.Fatalf("perf after measure: %s %+v", p.Type, p.Commits)
 	}
 }

@@ -66,30 +66,42 @@ func typeScope(subject string) (string, string) {
 }
 
 // Committed is the part's solution commit, newest first: "never committed"
-// means git history has no `solution(dDD:pN)` commit.
+// means git history has neither a `solution(dDD:pN)` commit nor a
+// `solution(dDD)` one (both parts at once). A measure commit is not one.
 func Committed(hist []Logged, day, part int) (Logged, bool) {
-	scope := PartScope(day, part)
+	ps, ds := PartScope(day, part), DayScope(day)
 	for _, l := range hist {
-		if t, s := typeScope(l.Subject); t == TypeSolution && s == scope {
+		if t, s := typeScope(l.Subject); t == TypeSolution && (s == ps || s == ds) {
 			return l, true
 		}
 	}
 	return Logged{}, false
 }
 
-// LastRuntime is the Runtime trailer of the part's newest commit that has
-// one, for the same solution ("" or main: no Solution trailer): perf's
-// Runtime-Before, and what "faster" is measured against.
+// LastRuntime is the newest Runtime git history holds for a part of a
+// solution ("" or main: no Solution trailer): perf's Runtime-Before, and
+// what "faster" is measured against. It is read, newest commit first, from
+// whichever comes first of: a plain `Runtime` on a commit scoped to the
+// part (`solution(d03:p1)`, fix, perf, measure), and `P1-Runtime` (for part
+// 1) on a commit scoped to the day (`solution(d03)`). A commit that has
+// neither, or another solution's, is skipped; so is a value that is not a
+// positive Go duration.
 func LastRuntime(hist []Logged, day, part int, solution string) (time.Duration, Logged, bool) {
 	if solution == "main" {
 		solution = ""
 	}
-	scope := PartScope(day, part)
+	ps, ds := PartScope(day, part), DayScope(day)
 	for _, l := range hist {
-		if _, s := typeScope(l.Subject); s != scope {
+		var key string
+		switch _, s := typeScope(l.Subject); s {
+		case ps:
+			key = KeyRuntime
+		case ds:
+			key = PartKey(part, KeyRuntime)
+		default:
 			continue
 		}
-		v, ok := l.Trailer(KeyRuntime)
+		v, ok := l.Trailer(key)
 		if !ok {
 			continue
 		}

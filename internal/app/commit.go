@@ -124,7 +124,7 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 	}
 
 	plan := commit.Build(f, r)
-	a.refuseSecrets(&plan, c.Dir, f)
+	a.scanSecrets(&plan, c.Dir, f)
 	return &Draft{Plan: plan, Repo: c.Dir, git: g, st: st}, nil
 }
 
@@ -224,10 +224,13 @@ func differs(recs []runs.Record, benches []bench.LocalResult, part int, solution
 	return ""
 }
 
-// refuseSecrets adds a refusal for every file the plan would commit that
-// holds your input or an accepted answer, verbatim, of a day it touches.
-// The refusal names the file, the line and what it found, never the value.
-func (a *App) refuseSecrets(p *commit.Plan, dir string, f commit.Facts) {
+// scanSecrets looks in every file the plan would commit for your input and
+// accepted answers of each day it touches: your input found verbatim (a
+// long one) refuses the plan; an answer, or a short input, found as a token
+// is the contains_answer warning, since that can be chance (a constant
+// equal to the answer). Either names the file, the line and what it found,
+// never the value.
+func (a *App) scanSecrets(p *commit.Plan, dir string, f commit.Facts) {
 	days := []int{p.Day}
 	var paths []string
 	for _, c := range p.Commits {
@@ -260,7 +263,12 @@ func (a *App) refuseSecrets(p *commit.Plan, dir string, f commit.Facts) {
 		}
 	}
 	for _, found := range commit.Scan(dir, paths, secrets) {
-		p.Refusals = append(p.Refusals, found.String()+": inputs and answers never go into a commit")
+		if found.Verbatim {
+			p.Refusals = append(p.Refusals, found.String()+": inputs never go into a commit")
+			continue
+		}
+		p.Warnings = append(p.Warnings, commit.Warning{Code: commit.WarnContainsAnswer,
+			Text: found.String() + " (as a whole token; commit anyway only if it equals it by chance)"})
 	}
 }
 

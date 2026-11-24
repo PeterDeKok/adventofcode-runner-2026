@@ -56,10 +56,11 @@ func TestSuggestion(t *testing.T) {
 	if typ, why := Suggest(f, 3, 1, nil); typ != TypePerf || why != "faster than the last committed Runtime (3.2µs → 1µs)" {
 		t.Fatalf("faster: %s %s", typ, why)
 	}
-	p.Runtime.NS = 3200 // as fast, not faster
+	// No fallback: as fast is not faster, and nothing else says what it is.
+	p.Runtime.NS = 3200
 	f.Parts[1] = p
-	if typ, _ := Suggest(f, 3, 1, nil); typ != TypeFix {
-		t.Fatalf("not faster: %s", typ)
+	if typ, why := Suggest(f, 3, 1, nil); typ != "" || why != "part 1 is committed (abc1234) and nothing tells what this change is" {
+		t.Fatalf("not faster: %q %s", typ, why)
 	}
 	if typ, _ := Suggest(committed(facts("lib/grid.go", "d03/main.go", "d05/main.go")), 3, 1, nil); typ != TypeRefactor {
 		t.Fatalf("shared and other days: %s", typ)
@@ -67,33 +68,63 @@ func TestSuggestion(t *testing.T) {
 	if typ, _ := Suggest(committed(facts("lib/grid.go")), 3, 1, nil); typ != TypeLib {
 		t.Fatalf("shared only: %s", typ)
 	}
-	if typ, _ := Suggest(committed(facts("lib/grid.go", "d03/main.go")), 3, 1, nil); typ != TypeFix {
+	if typ, _ := Suggest(committed(facts("lib/grid.go", "d03/main.go")), 3, 1, nil); typ != "" {
 		t.Fatalf("shared and the day: %s", typ)
+	}
+	// A part committed in a day commit (both parts at once) is committed:
+	// solution is never suggested for it, whatever else holds.
+	f = facts("lib/grid.go")
+	f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234"}
+	if typ, _ := Suggest(f, 3, 1, nil); typ != TypeLib {
+		t.Fatalf("committed part, shared only: %s", typ)
 	}
 }
 
-// lib first, then part 1, then part 2: committing part 2 of a day whose
-// part 1 was never committed makes both, back to back, the second without
-// files of its own (they are in the first).
-func TestOrderLibPart1Part2(t *testing.T) {
+// Nothing suggested: no type is picked, no commit planned, and the plan
+// asks for one; picking one plans it.
+func TestNoTypeNoPlan(t *testing.T) {
+	f := facts("d03/main.go")
+	f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234"}
+	p := Build(f, Request{Day: 3, Part: 1})
+	if p.Type != "" || p.Suggested != "" || len(p.Commits) != 0 || p.Ready() || len(p.Needs) != 1 || !strings.Contains(p.Needs[0], "a type (-type)") {
+		t.Fatalf("no type: %+v", p)
+	}
+	if len(p.Choices) != 1 || p.Choices[0].Path != "d03/main.go" {
+		t.Fatalf("the files are still offered: %+v", p.Choices)
+	}
+	if p = Build(f, Request{Day: 3, Part: 1, Type: TypeFix, Note: "off by one"}); !p.Ready() || subjects(p) != "fix(d03:p1): off by one" {
+		t.Fatalf("picked: %s %v", subjects(p), p.Needs)
+	}
+}
+
+// lib first, then the part. Part 2 of a day whose parts were never
+// committed is one commit for the whole day, `solution(d03)`, with all the
+// day's files and each part's trailers under its prefix.
+func TestOrderLibThenDay(t *testing.T) {
 	f := facts("lib/grid.go", "d03/main.go", "d04/main.go", "go.mod")
 	p := Build(f, Request{Day: 3, Part: 2, Lib: "grid: N", Note: "a note"})
-	if got := subjects(p); got != "lib: grid: N | solution(d03:p1): Invented Puzzle 3 | solution(d03:p2): Invented Puzzle 3" {
+	if got := subjects(p); got != "lib: grid: N | solution(d03): Invented Puzzle 3" {
 		t.Fatalf("order: %s", got)
 	}
 	c := p.Commits
-	if len(c[0].Files) != 1 || c[0].Files[0].Path != "lib/grid.go" || len(c[1].Files) != 1 || c[1].Files[0].Path != "d03/main.go" || !c[2].Empty {
+	if len(c[0].Files) != 1 || c[0].Files[0].Path != "lib/grid.go" || len(c[1].Files) != 1 || c[1].Files[0].Path != "d03/main.go" || c[1].Empty || c[1].Part != 0 {
 		t.Fatalf("files: %+v", c)
 	}
-	// The note is the body of the part asked for.
-	if c[1].Body != "" || c[2].Body != "a note" {
-		t.Fatalf("bodies: %q %q", c[1].Body, c[2].Body)
+	if c[1].Body != "a note" {
+		t.Fatalf("body: %q", c[1].Body)
+	}
+	if got := strings.Join(keys(c[1].Trailers), " "); got != "Runner" {
+		t.Fatalf("nothing measured, so no part trailers: %s", got)
 	}
 	if !p.Ready() {
 		t.Fatalf("needs %v refusals %v", p.Needs, p.Refusals)
 	}
 	if len(p.Others) != 2 || p.Others[0].Why != "day 4" || p.Others[1].Why != "repo" {
 		t.Fatalf("others: %+v", p.Others)
+	}
+	// Part 1 asked: part 1 alone, even with part 2 accepted.
+	if got := subjects(Build(f, Request{Day: 3, Part: 1, Lib: "grid: N"})); got != "lib: grid: N | solution(d03:p1): Invented Puzzle 3" {
+		t.Fatalf("part 1: %s", got)
 	}
 
 	// Part 1 committed: part 2 alone. Shared code without a lib summary
@@ -155,18 +186,57 @@ func TestWarnings(t *testing.T) {
 	if p = Build(f, Request{Day: 3, Part: 1, Type: TypeDraw, Note: "x"}); len(p.Warnings) != 0 {
 		t.Fatalf("draw: %+v", p.Warnings)
 	}
-	if p = Build(f, Request{Day: 3, Part: 1, Type: TypeSolution}); codes(p.Warnings) != "already_committed,no_benchmark" {
-		t.Fatalf("solution again: %s", codes(p.Warnings))
+	if p = Build(f, Request{Day: 3, Part: 1, Type: TypeSolution}); codes(p.Warnings) != "already_committed,no_benchmark" ||
+		p.Warnings[0].Text != "part 1 already has a solution commit (abc): this is probably a fix, perf, refactor, draw or measure" {
+		t.Fatalf("solution again: %+v", p.Warnings)
 	}
-	// Back to back: each part's warnings, named by part.
+	// One commit for the day: each part's warnings, named by part; a part
+	// not accepted has no trailers, so no Runtime to miss.
 	f.Parts[1] = Part{Part: 1, Accepted: true, Runtime: &Runtime{NS: 5, Method: MethodBenchmark}}
-	f.Parts[2] = Part{Part: 2, Accepted: false, Runtime: &Runtime{NS: 5, Method: MethodBenchmark}}
+	f.Parts[2] = Part{Part: 2, Accepted: false}
 	p = Build(f, Request{Day: 3, Part: 2})
-	if len(p.Warnings) != 1 || p.Warnings[0].Text != "part 2: part 2 is not accepted yet" {
-		t.Fatalf("back to back: %+v", p.Warnings)
+	if len(p.Warnings) != 1 || p.Warnings[0].Text != "part 2 is not accepted yet" || p.NoBenchmark {
+		t.Fatalf("day commit: %+v", p.Warnings)
 	}
-	if got := p.Unacknowledged([]string{WarnNotAccepted}); len(got) != 0 {
+	f.Parts[2] = Part{Part: 2, Accepted: true, Differs: "#4 1, #5 2"}
+	p = Build(f, Request{Day: 3, Part: 2})
+	if codes(p.Warnings) != "no_benchmark,nondeterministic" || p.Warnings[1].Text != "part 2: this code gave different answers on your input (#4 1, #5 2)" || p.Bench != "aoc bench 3 -p 2" {
+		t.Fatalf("day commit, part 2 accepted: %+v %q", p.Warnings, p.Bench)
+	}
+	if got := p.Unacknowledged([]string{WarnNoBenchmark, WarnNondeterministic}); len(got) != 0 {
 		t.Fatalf("acknowledged: %+v", got)
+	}
+}
+
+// measure: an empty commit of one part's numbers, the title as subject,
+// no files (every change is listed as not included, nothing staged is in
+// the way), never suggested.
+func TestMeasure(t *testing.T) {
+	f := facts("lib/grid.go", "d03/main.go", "go.mod")
+	f.Changes[1].Staged = true
+	f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234", Runtime: &Runtime{NS: 2_500_000, Method: MethodBenchmark, Samples: 10, Gate: GateNon}, Official: dur(3 * 3600e9), Wrong: 1}
+	p := Build(f, Request{Day: 3, Part: 1, Type: TypeMeasure, Solution: "fast", Note: "recorded late"})
+	if p.Suggested == TypeMeasure || !p.Ready() || subjects(p) != "measure(d03:p1): Invented Puzzle 3" {
+		t.Fatalf("measure: %s %v %v", subjects(p), p.Needs, p.Refusals)
+	}
+	c := p.Commits[0]
+	if !c.Empty || len(c.Files) != 0 || c.Body != "recorded late" || len(p.Choices) != 0 {
+		t.Fatalf("measure commit: %+v", c)
+	}
+	if got := strings.Join(keys(c.Trailers), " "); got != "Runtime Runtime-Method Runtime-Samples Runtime-Gate Solve-Time Wrong-Answers Solution" {
+		t.Fatalf("measure trailers: %s", got)
+	}
+	var others []string
+	for _, o := range p.Others {
+		others = append(others, o.Path+" "+o.Why)
+	}
+	if strings.Join(others, ",") != "d03/main.go day 3,go.mod repo,lib/grid.go shared" {
+		t.Fatalf("others: %v", others)
+	}
+	// Nothing to record: it needs something.
+	f.Parts[2] = Part{Part: 2, Accepted: true}
+	if p = Build(f, Request{Day: 3, Part: 2, Type: TypeMeasure}); p.Ready() || !strings.Contains(strings.Join(p.Needs, ";"), "something to record") {
+		t.Fatalf("nothing to record: %v", p.Needs)
 	}
 }
 
@@ -203,6 +273,10 @@ func TestScan(t *testing.T) {
 	} {
 		var got []string
 		for _, f := range ScanContent("f", []byte(c.content), all) {
+			// Only a long input found as it is refuses; tokens warn.
+			if f.Verbatim != (f.Kind == input.Kind) {
+				t.Errorf("%s: %s verbatim %v", c.name, f.Kind, f.Verbatim)
+			}
 			got = append(got, f.String())
 		}
 		if strings.Join(got, ";") != c.want {

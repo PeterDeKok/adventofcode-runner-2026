@@ -3,7 +3,7 @@ import { quote } from "./format";
 
 /** The dialog's choices, which the plan is asked for and the command repeats. */
 export interface CommitChoice {
-  type: string; // "" takes the suggestion
+  type: string; // "" takes the suggestion, if there is one
   note: string; // the summary, or a solution commit's body
   lib: string; // the lib commit's summary, when shared code goes first
   exclude: string[]; // unticked paths
@@ -18,7 +18,7 @@ export function canCommit(view: { locked: boolean; code: boolean } | null | unde
 
 /** What the note field is for, given the type. */
 export function noteLabel(type: string): string {
-  if (type === "solution") return "body (optional; the subject is the puzzle's title)";
+  if (type === "solution" || type === "measure") return "body (optional; the subject is the puzzle's title)";
   if (type === "lib") return "summary of the lib commit";
   return "summary";
 }
@@ -61,6 +61,7 @@ export function commitStep(plan: CommitPlan | null, acked: string | null, benchi
 export function commitButton(plan: CommitPlan | null, acked: string | null, benching: boolean): { label: string; ack: boolean } {
   const step = commitStep(plan, acked, benching);
   if (step === "ack") return { label: "⚠ commit anyway", ack: true };
+  if (plan && !plan.type) return { label: "[pick a type]", ack: false };
   const n = plan?.commits.length ?? 0;
   return { label: n > 1 ? `[commit ${n}]` : "[commit]", ack: false };
 }
@@ -81,8 +82,19 @@ export function commitLine(plan: CommitPlan, c: CommitChoice): string {
   return args.join(" ");
 }
 
-/** Keys 1..6 pick a type, in the order the plan offers them. */
+/** Keys 1..7 pick a type, in the order the plan offers them. */
 export function typeForKey(plan: CommitPlan | null, key: string): string | null {
   const i = Number(key) - 1;
   return plan && /^[1-9]$/.test(key) && i < plan.types.length ? plan.types[i].name : null;
+}
+
+/** The type legend's note: the suggestion and why, or why there is none (nothing is preselected then). */
+export function suggestion(plan: CommitPlan): string {
+  return plan.suggested ? `suggested: ${plan.suggested}, ${plan.why}` : `nothing suggested: ${plan.why}`;
+}
+
+/** What a commit without files says instead of its file list. */
+export function filesNote(c: PlannedCommit): string {
+  if (!c.empty) return c.files.map((f) => `${statusLetter[f.status]} ${f.path}`).join("\n");
+  return c.type === "measure" ? "(no files: it only records the part's numbers)" : "(no files)";
 }

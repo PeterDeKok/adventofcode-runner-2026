@@ -18,13 +18,13 @@ func init() {
 	register(&Command{
 		Name:    "commit",
 		Summary: "commit a part's code in the year's repo: a conventional subject (solution: the puzzle's title) and git trailers (runtime, solve times)",
-		Usage:   "[-year Y] [-p 1|2] [-type solution|fix|perf|draw|refactor|lib] [-s NAME] [-m SUMMARY] [-lib SUMMARY] DAY",
+		Usage:   "[-year Y] [-p 1|2] [-type solution|fix|perf|draw|refactor|lib|measure] [-s NAME] [-m SUMMARY] [-lib SUMMARY] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the newest accepted part, else 1)")
 			fs.IntVar(part, "p", 0, "short for -part")
-			typ := fs.String("type", "", "solution, fix, perf, draw, refactor or lib (default: suggested from what changed)")
-			msg := fs.String("m", "", "the summary (fix, perf, draw, refactor, lib), or a body for a solution commit")
+			typ := fs.String("type", "", "solution, fix, perf, draw, refactor, lib or measure (default: suggested from what changed; needed when nothing suggests one)")
+			msg := fs.String("m", "", "the summary (fix, perf, draw, refactor, lib), or a body for a solution or measure commit")
 			lib := fs.String("lib", "", "the summary of the lib commit that goes first when shared code changed")
 			sol := fs.String("solution", "", "the solution whose runtime the trailers carry (default main)")
 			fs.StringVar(sol, "s", "", "short for -solution")
@@ -121,8 +121,21 @@ var statusLetter = map[string]string{"added": "A", "modified": "M", "deleted": "
 // commits in order with their files and trailers, what stays out, the
 // warnings, and what stops it.
 func printPlan(c *Ctx, repo string, p commit.Plan) {
+	if p.Type == "" {
+		c.Printf("day %d part %d · no type suggested (%s): pick one with -type\n", p.Day, p.Part, p.Why)
+		for _, t := range commit.Types {
+			c.Printf("    %-9s %s\n", t.Name, t.Use)
+		}
+		for _, n := range p.Needs {
+			c.Printf("✗ needs %s\n", n)
+		}
+		return
+	}
 	why := "suggested: " + p.Why
-	if p.Type != p.Suggested {
+	switch {
+	case p.Suggested == "":
+		why = "nothing suggested: " + p.Why
+	case p.Type != p.Suggested:
 		why = fmt.Sprintf("suggested was %s: %s", p.Suggested, p.Why)
 	}
 	c.Printf("day %d part %d · %s (%s)\n%s · plan %s\n", p.Day, p.Part, p.Type, why, repo, p.Fingerprint)
@@ -141,7 +154,7 @@ func printPlan(c *Ctx, repo string, p commit.Plan) {
 			c.Printf("    %s %s\n", statusLetter[f.Status], f.Path)
 		}
 		if cm.Empty {
-			c.Printf("    (no files: a commit that records the part)\n")
+			c.Printf("    (no files: a commit that only records)\n")
 		}
 		for _, t := range cm.Trailers {
 			c.Printf("    %s: %s\n", t.Key, t.Value)

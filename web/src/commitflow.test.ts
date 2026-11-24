@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommitPlan } from "./api";
-import { canCommit, commitAckKey, commitButton, commitLine, commitStep, noteLabel, subject, toggle, typeForKey, wantsLib } from "./commitflow";
+import { canCommit, commitAckKey, commitButton, commitLine, commitStep, filesNote, noteLabel, subject, suggestion, toggle, typeForKey, wantsLib } from "./commitflow";
 import { handleKey } from "./keys";
 
 function plan(p: Partial<CommitPlan>): CommitPlan {
@@ -9,7 +9,7 @@ function plan(p: Partial<CommitPlan>): CommitPlan {
     choices: [{ path: "d03/main.go", status: "modified" }],
     commits: [{ type: "solution", scope: "d03:p1", part: 1, summary: "Invented Puzzle 3", files: [{ path: "d03/main.go", status: "modified" }] }],
     others: [], warnings: [], refusals: [], needs: [], fingerprint: "0123456789ab", repo: "/r",
-    types: [{ name: "solution", use: "" }, { name: "fix", use: "" }, { name: "perf", use: "" }, { name: "draw", use: "" }, { name: "refactor", use: "" }, { name: "lib", use: "" }],
+    types: [{ name: "solution", use: "" }, { name: "fix", use: "" }, { name: "perf", use: "" }, { name: "draw", use: "" }, { name: "refactor", use: "" }, { name: "lib", use: "" }, { name: "measure", use: "" }],
     ...p,
   };
 }
@@ -42,6 +42,19 @@ describe("commit presses", () => {
     expect(commitStep({ ...warned, fingerprint: "ffffffffffff" }, acked, false)).toBe("ack");
     expect(commitStep({ ...warned, warnings: [...warned.warnings, { code: "nondeterministic", text: "x" }] }, acked, false)).toBe("ack");
   });
+  it("acknowledge an answer found in a file like any warning", () => {
+    const found = plan({ warnings: [{ code: "contains_answer", text: "d03/main_test.go:3 contains your accepted answer to day 3 part 1" }] });
+    expect(commitStep(found, null, false)).toBe("ack");
+    expect(commitStep(found, commitAckKey(found), false)).toBe("commit");
+    expect(commitLine(found, { type: "", note: "", lib: "", exclude: [] })).toContain("-ack contains_answer ");
+  });
+  it("wait for a type when nothing is suggested", () => {
+    const none = plan({ type: "", suggested: "", why: "part 1 is committed (abc1234) and nothing tells what this change is", commits: [], needs: ["a type (-type): nothing suggests one"] });
+    expect(commitStep(none, null, false)).toBe("blocked");
+    expect(commitButton(none, null, false)).toEqual({ label: "[pick a type]", ack: false });
+    expect(suggestion(none)).toBe("nothing suggested: part 1 is committed (abc1234) and nothing tells what this change is");
+    expect(suggestion(plan({}))).toBe("suggested: solution, part 1 has no solution commit yet");
+  });
   it("are blocked by refusals, missing summaries, no plan, or a benchmark running", () => {
     expect(commitStep(plan({ refusals: ["d03/input.txt:1 contains your input for day 3"] }), null, false)).toBe("blocked");
     expect(commitStep(plan({ needs: ["a summary (-m)"] }), null, false)).toBe("blocked");
@@ -63,6 +76,7 @@ describe("dialog bits", () => {
   it("labels the note by type", () => {
     expect(noteLabel("solution")).toMatch(/^body/);
     expect(noteLabel("perf")).toBe("summary");
+    expect(noteLabel("measure")).toMatch(/^body/);
   });
   it("asks for a lib summary only when a lib commit goes before another", () => {
     const lib = { type: "lib", summary: "", files: [{ path: "lib/x.go", status: "modified" as const }] };
@@ -77,12 +91,19 @@ describe("dialog bits", () => {
   });
   it("numbers the types", () => {
     expect(typeForKey(plan({}), "3")).toBe("perf");
-    expect(typeForKey(plan({}), "7")).toBeNull();
+    expect(typeForKey(plan({}), "7")).toBe("measure");
+    expect(typeForKey(plan({}), "8")).toBeNull();
     expect(typeForKey(plan({}), "b")).toBeNull();
     expect(typeForKey(null, "1")).toBeNull();
   });
   it("writes subjects as git will", () => {
     expect(subject(plan({}).commits[0])).toBe("solution(d03:p1): Invented Puzzle 3");
     expect(subject({ type: "lib", summary: "grid: N", files: [] })).toBe("lib: grid: N");
+    expect(subject({ type: "solution", scope: "d03", summary: "Invented Puzzle 3", files: [] })).toBe("solution(d03): Invented Puzzle 3");
+  });
+  it("lists a commit's files, or says it has none", () => {
+    expect(filesNote(plan({}).commits[0])).toBe("M d03/main.go");
+    expect(filesNote({ type: "measure", scope: "d03:p1", summary: "x", files: [], empty: true })).toBe("(no files: it only records the part's numbers)");
+    expect(filesNote({ type: "solution", scope: "d03:p1", summary: "x", files: [], empty: true })).toBe("(no files)");
   });
 });

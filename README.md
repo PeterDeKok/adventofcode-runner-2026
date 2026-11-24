@@ -711,15 +711,16 @@ and the day shows the history under its runs.
 aoc commit 3                    # the newest accepted part; the type is suggested
 aoc commit 3 -p 2 -type perf -m "a map instead of a slice"
 aoc commit 3 -lib "grid: neighbours with diagonals"   # when shared code changed too
+aoc commit 3 -p 1 -type measure # record part 1's numbers after the fact, no files
 ```
 
 `aoc commit DAY [-p 1|2] [-type T] [-s NAME] [-m SUMMARY] [-lib SUMMARY]`
-makes one commit per part in the year's repo, with a plain `git commit`
+makes one commit per part (or one for both, below) in the year's repo, with a plain `git commit`
 on your machine: your git config applies (signing, hooks), and nothing is
 ever pushed. It shows the plan first and asks (warnings: once more, as
 for submit). On the dashboard, `C` opens the same plan as a dialog for the
-selected day, part and solution: pick the type (`1`-`6`, each explained in
-a line), write the summary, untick files, read the messages and trailers
+selected day, part and solution: pick the type (`1`-`7`, each explained in
+a line; none is picked when nothing is suggested), write the summary, untick files, read the messages and trailers
 as they will be written, then `enter` (warnings: once more). It commits
 with `aoc commit … -plan FP -yes`, so a plan that changed in between is
 refused rather than made.
@@ -727,46 +728,64 @@ refused rather than made.
 | Type | For | Subject | Trailers |
 | --- | --- | --- | --- |
 | `solution(d03:p1)` | a newly solved part | the puzzle's title: `solution(d03:p1): <title>` | all |
+| `solution(d03)` | both parts at once, neither committed before | the puzzle's title | all, each part's under `P1-`/`P2-` |
 | `fix(d03:p1)` | a bug fix | your summary (`-m`) | the runtime set |
 | `perf(d03:p1)` | a runtime improvement | your summary | the runtime set, `Runtime-Before`, `Speedup` |
 | `draw(d03:p1)` | a visualisation | your summary | none |
 | `refactor(d03,d05)` | solutions adapted after a shared-code change | your summary; every changed day | none |
 | `lib` | shared code (`[shared] paths`) | your summary (`-lib`, or `-m` with `-type lib`) | none |
+| `measure(d03:p1)` | a part's numbers recorded after the fact; an empty commit, no files | the puzzle's title | the part's own (runtime set, solve times, wrong answers, `Solution`) |
 
 The title is the only puzzle text that goes into a commit. `-m` is a
-solution commit's body, and the summary of every other type.
+solution or measure commit's body, and the summary of every other type.
+`measure` is for numbers you did not commit when you could (part 1, say,
+when you started part 2 before committing it): it records the part as it
+measures now without rewriting history, takes no files (every change is
+listed as not included) and is never suggested.
 
-- **Suggested type** (pick another with `-type`): `solution` while the part
-  has no `solution(dDD:pN)` commit in git history; `perf` when its Runtime
-  is below the part's last committed one; `refactor` when shared code
-  changed together with other days; `lib` when only shared code changed;
-  else `fix`.
+- **Suggested type** (pick another with `-type`), the first rule that
+  holds: `solution` while the part has no solution commit in git history
+  (`solution(dDD:pN)` or `solution(dDD)`; a part that has one is never
+  suggested `solution`); `perf` when its Runtime is below the part's last
+  committed one; `refactor` when shared code changed together with other
+  days; `lib` when only shared code changed (and whatever the type, changed
+  shared code goes first in a `lib` commit). Otherwise nothing is
+  suggested: the dialog picks no type, and the CLI needs `-type`, listing
+  the types with what each is for.
 - **Which files:** the day's directory and its solutions' directories.
   Changes under `[shared] paths` go into a `lib` commit made first. Other
   days' changes and repo-level files (`go.mod`, the README) are listed as
   not included, never committed (except by `refactor`, which takes every
   changed day). `-exclude PATH,…` (the dialog's ticks) leaves files out.
-- **Order:** `lib`, then part 1, then part 2. Committing part 2 of a day
-  whose part 1 has no solution commit makes both, back to back, confirmed
-  once; part 2's then has no files of its own (they went into part 1's).
+- **Order:** `lib` first, then the part. Committing part 2 of a day whose
+  parts were never committed makes one commit for the day,
+  `solution(d03): <title>`, with all the day's files (they cannot be split
+  by part) and each part's trailers under its prefix ([below](#trailers)):
+  only an accepted part's, so part 2 not accepted yet means no `P2-`
+  trailers (and the `not_accepted` warning). Part 1 asked is part 1 alone.
 - **Warnings** (one more confirmation, `-ack CODES`): `not_accepted`,
   `code_changed` (no run of this code printed the accepted answer),
   `no_benchmark` (Runtime falls back to the fastest run), `nondeterministic`
   (this code gave different answers), `already_committed` (a second
-  `solution` commit for a part).
+  `solution` commit for a part: `part 1 already has a solution commit
+  (abc1234): this is probably a fix, perf, refactor, draw or measure`),
+  `contains_answer` (below).
 - **No benchmark of this code:** `no benchmark of this code: run `aoc bench
   3 -p 1` first for a real Runtime, or commit with the fastest run`. aoc
   never benchmarks by itself; the dialog's `[benchmark first] b` runs the
   normal benchmark, waits (nothing can be committed meanwhile) and
   refreshes the trailers.
-- **Refused, with no override:** a file to be committed holds your input or
-  one of your accepted answers (the day's, and each day a refactor
-  touches), verbatim: `d03/main_test.go:12 contains your accepted answer to
-  day 3 part 1`. The value is never printed. An answer counts as a whole
-  token (not inside `51234` or `x1234`), and only from 4 characters on, so a
-  short answer like `42` is never looked for. An input counts verbatim
-  (line endings and surrounding whitespace aside); a single-line input under
-  32 characters as a token, like an answer.
+- **Inputs and answers in a file:** every file to be committed is searched
+  for your input and accepted answers (the day's, and each day a refactor
+  touches); what is found names the file, the line and the kind, never the
+  value. Your input found verbatim (32 characters and up; line endings and
+  surrounding whitespace aside) is **refused, with no override**: `d03/input.txt:1
+  contains your input for day 3`; that cannot be chance. An accepted
+  answer, or a short input (under 32 characters), found as a whole token
+  (not inside `51234` or `x1234`, and only from 4 characters on, so a `42`
+  is never looked for) is the `contains_answer` **warning**: `d03/main_test.go:12
+  contains your accepted answer to day 3 part 1`, acknowledged like the
+  others, because a constant can equal an answer by chance.
 - **Also refused:** a merge, rebase, cherry-pick or revert in progress,
   unresolved conflicts, and changes you staged that are not part of the
   commit (say which). aoc stages only its files and commits them with
@@ -781,21 +800,41 @@ interpret-trailers --parse` and `git log --format='%(trailers:key=Runtime,valueo
 read them. Values are machine-readable, never prose, and a trailer is
 there only when its data exists. Inputs, answers and puzzle text never are.
 
+A commit about one part (`solution(d03:p1)`, fix, perf, measure) uses the
+keys below as they are. A commit about the whole day (`solution(d03)`)
+prefixes each part's own keys with the part, `P1-` then `P2-`:
+`P1-Runtime`, `P1-Runtime-Method`, `P1-Runtime-Samples`, `P1-Runtime-Gate`,
+`P1-Runtime-Executor`, `P1-Peak-Memory`, `P1-Solve-Time`,
+`P1-Solve-Time-Mine`, `P1-Wrong-Answers`, the same with `P2-`, then
+`Language`, `Solution` and `Runner` once, unprefixed:
+
+```
+solution(d03): <title>
+
+P1-Runtime: 1.1ms
+P1-Runtime-Method: benchmark-median
+…
+P2-Runtime: 5ms
+…
+Language: go
+Runner: aoc 61984d0
+```
+
 | Trailer | Value | Types |
 | --- | --- | --- |
-| `Runtime` | Go duration, exact (`1.320412ms`): the benchmark median of exactly this code (bench code hash = the day's code hash), else its fastest correct `speed` run on your input | solution, fix, perf |
+| `Runtime` | Go duration, exact (`1.320412ms`): the benchmark median of exactly this code (bench code hash = the day's code hash), else its fastest correct `speed` run on your input | solution, fix, perf, measure |
 | `Runtime-Method` | `benchmark-median` \| `fastest-run` | with Runtime |
 | `Runtime-Samples` | integer: the benchmark's measured runs | benchmark only |
 | `Runtime-Gate` | `canonical` \| `non-canonical` | benchmark only |
 | `Runtime-Executor` | `vm-dev` \| `native` \| `vm` (the run's executor) | fastest-run only |
 | `Peak-Memory` | integer, bytes | with Runtime |
-| `Runtime-Before` | Go duration: the `Runtime` of the part's newest commit that has one (same solution), from git history | perf |
+| `Runtime-Before` | Go duration: the part's newest Runtime in git history (same solution), from whichever commit comes first: `Runtime` on one scoped to the part (solution, fix, perf, measure), or `P1-`/`P2-Runtime` on a `solution(d03)` | perf |
 | `Speedup` | decimal, Runtime-Before / Runtime, at most two decimals (`3.2`) | perf |
-| `Solve-Time` | Go duration to the second, unlock to star (the real value, never `>24h`) | solution |
-| `Solve-Time-Mine` | Go duration to the second, your start to star | solution |
-| `Wrong-Answers` | integer, only when above 0 | solution |
+| `Solve-Time` | Go duration to the second, unlock to star (the real value, never `>24h`) | solution, measure |
+| `Solve-Time-Mine` | Go duration to the second, your start to star | solution, measure |
+| `Wrong-Answers` | integer, only when above 0 | solution, measure |
 | `Language` | the solution's executor (`go`, `node`) | solution |
-| `Solution` | the solution's name, only when not `main` | with Runtime |
+| `Solution` | the solution's name, only when not `main` | with Runtime, measure |
 | `Runner` | `aoc <version>` (`aoc 61984d0`) | solution |
 
 Read back with Go: `time.ParseDuration` for durations, `strconv.Atoi` for

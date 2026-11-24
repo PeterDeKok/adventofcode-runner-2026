@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, CommitPlan, DayView } from "./api";
-import { commitAckKey, commitButton, commitLine, commitStep, emptyChoice, noteLabel, statusLetter, subject, toggle, typeForKey, wantsLib, type CommitChoice } from "./commitflow";
+import { commitAckKey, commitButton, commitLine, commitStep, emptyChoice, filesNote, noteLabel, statusLetter, subject, suggestion, toggle, typeForKey, wantsLib, type CommitChoice } from "./commitflow";
 
 /**
  * The commit dialog (C): the plan `aoc commit` would make for the day and
@@ -89,7 +89,7 @@ export function CommitDialog(props: {
         {plan && (
           <>
             <fieldset className="commit-types">
-              <legend className="field-label">type <span className="muted">(suggested: {plan.suggested}, {plan.why})</span></legend>
+              <legend className="field-label">type <span className="muted">({suggestion(plan)})</span></legend>
               {plan.types.map((t, i) => (
                 <label key={t.name} className={t.name === type ? "picked" : undefined}>
                   <input type="radio" name="commit-type" checked={t.name === type} onChange={() => setChoice((c) => ({ ...c, type: t.name }))} />
@@ -122,7 +122,7 @@ export function CommitDialog(props: {
                 <span className="commit-subject">{subject(c)}</span>{"\n"}
                 {c.body ? `\n${c.body}\n` : ""}
                 {c.trailers && c.trailers.length > 0 ? "\n" + c.trailers.map((t) => `${t.key}: ${t.value}`).join("\n") + "\n" : ""}
-                <span className="muted">{c.empty ? "\n(no files: the code went into the commit before)" : "\n" + c.files.map((f) => `${statusLetter[f.status]} ${f.path}`).join("\n")}</span>
+                <span className="muted">{"\n" + filesNote(c)}</span>
               </pre>
             ))}
             {plan.others.length > 0 && (

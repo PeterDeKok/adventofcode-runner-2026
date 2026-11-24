@@ -1,14 +1,16 @@
-// Package commit is `aoc commit`: one commit per part of a day in the
-// year's solutions repo, with a conventional subject (`solution(d03:p1):
-// <the puzzle's title>`) and git trailers that later tooling can read back
-// with `git interpret-trailers --parse`: the runtime and how it was
-// measured, the solve times, the wrong answers, what ran it.
+// Package commit is `aoc commit`: a commit per part of a day (or one for
+// both parts, `solution(d03)`) in the year's solutions repo, with a
+// conventional subject (`solution(d03:p1): <the puzzle's title>`) and git
+// trailers that later tooling can read back with `git interpret-trailers
+// --parse`: the runtime and how it was measured, the solve times, the
+// wrong answers, what ran it.
 //
 // aoc only proposes and runs a plain `git commit` in the repo: the user's own
 // git config (signing, hooks) applies, nothing is pushed, and git history is
 // the source of truth for what was committed before (a part's solution
 // commit, its last Runtime). Puzzle text never enters a commit, except the
-// title; inputs and answers never do: a file that contains one is refused.
+// title; inputs and answers never do: a file that holds your input is
+// refused, one that holds an answer-like token is a warning.
 package commit
 
 import (
@@ -27,6 +29,7 @@ const (
 	TypeRefactor = "refactor" // solutions adapted after a shared-code change
 	TypePerf     = "perf"     // a runtime improvement
 	TypeDraw     = "draw"     // a visualisation added or changed
+	TypeMeasure  = "measure"  // a part's numbers, recorded after the fact: no files
 )
 
 // TypeInfo is a type and what it is for, in one line: the dialog and
@@ -44,6 +47,7 @@ var Types = []TypeInfo{
 	{TypeDraw, "a visualisation added or changed: you write the summary"},
 	{TypeRefactor, "solutions adapted after a shared-code change: every changed day, one commit"},
 	{TypeLib, "shared code alone: always its own commit, before the commit that needs it"},
+	{TypeMeasure, "a part's numbers recorded after the fact: an empty commit with that part's trailers, no files"},
 }
 
 // KnownType reports whether t is one of Types.
@@ -58,10 +62,14 @@ func KnownType(t string) bool {
 
 // partScoped types are about one part of one day.
 func partScoped(t string) bool {
-	return t == TypeSolution || t == TypeFix || t == TypePerf || t == TypeDraw
+	return t == TypeSolution || t == TypeFix || t == TypePerf || t == TypeDraw || t == TypeMeasure
 }
 
-// Trailer keys. Values are machine-readable, never prose: durations in Go's
+// Trailer keys. A commit about one part (scope `d03:p1`) uses them as they
+// are; a commit about a whole day (`solution(d03)`, both parts at once)
+// prefixes each part's own keys with the part (PartKey: `P1-Runtime`,
+// `P2-Solve-Time`) and keeps the part-independent ones (Language,
+// Solution, Runner) plain, once. Values are machine-readable, never prose: durations in Go's
 // syntax (time.ParseDuration reads them back exactly), counts and bytes as
 // integers, and fixed words.
 const (
@@ -105,15 +113,14 @@ type File struct {
 // Commit is one commit of a plan, as it will be made.
 type Commit struct {
 	Type     string    `json:"type"`
-	Scope    string    `json:"scope,omitempty"` // d03:p1, d03,d05; none for lib
-	Part     int       `json:"part,omitempty"`  // part-scoped types
+	Scope    string    `json:"scope,omitempty"` // d03:p1, d03 (both parts), d03,d05; none for lib
+	Part     int       `json:"part,omitempty"`  // part-scoped commits; 0 for a day's
 	Summary  string    `json:"summary"`
 	Body     string    `json:"body,omitempty"`
 	Trailers []Trailer `json:"trailers,omitempty"`
 	Files    []File    `json:"files"`
-	// Empty: the commit has no files of its own, only its message (part 2's
-	// solution commit right after part 1's, which took the shared files of
-	// both, or a part whose code was committed by hand).
+	// Empty: the commit has no files, only its message (a measure commit,
+	// or a solution commit of a part whose code was committed by hand).
 	Empty bool `json:"empty,omitempty"`
 }
 
@@ -145,6 +152,12 @@ func (c Commit) Message() string {
 
 // PartScope is a part's scope, `d03:p1`.
 func PartScope(day, part int) string { return fmt.Sprintf("d%02d:p%d", day, part) }
+
+// DayScope is a whole day's scope, `d03`: a solution commit of both parts.
+func DayScope(day int) string { return fmt.Sprintf("d%02d", day) }
+
+// PartKey is a part's own trailer key in a day-scoped commit: `P1-Runtime`.
+func PartKey(part int, key string) string { return fmt.Sprintf("P%d-%s", part, key) }
 
 // DaysScope is a refactor's scope, `d03,d05`.
 func DaysScope(days []int) string {
@@ -241,30 +254,48 @@ func solutionTrailer(p Part) []Trailer {
 	return []Trailer{{KeySolution, p.Solution}}
 }
 
+// partTrailers are everything a part has of its own: the runtime set
+// (without Solution), the solve times and the wrong answers.
+func partTrailers(p Part) []Trailer {
+	ts := runtimeTrailers(p)
+	if p.Official != nil {
+		ts = append(ts, Trailer{KeySolveTime, Duration(*p.Official)})
+	}
+	if p.Yours != nil {
+		ts = append(ts, Trailer{KeySolveTimeMine, Duration(*p.Yours)})
+	}
+	if p.Wrong > 0 {
+		ts = append(ts, Trailer{KeyWrongAnswers, strconv.Itoa(p.Wrong)})
+	}
+	return ts
+}
+
+// commonTrailers are the part-independent ones: Language, Solution, Runner.
+func commonTrailers(language string, p Part, runner string) []Trailer {
+	var ts []Trailer
+	if language != "" {
+		ts = append(ts, Trailer{KeyLanguage, language})
+	}
+	ts = append(ts, solutionTrailer(p)...)
+	if runner != "" {
+		ts = append(ts, Trailer{KeyRunner, runner})
+	}
+	return ts
+}
+
 // Trailers are the trailers a commit of type t carries for a part, in a
-// fixed order, each only when its data exists: solution the full set, fix
-// the runtime set, perf the runtime set with Runtime-Before and Speedup,
-// the others none. runner is `aoc <version>`.
+// fixed order, each only when its data exists: solution the full set,
+// measure the part's own (with Solution, which says whose numbers they
+// are), fix the runtime set, perf the runtime set with Runtime-Before and
+// Speedup, the others none. runner is `aoc <version>`.
 func Trailers(t string, p Part, runner string) []Trailer {
 	var ts []Trailer
 	switch t {
 	case TypeSolution:
-		ts = runtimeTrailers(p)
-		if p.Official != nil {
-			ts = append(ts, Trailer{KeySolveTime, Duration(*p.Official)})
-		}
-		if p.Yours != nil {
-			ts = append(ts, Trailer{KeySolveTimeMine, Duration(*p.Yours)})
-		}
-		if p.Wrong > 0 {
-			ts = append(ts, Trailer{KeyWrongAnswers, strconv.Itoa(p.Wrong)})
-		}
-		if p.Language != "" {
-			ts = append(ts, Trailer{KeyLanguage, p.Language})
-		}
-		ts = append(ts, solutionTrailer(p)...)
-		if runner != "" {
-			ts = append(ts, Trailer{KeyRunner, runner})
+		ts = append(partTrailers(p), commonTrailers(p.Language, p, runner)...)
+	case TypeMeasure:
+		if ts = partTrailers(p); ts != nil {
+			ts = append(ts, solutionTrailer(p)...)
 		}
 	case TypeFix:
 		if ts = runtimeTrailers(p); ts != nil {
@@ -282,4 +313,29 @@ func Trailers(t string, p Part, runner string) []Trailer {
 		}
 	}
 	return ts
+}
+
+// DayTrailers are a day-scoped solution commit's trailers (both parts in
+// one commit): each part's own under its prefix (P1- first), only for the
+// parts that are accepted, then Language, Solution and Runner once. The
+// language is the first part's that names one.
+func DayTrailers(parts []Part, runner string) []Trailer {
+	var ts []Trailer
+	language := ""
+	for _, p := range parts {
+		if language == "" {
+			language = p.Language
+		}
+		if !p.Accepted {
+			continue
+		}
+		for _, t := range partTrailers(p) {
+			ts = append(ts, Trailer{PartKey(p.Part, t.Key), t.Value})
+		}
+	}
+	var sol Part
+	if len(parts) > 0 {
+		sol = parts[0]
+	}
+	return append(ts, commonTrailers(language, sol, runner)...)
 }

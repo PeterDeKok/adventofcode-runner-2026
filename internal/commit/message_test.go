@@ -135,3 +135,60 @@ func TestMessageTrailersParseWithGit(t *testing.T) {
 		t.Fatalf("refactor subject %q", s)
 	}
 }
+
+// gitTrailers is what `git interpret-trailers --parse` reads from a message.
+func gitTrailers(t *testing.T, msg string) string {
+	t.Helper()
+	cmd := exec.Command("git", "interpret-trailers", "--parse")
+	cmd.Stdin = strings.NewReader(msg)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Both parts in one commit: each part's own trailers under its prefix,
+// part 1 first, only for an accepted part; Language, Solution and Runner
+// once, plain. git reads every one of them back.
+func TestDayTrailers(t *testing.T) {
+	isolate(t)
+	p1, p2 := full(), full()
+	p1.Solution, p2.Solution = "fast", "fast"
+	p2.Part, p2.Wrong = 2, 0
+	p2.Runtime = &Runtime{NS: 2_000_000, Method: MethodFastest, Executor: "vm-dev", PeakRSS: 4096}
+	c := Commit{Type: TypeSolution, Scope: DayScope(3), Summary: "Invented Puzzle 3", Trailers: DayTrailers([]Part{p1, p2}, "aoc 61984d0")}
+	want := "solution(d03): Invented Puzzle 3\n\n" +
+		"P1-Runtime: 1.320412ms\nP1-Runtime-Method: benchmark-median\nP1-Runtime-Samples: 10\nP1-Runtime-Gate: non-canonical\nP1-Peak-Memory: 7340032\n" +
+		"P1-Solve-Time: 26h0m3s\nP1-Solve-Time-Mine: 12m34.5s\nP1-Wrong-Answers: 2\n" +
+		"P2-Runtime: 2ms\nP2-Runtime-Method: fastest-run\nP2-Runtime-Executor: vm-dev\nP2-Peak-Memory: 4096\n" +
+		"P2-Solve-Time: 26h0m3s\nP2-Solve-Time-Mine: 12m34.5s\n" +
+		"Language: go\nSolution: fast\nRunner: aoc 61984d0\n"
+	if c.Message() != want {
+		t.Fatalf("message:\n%s\nwant:\n%s", c.Message(), want)
+	}
+	if got := gitTrailers(t, c.Message()); got+"\n" != strings.SplitN(want, "\n\n", 2)[1] {
+		t.Fatalf("git read:\n%s", got)
+	}
+	// Part 2 not accepted: none of its trailers.
+	p2.Accepted = false
+	if got := strings.Join(keys(DayTrailers([]Part{p1, p2}, "")), " "); strings.Contains(got, "P2-") || !strings.HasPrefix(got, "P1-Runtime ") || !strings.HasSuffix(got, "Language Solution") {
+		t.Fatalf("part 2 not accepted: %s", got)
+	}
+}
+
+// measure: the part's own trailers, plain (its scope is the part), and the
+// Solution they belong to; nothing part-independent, nothing about history.
+func TestMeasureTrailers(t *testing.T) {
+	isolate(t)
+	p := full()
+	p.Before = dur(time.Second)
+	c := Commit{Type: TypeMeasure, Scope: PartScope(3, 1), Summary: "Invented Puzzle 3", Trailers: Trailers(TypeMeasure, p, "aoc x")}
+	want := "Runtime: 1.320412ms\nRuntime-Method: benchmark-median\nRuntime-Samples: 10\nRuntime-Gate: non-canonical\nPeak-Memory: 7340032\nSolve-Time: 26h0m3s\nSolve-Time-Mine: 12m34.5s\nWrong-Answers: 2"
+	if got := gitTrailers(t, c.Message()); got != want {
+		t.Fatalf("git read:\n%s\nwant:\n%s", got, want)
+	}
+	if ts := Trailers(TypeMeasure, Part{Part: 1, Solution: "fast", Language: "go"}, "aoc x"); len(ts) != 0 {
+		t.Fatalf("nothing measured: %v", ts)
+	}
+}
