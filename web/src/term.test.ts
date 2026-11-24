@@ -56,3 +56,16 @@ describe("Term", () => {
     expect(t.text()).toBe("ab");
   });
 });
+
+describe("a long plain log", () => {
+  it("keeps about MaxLines and the end intact", () => {
+    const t = new Term(80, 10);
+    let s = "";
+    for (let i = 0; i < 3 * Term.MaxLines; i++) s += `line ${i}\n`;
+    t.write(s);
+    expect(t.lines.length).toBeGreaterThanOrEqual(Term.MaxLines);
+    expect(t.lines.length).toBeLessThanOrEqual(Term.MaxLines * 1.25 + 1);
+    const view = t.view().map((l) => l.map((c) => c.ch).join(""));
+    expect(view[view.length - 1]).toBe(`line ${3 * Term.MaxLines - 1}`);
+  });
+});

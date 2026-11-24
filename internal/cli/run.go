@@ -33,7 +33,7 @@ func init() {
 		Name:    "run",
 		Runs:    true,
 		Summary: "build, run the samples (a failing confirmed sample blocks), then run your input (in the dev VM; -native: this machine)",
-		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-watch] [-repo DIR] [-timeout D] DAY",
+		Usage:   "[-year Y] [-part P] [-s NAME|all] [-samples] [-input ID]... [-native | -vm] [-o | -q] [-watch] [-repo DIR] [-timeout D] [-output-cap MiB] DAY",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "part 1 or 2 (default: the first part not yet solved)")
@@ -48,6 +48,7 @@ func init() {
 			sol := solutionFlag(fs)
 			stdout := fs.Bool("o", false, "also show what the solution prints on stdout, as it prints it")
 			quiet := fs.Bool("q", false, "don't show what the solution prints (it is still recorded)")
+			outputCap := fs.Int("output-cap", 0, "MiB of this run's output to record, 1 to 64 (default: the profile's output_cap, else 4)")
 			watchMode := fs.Bool("watch", false, "re-run on every save (samples, then your input) and print a line per run, until ctrl-c; with a daemon, its watcher (the dashboard shows it too)")
 			return func(args []string) error {
 				year, d, _, err := c.dayArg(*day, args)
@@ -63,7 +64,19 @@ func init() {
 				if err != nil {
 					return err
 				}
+				capSet := false
+				fs.Visit(func(f *flag.Flag) { capSet = capSet || f.Name == "output-cap" })
+				if capSet {
+					if err := runs.CheckOutputCap(*outputCap); err != nil {
+						return usageErr("-output-cap: %v", err)
+					}
+				}
 				if *watchMode {
+					if capSet {
+						// A watcher may be the daemon's, which keeps running
+						// after this command; it records with the profile's cap.
+						return usageErr("-output-cap is for a single run; a watcher uses the profile's output_cap (aoc setup -output-cap)")
+					}
 					if *sol == "all" || len(sols) > 1 {
 						return usageErr("-watch follows one solution: -s NAME, not -s all")
 					}
@@ -76,7 +89,7 @@ func init() {
 						c.Printf("== solution %s\n", s)
 					}
 					o := runOpts{year: year, day: d, part: p, sol: s, repo: *repo, timeout: *timeout, samplesOnly: *samplesOnly,
-						native: *native, inVM: *inVM, ids: ids, stdout: *stdout, quiet: *quiet}
+						native: *native, inVM: *inVM, ids: ids, stdout: *stdout, quiet: *quiet, outputCap: *outputCap}
 					if err := runOne(c, a, o); err != nil {
 						if len(sols) == 1 {
 							return err
@@ -450,6 +463,7 @@ type runOpts struct {
 	native, inVM    bool
 	ids             []string
 	stdout, quiet   bool // show the solution's stdout too; show nothing it prints
+	outputCap       int  // MiB of output recorded (0: the profile's)
 }
 
 func runOne(c *Ctx, a *app.App, o runOpts) error {
@@ -461,6 +475,9 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 		return err
 	}
 	r.Exec = ex
+	if o.outputCap != 0 {
+		r.OutputMax = o.outputCap << 20
+	}
 	if !o.quiet {
 		r.Live = pt.run
 	}

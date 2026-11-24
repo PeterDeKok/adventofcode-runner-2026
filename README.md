@@ -338,9 +338,16 @@ yours, and aoc keeps it:
   nothing. `aoc test` streams the test output in full.
 - **Recorded:** each run's stdout, stderr and build output, with the time of
   every write, go to `runs/<year>/dDD/<run id>.out.jsonl` (up to 4 MiB per
-  run). In the dashboard, a run's details show it with colours rendered, per
-  stream, and JSON lines on stderr (e.g. Go's `slog` JSON handler) as a log
-  table with level filters.
+  run by default; "Run output kept" in Settings, `aoc setup -output-cap MiB`
+  or `output_cap` in the profile raise it to at most 64 MiB, and
+  `aoc run -output-cap MiB` for one run). In the dashboard, a run's details
+  show it with colours rendered, per stream, and JSON lines on stderr (e.g.
+  Go's `slog` JSON handler) as a log table with level filters; past 4 MiB
+  those views show its last 4 MiB and say so, and the replay has all of it
+  (opening the replay of a 64 MiB recording takes a few seconds). Other
+  limits come first: a run that prints more than 16 MiB on stdout is
+  stopped, and in the dev VM stderr is sent on only up to 16 MiB, so a
+  bigger recording takes stderr from a native run.
 - **Replay:** a run that redraws its state can be replayed in its details:
   a small terminal emulator shows the screen at any point, plays it frame
   by frame at 2 to 30 frames a second (the default when it has frames: a

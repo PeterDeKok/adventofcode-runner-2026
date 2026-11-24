@@ -36,7 +36,7 @@ func TestDashboardSettings(t *testing.T) {
 
 	var page cli.SettingsPage
 	r.api("GET", "/api/settings", nil, &page)
-	for key, cliOnly := range map[string]bool{"contact": false, "repo": true, "level": true, "lang": true, "store": false, "cookie": false, "autostart": true, "update": false, "notify_unlock": false} {
+	for key, cliOnly := range map[string]bool{"contact": false, "repo": true, "level": true, "lang": true, "store": false, "cookie": false, "autostart": true, "update": false, "notify_unlock": false, "output_cap": false} {
 		f, ok := field(page, key)
 		if !ok || f.CLIOnly != cliOnly {
 			t.Errorf("%s: shown %v, cliOnly %v", key, ok, f.CLIOnly)
@@ -69,7 +69,7 @@ func TestDashboardSettings(t *testing.T) {
 	}
 	r.api("PUT", "/api/settings", map[string]any{"values": map[string]string{
 		"contact": "me@example.invalid", "repo": repo.Value, "store": "file", "cookie": settingsCookie, "update": "notify",
-		"notify_unlock": "yes",
+		"notify_unlock": "yes", "output_cap": "16",
 	}}, &resp)
 	if resp.Error != "" || !resp.Restarting {
 		t.Fatalf("save: %+v", resp)
@@ -87,7 +87,7 @@ func TestDashboardSettings(t *testing.T) {
 	if err := tomlx.Unmarshal(b, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Contact != "me@example.invalid" || p.Update.Mode != "notify" || p.Secret.Store != "file" || !p.NotifyUnlock {
+	if p.Contact != "me@example.invalid" || p.Update.Mode != "notify" || p.Secret.Store != "file" || !p.NotifyUnlock || p.OutputCap != 16 {
 		t.Fatalf("profile: %+v", p)
 	}
 	if st, _, _, _ := r.s.keeper.snapshot(); st != CookieUnlocked {

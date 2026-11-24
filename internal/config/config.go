@@ -54,6 +54,9 @@ type Profile struct {
 	// RunMode picks the executor for aoc run and aoc test: "" (the dev VM,
 	// Linux x86-64) or "native" (the host's toolchain; the opt-in on macOS).
 	RunMode string `toml:"run_mode,omitempty" doc:"executor for aoc run/test: empty for the dev VM (Linux x86-64), native for the host toolchain (explicit opt-in, e.g. macOS)"`
+	// OutputCap is in MiB so the file stays readable; the bounds and the
+	// default live with the recording (runs.OutputCap).
+	OutputCap int `toml:"output_cap,omitempty" doc:"how much of what a run prints (stdout, stderr, build output) its recording keeps, in MiB: 1 to 64 (default 4); aoc run -output-cap overrides it once"`
 }
 
 // SecretConfig is the [secrets] section.

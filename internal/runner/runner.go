@@ -38,6 +38,9 @@ type Runner struct {
 	Live func(rec runs.Record) executor.OutputFunc
 	// NoRecord turns off recording what runs print (tests of other things).
 	NoRecord bool
+	// OutputMax is how much of what a run prints its recording keeps, in
+	// bytes (0: runs.OutputMax; profile output_cap, aoc run -output-cap).
+	OutputMax int
 }
 
 // Request is one `aoc run`.
@@ -305,7 +308,7 @@ func (b *batch) output(rec *runs.Record) (executor.OutputFunc, func()) {
 	}
 	var recd *runs.Recorder
 	if !b.r.NoRecord && b.r.DataDir != "" {
-		recd = runs.NewRecorder(b.r.DataDir, rec.Year, rec.Day, rec.ID)
+		recd = runs.NewRecorder(b.r.DataDir, rec.Year, rec.Day, rec.ID, b.r.OutputMax)
 	}
 	if live == nil && recd == nil {
 		return nil, func() {}

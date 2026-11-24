@@ -1,0 +1,109 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+)
+
+// The run-output cap is a setting like any other: aoc setup -output-cap,
+// 1 to 64 MiB, the default left out of the profile.
+func TestSetupOutputCap(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-output-cap", "16"); code != 0 {
+		t.Fatal(e)
+	}
+	if h.profile().OutputCap != 16 {
+		t.Fatalf("output_cap %d", h.profile().OutputCap)
+	}
+	for _, bad := range []string{"0", "65", "lots"} {
+		if _, e, code := h.run("setup", "-yes", "-output-cap", bad); code == 0 || !strings.Contains(e, "-output-cap: ") || h.profile().OutputCap != 16 {
+			t.Fatalf("%s: %d %s", bad, code, e)
+		}
+	}
+	if _, e, code := h.run("setup", "-yes", "-output-cap", "4"); code != 0 || h.profile().OutputCap != 0 {
+		t.Fatalf("the default: %d %s (%d)", code, e, h.profile().OutputCap)
+	}
+	for _, f := range Fields() {
+		if f.Key == "output_cap" {
+			if f.CLIOnly {
+				t.Fatal("output_cap: the dashboard may edit it")
+			}
+			return
+		}
+	}
+	t.Fatal("no output_cap field")
+}
+
+// What a run's recording keeps: the profile's cap, or -output-cap for
+// this run only.
+func TestRunOutputCap(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(time.Minute))
+	if _, e, code := h.run("fetch", "1"); code != 0 {
+		t.Fatal(e)
+	}
+	repo := t.TempDir()
+	// 3 MB of x on stderr, then the answer.
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"head -c 3000000 /dev/zero | tr '\\\\0' x >&2; echo 42\"\n"), 0o644)
+	// What the run's recordings kept (every new one: the suggested samples
+	// run too, and record the same).
+	kept := func(args ...string) (int, bool) {
+		t.Helper()
+		dir := filepath.Join(h.env["AOC_DATA_DIR"], "runs", "2026", "d01")
+		seen := map[string]bool{}
+		before, _ := filepath.Glob(filepath.Join(dir, "*.out.jsonl"))
+		for _, p := range before {
+			seen[p] = true
+		}
+		if _, e, code := h.run(append([]string{"run", "1", "-p", "1", "-q", "-repo", repo}, args...)...); code != 0 {
+			t.Fatalf("run %v: %s", args, e)
+		}
+		after, _ := filepath.Glob(filepath.Join(dir, "*.out.jsonl"))
+		n, cut := -1, false
+		for _, p := range after {
+			if seen[p] {
+				continue
+			}
+			cs, err := runs.ReadOutput(h.env["AOC_DATA_DIR"], 2026, 1, strings.TrimSuffix(filepath.Base(p), ".out.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, c := 0, false
+			for _, ch := range cs {
+				m += len(ch.Data)
+				c = c || ch.Stream == "cut"
+			}
+			if n >= 0 && (m != n || c != cut) {
+				t.Fatalf("runs of one command kept %d %v and %d %v", n, cut, m, c)
+			}
+			n, cut = m, c
+		}
+		if n < 0 {
+			t.Fatal("no recording")
+		}
+		return n, cut
+	}
+	if n, cut := kept("-output-cap", "1"); n != 1<<20 || !cut {
+		t.Fatalf("-output-cap 1: %d %v", n, cut)
+	}
+	if n, cut := kept(); n <= 3000000 || cut {
+		t.Fatalf("default 4 MiB: %d %v", n, cut)
+	}
+	os.WriteFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "profile.toml"), []byte("schema = 1\nyear = 2026\noutput_cap = 2\n"), 0o600)
+	if n, cut := kept(); n != 2<<20 || !cut {
+		t.Fatalf("profile 2 MiB: %d %v", n, cut)
+	}
+	for _, bad := range []string{"0", "65"} {
+		if _, e, code := h.run("run", "1", "-p", "1", "-q", "-repo", repo, "-output-cap", bad); code != 2 || !strings.Contains(e, "-output-cap") {
+			t.Fatalf("-output-cap %s: %d %s", bad, code, e)
+		}
+	}
+	if _, e, code := h.run("run", "1", "-p", "1", "-watch", "-repo", repo, "-output-cap", "8"); code != 2 || !strings.Contains(e, "single run") {
+		t.Fatalf("-watch: %d %s", code, e)
+	}
+}

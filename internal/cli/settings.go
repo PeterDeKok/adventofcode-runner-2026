@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/config"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tui"
@@ -516,6 +518,31 @@ func Fields() []Field {
 				default:
 					return fmt.Errorf("choose vm or native")
 				}
+				return nil
+			},
+		},
+		{
+			// Not CLIOnly: it changes only how much of a run is kept.
+			Key: "output_cap", Section: "Runs", Title: "Run output kept",
+			Kind: KindText,
+			Help: "How much of what a run prints (stdout, stderr and build output, with timings) is recorded for the dashboard's output and replay views, in MiB, 1 to 64. " +
+				"Past it, recording stops and the view says so. A solution that animates a large grid may need more than the default. aoc run -output-cap MiB overrides it once.",
+			Get: func(d *Draft) string { return strconv.Itoa(runs.OutputCap(d.P.OutputCap) >> 20) },
+			Display: func(d *Draft) string {
+				return fmt.Sprintf("%d MiB", runs.OutputCap(d.P.OutputCap)>>20)
+			},
+			Set: func(d *Draft, v string) error {
+				mib, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "MiB")))
+				if err != nil {
+					return fmt.Errorf("a whole number of MiB from %d to %d", runs.OutputCapMinMiB, runs.OutputCapMaxMiB)
+				}
+				if err := runs.CheckOutputCap(mib); err != nil {
+					return err
+				}
+				if mib == runs.OutputMax>>20 {
+					mib = 0 // the default: left out of the profile
+				}
+				d.P.OutputCap = mib
 				return nil
 			},
 		},

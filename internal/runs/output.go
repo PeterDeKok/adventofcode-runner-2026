@@ -19,8 +19,37 @@ import (
 // OutputSchema is the current output-recording schema.
 const OutputSchema = 1
 
-// OutputMax bounds a recording: past it, output is only counted.
+// OutputMax is the default bound of a recording (profile output_cap):
+// past it, output is only counted. Enough for logs and a few hundred redrawn
+// screens; a solution that animates a large grid needs more, hence the
+// setting.
 const OutputMax = 4 << 20
+
+// OutputCapMiB bounds the setting (profile output_cap, aoc run
+// -output-cap), in MiB. The dashboard loads a whole recording into the
+// page, so the ceiling is what a browser tab handles without trouble.
+const (
+	OutputCapMinMiB = 1
+	OutputCapMaxMiB = 64
+)
+
+// CheckOutputCap validates a cap in MiB (the setting, the flag).
+func CheckOutputCap(mib int) error {
+	if mib < OutputCapMinMiB || mib > OutputCapMaxMiB {
+		return fmt.Errorf("MiB from %d to %d (default %d)", OutputCapMinMiB, OutputCapMaxMiB, OutputMax>>20)
+	}
+	return nil
+}
+
+// OutputCap is the profile's cap in bytes: the default when unset, and a
+// hand-edited value out of range is brought into it rather than failing
+// every run.
+func OutputCap(mib int) int {
+	if mib == 0 {
+		return OutputMax
+	}
+	return min(max(mib, OutputCapMinMiB), OutputCapMaxMiB) << 20
+}
 
 // Output stream names in recordings.
 const (
@@ -50,8 +79,9 @@ func init() {
 		Encoding: "JSON Lines",
 		Schema:   OutputSchema,
 		Doc: "What a run printed, as it printed it: a header line, then one [at_ns, stream, data] array per write (stream out, err or build; " +
-			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 4 MiB per run: a [at_ns, \"cut\", \"\"] line " +
-			"marks where recording stopped. Benchmark runs are never recorded.",
+			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 4 MiB of output per run by default " +
+			"(profile output_cap, aoc run -output-cap: 1 to 64 MiB): a [at_ns, \"cut\", \"\"] line marks where recording stopped. " +
+			"Benchmark runs are never recorded.",
 		Example: OutputHeader{},
 	})
 }
@@ -73,14 +103,19 @@ type Recorder struct {
 	mu       sync.Mutex
 	f        *os.File
 	w        *bufio.Writer
+	max      int // bytes of output kept
 	n        int
 	cut      bool
 	err      error
 }
 
-// NewRecorder returns a recorder for a run.
-func NewRecorder(root string, year, day int, id string) *Recorder {
-	return &Recorder{path: OutputPath(root, year, day, id), id: id}
+// NewRecorder returns a recorder for a run that keeps up to max bytes of
+// output (0: OutputMax).
+func NewRecorder(root string, year, day int, id string, limit int) *Recorder {
+	if limit <= 0 {
+		limit = OutputMax
+	}
+	return &Recorder{path: OutputPath(root, year, day, id), id: id, max: limit}
 }
 
 // Write records one chunk.
@@ -101,7 +136,7 @@ func (r *Recorder) Write(stream string, at time.Duration, p []byte) {
 		h, _ := json.Marshal(OutputHeader{Schema: OutputSchema, Run: r.id})
 		r.w.Write(append(h, '\n'))
 	}
-	if room := OutputMax - r.n; len(p) > room {
+	if room := r.max - r.n; len(p) > room {
 		p, r.cut = p[:max(room, 0)], true
 	}
 	if len(p) > 0 {

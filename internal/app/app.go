@@ -271,6 +271,7 @@ func (a *App) Runner(timeout time.Duration, progress func(string, ...any)) *runn
 	return &runner.Runner{
 		Inputs: a.Inputs, Runs: a.Runs, Exec: executor.Native{}, Clock: a.Clock,
 		DataDir: a.DataDir(), Timeout: timeout, Progress: progress,
+		OutputMax: runs.OutputCap(a.Config.Profile.OutputCap),
 	}
 }
 

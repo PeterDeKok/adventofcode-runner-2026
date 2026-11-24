@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
 import { Term, type Cell } from "./term";
+import { cutNote, hiddenNote, tail } from "./outtail";
 
 function css(s: Style): CSSProperties | undefined {
   if (!s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline) return undefined;
@@ -44,22 +45,26 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
   }, [id, load]);
 
   const build = useMemo(() => (chunks ?? []).filter((c) => c.stream === "build").map((c) => c.data).join(""), [chunks]);
-  const cut = (chunks ?? []).some((c) => c.stream === "cut");
+  const cut = useMemo(() => cutNote(chunks ?? []), [chunks]);
+  // Each text view draws the end of its text (outtail.ts); the replay all of it.
+  const texts = useMemo(() => {
+    const of = (s: Tab) => tail((chunks ?? []).filter((c) => (s === "all" ? c.stream === "err" || c.stream === "out" : c.stream === s)).map((c) => c.data).join(""));
+    return { all: of("all"), err: of("err"), out: of("out") };
+  }, [chunks]);
   const logs = useMemo(() => {
     const out: LogLine[] = [];
-    const text = (chunks ?? []).filter((c) => c.stream === "err" || c.stream === "out").map((c) => c.data).join("");
-    for (const l of text.split("\n")) {
+    for (const l of texts.all.text.split("\n")) {
       const r = parseLogLine(l);
       if (r) out.push(r);
     }
     return out;
-  }, [chunks]);
+  }, [texts]);
   const levels = useMemo(() => [...new Set(logs.map((l) => l.level).filter(Boolean))], [logs]);
 
   if (err) return <div className="bad">output: {err}</div>;
   if (!chunks) return <div className="muted">loading output…</div>;
   if (chunks.length === 0) return <div className="muted">nothing was printed</div>;
-  const text = (s: Tab) => chunks.filter((c) => (s === "all" ? c.stream === "err" || c.stream === "out" : c.stream === s)).map((c) => c.data).join("");
+  const shown = tab === "all" || tab === "err" || tab === "out" ? texts[tab] : tab === "logs" ? texts.all : null;
   return (
     <div className="run-output">
       <div className="tabs">
@@ -72,15 +77,16 @@ export function RunOutput(props: { id: string; load: (id: string) => Promise<Chu
         {chunks.filter((c) => c.stream === "err" || c.stream === "out").length > 1 && (
           <button className={"link-btn" + (tab === "replay" ? " on" : "")} onClick={() => setTab("replay")}>[replay]</button>
         )}
-        {cut && <span className="warn">recording stopped at 4 MiB</span>}
+        {cut && <span className="warn">{cut}</span>}
       </div>
+      {shown && shown.hidden > 0 && <div className="muted">{hiddenNote(shown.hidden)}</div>}
       {build && (
         <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
       )}
       {tab === "replay" ? (
         <Replay chunks={chunks} />
       ) : tab !== "logs" ? (
-        <pre className="snippet out-text"><AnsiText text={text(tab) || "(empty)"} /></pre>
+        <pre className="snippet out-text"><AnsiText text={shown?.text || "(empty)"} /></pre>
       ) : (
         <div className="logs">
           {levels.length > 1 && (

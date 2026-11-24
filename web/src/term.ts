@@ -49,7 +49,7 @@ function sgr(st: Style, ps: number[]): Style {
 export class Term {
   readonly cols: number;
   readonly rows: number; // the window: absolute positions and clears are relative to it
-  /** The canvas: every line printed (the last MaxLines), the window at its end. */
+  /** The canvas: every line printed (the last MaxLines, give or take a quarter), the window at its end. */
   lines: Cell[][] = [[]];
   x = 0;
   y = 0; // a canvas line
@@ -81,12 +81,17 @@ export class Term {
     return t;
   }
 
-  /** Moves to canvas line y, creating lines down to it; old lines past MaxLines go. */
+  /**
+   * Moves to canvas line y, creating lines down to it; old lines past
+   * MaxLines go, a quarter of MaxLines at a time: dropping one line per
+   * newline shifts the whole canvas each time, which made a replay of a
+   * large plain log take seconds per MiB.
+   */
   private goto(y: number) {
     this.y = Math.max(0, y);
     while (this.lines.length <= this.y) this.lines.push([]);
     const drop = this.lines.length - Term.MaxLines;
-    if (drop > 0) {
+    if (drop > Term.MaxLines / 4) {
       this.lines.splice(0, drop);
       this.y -= drop;
       this.saved = [this.saved[0], Math.max(0, this.saved[1] - drop)];
