@@ -13,11 +13,24 @@ function run(p: Partial<Run>): Run {
 }
 
 describe("watch runs", () => {
-  it("keep the newest two inline, every asked-for run, and the rest for the watch section", () => {
-    const runs = [run({}), run({ trigger: undefined }), run({ input: "s1", label: "sample 1" }), run({}), run({ trigger: undefined }), run({})];
+  it("keep the newest check whole inline, every asked-for run, and the rest for the watch section", () => {
+    // newest first: the latest check (input, samples 3..1, an r run among
+    // them), then an older check of the same code, then other code.
+    const runs = [
+      run({}), run({ input: "s3", label: "sample 3" }), run({ trigger: undefined }), run({ input: "s2", label: "sample 2" }), run({ input: "s1", label: "sample 1" }),
+      run({}), run({ input: "s1", label: "sample 1" }),
+      run({ code: "b", input: "s1", label: "sample 1" }), run({ trigger: undefined }),
+    ];
     const { main, older } = splitRuns(runs);
-    expect(main.map((r) => r.id)).toEqual([runs[0].id, runs[1].id, runs[2].id, runs[4].id]);
-    expect(older.map((r) => r.id)).toEqual([runs[3].id, runs[5].id]);
+    expect(main.map((r) => r.id)).toEqual([runs[0], runs[1], runs[2], runs[3], runs[4], runs[8]].map((r) => r.id));
+    expect(older.map((r) => r.id)).toEqual([runs[5], runs[6], runs[7]].map((r) => r.id));
+  });
+
+  it("show a check in progress (samples only so far), and end it at other code", () => {
+    const runs = [run({ input: "s2", label: "sample 2" }), run({ input: "s1", label: "sample 1" }), run({ code: "z", input: "s2", label: "sample 2" })];
+    const { main, older } = splitRuns(runs);
+    expect(main.map((r) => r.id)).toEqual([runs[0].id, runs[1].id]);
+    expect(older.map((r) => r.id)).toEqual([runs[2].id]);
   });
 
   it("fold per input across versions until the outcome changes", () => {
@@ -53,12 +66,12 @@ describe("watch runs", () => {
     expect(resultText(bad())).toBe("✗ samples 1/2 (sample abc: got 7, want 5) · input not run");
     expect(resultText({ at: "t", part: 1, samples: 0, passed: 0, error: "personal input not fetched yet" })).toBe("✗ personal input not fetched yet");
     const st = { year: 2026, day: 1, part: 1, repo: "/r", state: "samples" as const, started: "", runs: 0, dashboard: true, clients: 0, how: "inotify", idle_ns: 0 };
-    expect(statusText(st)).toBe("watch · running samples…");
+    expect(statusText(st)).toBe("running samples…");
     expect(statusText({ ...st, state: "idle", last: ok("42") })).toBe("✓ samples · ✓ input 42 (1.3 ms)");
     // Idle because nothing changed: why, instead of looking stuck.
     expect(statusText({ ...st, state: "idle", unchanged: { code: "a", template: true } })).toBe("watching · template unchanged");
     expect(statusText({ ...st, state: "idle", last: ok("42"), unchanged: { code: "a", run: 12 } })).toBe("watching · no change since run #12");
-    expect(statusText({ ...st, state: "samples", unchanged: { code: "a", run: 12 } })).toBe("watch · running samples…");
+    expect(statusText({ ...st, state: "samples", unchanged: { code: "a", run: 12 } })).toBe("running samples…");
   });
 
   it("toast only when the result changes", () => {

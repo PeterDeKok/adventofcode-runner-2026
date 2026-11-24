@@ -101,6 +101,9 @@ kbd {
 
 /* sections */
 .sec-head { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); margin-bottom: 8px; }
+/* Each side stays whole: on a narrow screen the right one drops to its own line. */
+.runs-head { flex-wrap: wrap; row-gap: 4px; }
+.runs-head > * { white-space: nowrap; }
 .sec-head .keys { font-size: 13px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .line { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }

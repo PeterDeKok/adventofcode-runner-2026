@@ -407,11 +407,10 @@ export function Runs(props: {
   );
   return (
     <section>
-      <div className="sec-head">
+      <div className="sec-head runs-head">
         <span>-- runs --{props.watch && <span className={`watch-status ${props.watch.state === "idle" ? "" : "warn"}`} role="status"> {statusText(props.watch)}</span>}</span>
         <span className="keys">
           <WatchHead watch={props.watch} part={props.part ?? 1} solution={props.solution ?? "main"} onToggle={props.onWatch} onSamplesOnly={props.onSamplesOnly} />
-          {props.onWatch && " · "}<kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details
         </span>
       </div>
       {main.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input{props.onWatch && <>; <kbd>w</kbd> re-runs them on every save</>}</div> : (
@@ -465,7 +464,7 @@ export function Runs(props: {
           )}
         </div>
       )}
-      <div className="note">instr: measured in VM runs only · self and build times are indicative{older.length > 0 || props.watch ? " · w: a watch run (re-run on save); older ones fold below" : ""}</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative{older.length > 0 || props.watch ? " · w: a watch run (re-run on save); older ones fold below" : ""}</div>
     </section>
   );
 }

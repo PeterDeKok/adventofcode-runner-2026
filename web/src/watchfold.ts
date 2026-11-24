@@ -4,21 +4,34 @@
 import type { Run, WatchBaseline, WatchResult, WatchStatus } from "./api";
 import { clock, duration } from "./format";
 
-/** How many of the newest watch runs show in the main run list. */
-export const INLINE_WATCH = 2;
-
 /**
  * Splits the day's runs (newest first) into the main list, which keeps
- * every run someone asked for (r, t, aoc run) and the newest few watch runs,
- * and the older watch runs, which go into the collapsed watch section.
+ * every run someone asked for (r, t, aoc run) and the newest watch check
+ * whole, and the older watch runs, which go into the collapsed watch section.
+ *
+ * A check is what one save ran: its samples, then the input. Showing a fixed
+ * number of watch runs split checks (samples 2 and 3 shown, sample 1
+ * folded), so the newest check is read back from its runs instead: watch
+ * runs of the same code, part and solution, each on an input not yet seen.
+ * The first run that breaks that (other code, a repeated input) belongs to
+ * an older check.
  */
-export function splitRuns(runs: Run[], inline = INLINE_WATCH): { main: Run[]; older: Run[] } {
+export function splitRuns(runs: Run[]): { main: Run[]; older: Run[] } {
   const main: Run[] = [], older: Run[] = [];
-  let shown = 0;
+  let key: string | null = null;
+  let open = true;
+  const seen = new Set<string>();
   for (const r of runs) {
-    if (r.trigger !== "watch") main.push(r);
-    else if (shown < inline) { main.push(r); shown++; }
-    else older.push(r);
+    if (r.trigger !== "watch") { main.push(r); continue; }
+    const k = `${r.code ?? ""}|${r.part}|${r.solution ?? "main"}`;
+    if (key === null) key = k;
+    if (open && k === key && !seen.has(r.input)) {
+      seen.add(r.input);
+      main.push(r);
+    } else {
+      open = false;
+      older.push(r);
+    }
   }
   return { main, older };
 }
@@ -120,9 +133,9 @@ export function resultText(r: WatchResult): string {
  */
 export function statusText(st: WatchStatus): string {
   switch (st.state) {
-    case "queued": return "watch · waiting for the running command…";
-    case "samples": return "watch · running samples…";
-    case "input": return "watch · running your input…";
+    case "queued": return "waiting for the running command…";
+    case "samples": return "running samples…";
+    case "input": return "running your input…";
   }
   if (st.unchanged) return `watching · ${unchangedText(st.unchanged)}`;
   return st.last ? resultText(st.last) : "watch · waiting for a save";

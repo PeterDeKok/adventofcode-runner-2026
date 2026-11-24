@@ -409,8 +409,8 @@ and says why when it ran nothing (`watching · no change since run #12`,
 on a terminal, a repeat of the same outcome rewrites that line with a
 count instead (`✓ 42 ×7 · 3 versions · 1.2ms–1.5ms`). The dashboard shows
 the watcher's status by the runs header, a toast only when the result
-changes, the newest two watch runs (marked `w`) among your other runs, and
-the older ones folded the same way in a collapsed section under them.
+changes, the newest check whole (its samples and input, marked `w`) among
+your other runs, and the older ones folded the same way in a collapsed section under them.
 
 Every run records a hash of the day's code it saw (`code` in the run log).
 The submit box takes the latest answer from the code as it is now ("from
