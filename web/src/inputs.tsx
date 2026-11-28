@@ -1,10 +1,11 @@
-// The day view's input drawer: one stored entry (your input, a hand-placed
-// one, a sample) with facts about its text and a snapshot of its lines.
+// The day view's inputs card (your input and the samples, one row each) and
+// the input drawer: one stored entry (your input, a hand-placed one, a
+// sample) with facts about its text and a snapshot of its lines.
 // The logic is in inputsmodel.ts; this file only draws it.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Api, InputDetail, InputEntry, InputLine, Sample } from "./api";
 import {
-  answerFact, cellReadout, charLabel, colAt, displayText, entryName, entryTag, nextFrom, numbersLine,
+  answerFact, cardEntries, cellReadout, charLabel, colAt, displayText, entryName, entryTag, nextFrom, numbersLine,
   pickerOrder, rareLine, sampleFact, sectionsLine, shapeLine, thousands,
 } from "./inputsmodel";
 import { editAction, editHint } from "./sampleedit";
@@ -13,6 +14,89 @@ import { editAction, editHint } from "./sampleedit";
 const STRETCH = 50;
 
 const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
+
+/**
+ * The inputs card: your input first, then the samples, one compact row each
+ * (label, answers / each part's result). A row opens the drawer, which also
+ * has the other stored inputs, and sample [edit] / [drop].
+ */
+export function InputsCard(props: {
+  entries: InputEntry[]; samples: Sample[]; part: number; open: string | null;
+  onOpen: (id: string) => void; onConfirm: (s: Sample) => void;
+  onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
+}) {
+  // The suggestion c confirms: the selected part's first one (as in App).
+  const cTarget = props.samples.find((x) => x.part === props.part && x.provenance === "suggested");
+  const [adding, setAdding] = useState(false);
+  const [input, setInput] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [addPart, setAddPart] = useState(props.part);
+  const [err, setErr] = useState<string | null>(null);
+  const add = async () => {
+    const e = await props.onAdd(addPart, input, answer);
+    setErr(e);
+    if (!e) { setAdding(false); setInput(""); setAnswer(""); }
+  };
+  const rows = cardEntries(props.entries);
+  const others = props.entries.filter((e) => e.kind === "input" && !e.personal).length;
+  const hasMine = rows.some((e) => e.personal);
+  const stop = (e: MouseEvent) => e.stopPropagation();
+  const row = (e: InputEntry) => {
+    const parts = props.samples.filter((s) => s.id === e.id);
+    return (
+      <div key={e.id} className={`input-row${props.open === e.id ? " open" : ""}`} title={parts[0]?.input} onClick={() => props.onOpen(e.id)}>
+        <button className="link-btn tag" onClick={(ev) => { stop(ev); props.onOpen(e.id); }}>{entryTag(e)}</button>
+        {e.label && <span className="name">{e.label}</span>}
+        {e.kind === "input" ? (
+          <>
+            <span className="muted">{answerFact(1, e.p1)}</span>
+            <span className="muted">{answerFact(2, e.p2)}</span>
+            <kbd>i</kbd>
+          </>
+        ) : parts.length === 0 ? <span className="muted">no expected answers: not run</span> : parts.map((s) => {
+          const f = sampleFact(s);
+          return (
+            <span key={s.part} className={`fact${s.part === props.part ? "" : " other"}`}>
+              <span className={f.tone}>[{f.tag}]</span> <span className="muted">{f.text}</span>
+              {s.provenance === "suggested" && <> <button className="link-btn" onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{s === cTarget && <> <kbd>c</kbd></>}</>}
+            </span>
+          );
+        })}
+      </div>
+    );
+  };
+  return (
+    <section>
+      <div className="sec-head">
+        <span>-- inputs --</span>
+        <span className="keys">
+          <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add a sample]"}</button>
+          {" · "}<kbd>i</kbd> drawer{" · "}<kbd>t</kbd> run samples
+        </span>
+      </div>
+      {adding && (
+        <form className="add-sample" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <label className="field-label" htmlFor="sample-input">sample input</label>
+          <textarea id="sample-input" value={input} onChange={(e) => setInput(e.target.value)} rows={6} spellCheck={false} />
+          <div className="field">
+            <select aria-label="part" value={addPart} onChange={(e) => setAddPart(Number(e.target.value))}>
+              <option value={1}>part 1</option><option value={2}>part 2</option>
+            </select>
+            <input aria-label="expected answer" placeholder="expected answer" value={answer} onChange={(e) => setAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
+            <button className="primary" disabled={!input.trim() || !answer.trim()}>[add]</button>
+          </div>
+          <div className="hint">added samples are confirmed: they gate your runs{err && <span className="bad"> · {err}</span>}</div>
+        </form>
+      )}
+      <div className="list">
+        {!hasMine && <div className="input-row none"><span className="muted">your input · not stored yet</span></div>}
+        {rows.map(row)}
+        {!rows.some((e) => e.kind === "sample") && <div className="empty">no samples yet</div>}
+      </div>
+      {others > 0 && <div className="hint">{others} other {others === 1 ? "input" : "inputs"} stored: in the drawer's picker</div>}
+    </section>
+  );
+}
 
 export function InputDrawer(props: {
   api: Api; day: number; id: string; entries: InputEntry[]; samples: Sample[];

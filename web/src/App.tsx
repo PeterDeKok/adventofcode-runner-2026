@@ -14,14 +14,14 @@ import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitf
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
 import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
 import {
-  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Samples, Story, SubmitCard,
+  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
 import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
 import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
-import { InputDrawer } from "./inputs";
+import { InputDrawer, InputsCard } from "./inputs";
 import { iTarget } from "./inputsmodel";
 
 type Tab = "mine" | "team" | "settings";
@@ -837,17 +837,12 @@ export function App(props: { token: string }) {
                   )}
                   <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
                   {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
-                  <Samples samples={view.samples} part={curPart}
+                  <InputsCard entries={view.inputs} samples={view.samples} part={curPart} open={drawer} onOpen={setDrawer}
                     onAdd={async (p, input, answer) => {
                       try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
-                    onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
-                    onEdit={async (s, answer) => {
-                      const r = await runCommand(sampleConfirmLine(view.day, s, answer));
-                      return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
-                    }}
-                    onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
+                    onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} />
                   <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setRunLimit((l) => limitFor(i, l)); setDetails(i === sel ? !details : true); }}
                     limit={runLimit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
                     loadOutput={loadOutput} api={api} day={view.day}

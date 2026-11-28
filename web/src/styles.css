@@ -275,12 +275,16 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .toast > span:first-child { overflow-wrap: anywhere; }
 
 
-.sample-part { margin-top: 10px; }
-.sample-part-head { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
-.sample-part.selected .sample-part-head { color: var(--bright); }
-.sample-part .sel-mark { color: var(--green); }
-.sample-part:not(.selected) .list { opacity: .55; }
-.sample-part:not(.selected) .list:hover { opacity: .85; }
+/* The inputs card: one row per entry (your input, samples); a row opens the
+   drawer. The other part's sample results are dimmed, as p selects. */
+.input-row { display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: baseline; cursor: pointer; padding: 2px 6px; margin: 0 -6px; border: 1px solid transparent; }
+.input-row:hover, .input-row.open { background: var(--raised); }
+.input-row.open { border-color: var(--line-2); }
+.input-row.none { cursor: default; background: none; }
+.input-row .tag { color: var(--bright); }
+.input-row .tag:hover { color: var(--green-hi); }
+.input-row .fact.other { opacity: .55; }
+.input-row:hover .fact.other { opacity: .85; }
 /* links that leave the dashboard */
 .story a[target="_blank"]::after { content: "\2009↗"; font-size: .8em; color: var(--muted); }
 

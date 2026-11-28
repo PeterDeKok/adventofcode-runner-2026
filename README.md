@@ -930,14 +930,26 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 ```
 
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
-`w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `b` benchmark (`B` measures the same code again), `j`/`k` runs, `v` next view (Mine, Team,
+`w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `b` benchmark (`B` measures the same code again), `j`/`k` runs, `i` input drawer, `v` next view (Mine, Team,
 Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
-The day view's samples list each sample per part with its expected answer.
-`[confirm]` (or `c`) confirms a suggestion as scraped; `[+ add your own]`
-adds a confirmed one. `[edit]`, on every row, turns the expected answer
-into a box: enter saves it (`aoc samples confirm -answer X`, so editing a
-suggestion also confirms it), esc cancels, and the dashboard's keys stay
-quiet while you type. `[drop]` asks first, then removes that part's answer
+The day view's inputs card has one row for your input (its answers) and
+one per sample (each part's expected answer and last result).
+`[confirm]` (or `c`) confirms a suggestion as scraped; `[+ add a sample]`
+adds a confirmed one. A row (or `i`, for your input) opens the input
+drawer on the right: a picker over every stored entry (your input,
+hand-placed ones, samples), label and owner (`label` and `owner` in
+`answers.toml`, edited inline), the file's path (click copies it),
+`[copy]` for the whole input, its shape (lines × line length, bytes,
+final newline), the characters used with counts, and the first 50 lines
+(long lines cut with `…`, the column under the pointer shown; `[more]`
+loads the next 50). "more" has facts about the text only: the grid size
+and where rare characters are, blank-line sections, numbers, and parsing
+traps (tabs, CRLF, trailing spaces, non-ASCII, no final newline, uneven
+lines). Esc closes it. Inputs only go to this dashboard. For a sample the
+drawer also has `[edit]`, which turns the expected answer into a box:
+enter saves it (`aoc samples confirm -answer X`, so editing a suggestion
+also confirms it), esc cancels, and the dashboard's keys stay quiet while
+you type; and `[drop]`, which asks first, then removes that part's answer
 (`aoc samples reject`). Past runs of a sample follow its corrected answer:
 their verdict is judged again against it (the run log itself is not
 edited); after a drop they keep the verdict they had.

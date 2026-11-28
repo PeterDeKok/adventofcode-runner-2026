@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Api, BenchVersion, Chunk, CommitStatus, DayTile, DayView, Part, Preview, Problem, Ready, Run, Sample, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, Chunk, CommitStatus, DayTile, DayView, Part, Preview, Problem, Ready, Run, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
@@ -10,7 +10,6 @@ import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
 import { commitRow } from "./commitflow";
 import { submitButton } from "./submitflow";
-import { editAction, editHint } from "./sampleedit";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
 
@@ -244,132 +243,6 @@ function verdictClass(v?: string): string {
     case "unverified": return "warn";
   }
   return "muted";
-}
-
-export function Samples(props: {
-  samples: Sample[]; part: number; onConfirm: (s: Sample) => void;
-  onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
-  // [edit]: confirm with this answer (null: saved, else why not); [drop]: remove the part's answer.
-  onEdit?: (s: Sample, answer: string) => Promise<string | null>;
-  onDrop?: (s: Sample) => void;
-}) {
-  const list = props.samples;
-  // The suggestion c confirms: the selected part's first one (as in App).
-  const cTarget = props.samples.find((x) => x.part === props.part && x.provenance === "suggested");
-  const [adding, setAdding] = useState(false);
-  const [input, setInput] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [addPart, setAddPart] = useState(props.part);
-  const [err, setErr] = useState<string | null>(null);
-  // The row whose expected answer is being edited (id + part), its box.
-  const [editing, setEditing] = useState<{ key: string; value: string; err: string | null; saving: boolean } | null>(null);
-  const save = async (s: Sample) => {
-    if (!editing || editing.saving || !props.onEdit) return;
-    const act = editAction(s, editing.value);
-    if (!act) { setEditing(null); return; }
-    setEditing({ ...editing, saving: true, err: null });
-    const e = await props.onEdit(s, act === "save" ? editing.value.trim() : "");
-    setEditing((cur) => cur && cur.key === editing.key ? (e ? { ...cur, saving: false, err: e } : null) : cur);
-  };
-  const add = async () => {
-    const e = await props.onAdd(addPart, input, answer);
-    setErr(e);
-    if (!e) { setAdding(false); setInput(""); setAnswer(""); }
-  };
-  const line = (s: Sample) => {
-    const last = s.last;
-    let tag = <span className="muted">[ -- ]</span>;
-    let detail: string;
-    if (s.provenance === "suggested") {
-      tag = <span className="warn">[ ?? ]</span>;
-      detail = `suggested ${s.expected} · unconfirmed, doesn't gate`;
-      if (last) detail += ` · got ${last.answer ?? "–"}`;
-    } else if (!last) {
-      detail = `expected ${s.expected} · not run yet`;
-    } else {
-      tag = last.verdict === "correct" ? <span className="ok">[pass]</span> : <span className="bad">[fail]</span>;
-      detail = `expected ${s.expected} · got ${last.answer ?? last.reason ?? "–"} · ${duration(last.metrics.wall_ns)}`;
-    }
-    const key = `${s.id}/${s.part}`;
-    const ed = editing?.key === key ? editing : null;
-    if (ed) {
-      // Typing here never reaches the normal-mode keys (App ignores keys
-      // aimed at an input); enter and esc are handled by the box itself.
-      return (
-        <div className="sample-edit" key={key} title={s.input}>
-          <div className="line">
-            {tag}
-            <span>sample {s.index}</span>
-            <span className="muted">expected</span>
-            <input aria-label={`expected answer of sample ${s.index} part ${s.part}`} value={ed.value} autoFocus disabled={ed.saving}
-              autoComplete="off" spellCheck={false}
-              onChange={(e) => setEditing({ ...ed, value: e.target.value, err: null })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") { e.preventDefault(); void save(s); }
-                if (e.key === "Escape") { e.preventDefault(); setEditing(null); }
-              }} />
-            <button className="link-btn" disabled={ed.saving} onClick={() => void save(s)}>[save]</button>
-            <button className="link-btn" disabled={ed.saving} onClick={() => setEditing(null)}>[cancel]</button>
-          </div>
-          <div className="hint">{ed.saving ? "saving…" : editHint(s)}{ed.err && <span className="bad"> · {ed.err}</span>}</div>
-        </div>
-      );
-    }
-    return (
-      <div className="line" key={key} title={s.input}>
-        {tag}
-        <span>sample {s.index}</span>
-        <span className="muted">{detail}</span>
-        {s.provenance === "suggested" && (
-          <>
-            <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>
-            {s === cTarget && <kbd>c</kbd>}
-          </>
-        )}
-        {props.onEdit && <button className="link-btn" title="correct the expected answer" onClick={() => setEditing({ key, value: s.expected, err: null, saving: false })}>[edit]</button>}
-        {props.onDrop && <button className="link-btn" title="remove this part's answer: the sample is no longer run for it" onClick={() => props.onDrop?.(s)}>[drop]</button>}
-      </div>
-    );
-  };
-  return (
-    <section>
-      <div className="sec-head">
-        <span>-- samples --</span>
-        <span className="keys">
-          <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add your own]"}</button>
-          {" · "}<kbd>t</kbd> run samples
-        </span>
-      </div>
-      {adding && (
-        <form className="add-sample" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <label className="field-label" htmlFor="sample-input">sample input</label>
-          <textarea id="sample-input" value={input} onChange={(e) => setInput(e.target.value)} rows={6} spellCheck={false} />
-          <div className="field">
-            <select aria-label="part" value={addPart} onChange={(e) => setAddPart(Number(e.target.value))}>
-              <option value={1}>part 1</option><option value={2}>part 2</option>
-            </select>
-            <input aria-label="expected answer" placeholder="expected answer" value={answer} onChange={(e) => setAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
-            <button className="primary" disabled={!input.trim() || !answer.trim()}>[add]</button>
-          </div>
-          <div className="hint">added samples are confirmed: they gate your runs{err && <span className="bad"> · {err}</span>}</div>
-        </form>
-      )}
-      {list.length === 0 ? <div className="empty">no samples yet</div> : [1, 2].map((part) => {
-        const mine = list.filter((x) => x.part === part);
-        if (mine.length === 0) return null;
-        const sel = part === props.part;
-        return (
-          <div key={part} className={`sample-part${sel ? " selected" : ""}`}>
-            <div className="sample-part-head">
-              -- part {part} --
-              {sel ? <span className="sel-mark"> ‹ selected</span> : <span className="muted"> <kbd>p</kbd> to select</span>}
-            </div>
-            <div className="list">{mine.map(line)}</div>
-          </div>
-        );
-      })}
-    </section>
-  );
 }
 
 /** The runs table's columns for one run (the main list and the watch section). */
