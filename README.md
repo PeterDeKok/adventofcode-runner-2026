@@ -689,6 +689,7 @@ VM per input instead of the warm dev VM:
 
 ```sh
 aoc vm status            # assets, KVM/QEMU, benchmark gate
+aoc vm recipes           # executor recipes in use: built-in, release or local
 aoc vm warm [DAY]        # the daemon boots the dev VM now (it does so 2 minutes before each unlock)
 aoc vm fetch             # release binaries: download this release's kernel + images (signed)
 make vm                  # from source: build them (Docker for the kernel only)
@@ -707,7 +708,12 @@ memory, adds the guest agent and your host's CA bundle (`SSL_CERT_FILE`,
 else the system bundle) and writes a read-only ext2 image. Unpacking the
 Debian package needs the host's `xz` (xz-utils). The images have `make` but
 no C toolchain (Go builds with `CGO_ENABLED=0`). Both formats are described
-in `aoc formats`.
+in `aoc formats`. Release binaries take newer recipes from the latest
+release's signed `executors.toml`. Your own executors go in the same format
+in `executors.toml` in the config dir: unsigned, listed as `local` by
+`aoc vm recipes`, and only under names of their own (a local `go` does not
+replace the built-in one). `aoc vm recipes` shows which recipe each executor
+uses and where it comes from.
 
 ### Benchmarking your own code
 

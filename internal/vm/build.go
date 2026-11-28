@@ -175,7 +175,7 @@ func Build(ctx context.Context, o BuildOptions) error {
 	}
 	recipes := o.Recipes
 	if recipes == nil {
-		recipes, _ = vmimage.Resolve(vmimage.Builtin(), nil, o.Version)
+		recipes, _ = vmimage.Resolve(vmimage.Builtin(), nil, nil, o.Version)
 	}
 	var known []string
 	for n := range recipes {

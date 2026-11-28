@@ -69,7 +69,7 @@ var builtinTOML []byte
 func init() {
 	formats.Register(formats.Format{
 		Name:     "executor-recipes",
-		Path:     "built into aoc (internal/vmimage/executors.toml)",
+		Path:     "built into aoc (internal/vmimage/executors.toml); executors.toml of a release; executors.toml in the config dir (your local recipes)",
 		Encoding: "TOML",
 		Schema:   RecipesSchema,
 		Doc: `Executor recipes: how aoc builds each VM executor image itself, from pinned upstream
@@ -80,7 +80,9 @@ file, unpacked at "to" after dropping "strip" leading path components) and kind 
 Debian package, url https://… on snapshot.debian.org, sha256 of the .deb; its data.tar.* is
 unpacked at the root, without maintainer scripts; xz data goes through the host's xz). Every download is
 checked against its sha256. aoc adds the guest agent, its settings and the host's CA bundle.
-A recipe's hash (sha256 of its canonical JSON with the file's schema) names its image.`,
+A recipe's hash (sha256 of its canonical JSON with the file's schema) names its image.
+Local recipes (the config dir's executors.toml) are unsigned, shown as local, and only add
+executors: a local recipe with a built-in or release executor's name is not used.`,
 		Example: Recipes{},
 	})
 }

@@ -2,6 +2,8 @@ package vmimage
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +52,7 @@ func TestReleaseRecipes(t *testing.T) {
 	if err != nil || note != "" || rel == nil || rel.Tag != "v1.3.0" {
 		t.Fatalf("refresh: %+v %q %v", rel, note, err)
 	}
-	got, notes := Resolve(Builtin(), rel, "v1.2.0")
+	got, notes := Resolve(Builtin(), rel, nil, "v1.2.0")
 	if got["go"].Origin != "release v1.3.0" || got["go"].Recipe.Download[1].SHA256 != pinA || got["node"].Origin != "built-in" {
 		t.Fatalf("resolved %+v", got)
 	}
@@ -58,11 +60,11 @@ func TestReleaseRecipes(t *testing.T) {
 	if _, ok := got["zig"]; ok || len(notes) != 1 || !strings.Contains(notes[0], "needs aoc >= v1.3.0") || !strings.Contains(notes[0], "aoc update") {
 		t.Fatalf("zig: %v", notes)
 	}
-	if got, _ := Resolve(Builtin(), rel, "v1.3.0"); got["zig"].Origin != "release v1.3.0" {
+	if got, _ := Resolve(Builtin(), rel, nil, "v1.3.0"); got["zig"].Origin != "release v1.3.0" {
 		t.Fatal("zig not taken by a new enough aoc")
 	}
 	// A binary newer than the release keeps its own recipes.
-	if got, _ := Resolve(Builtin(), rel, "v1.4.0"); got["go"].Origin != "built-in" {
+	if got, _ := Resolve(Builtin(), rel, nil, "v1.4.0"); got["go"].Origin != "built-in" {
 		t.Fatal("an older release's recipe replaced a newer aoc's")
 	}
 
@@ -91,5 +93,34 @@ func TestReleaseRecipes(t *testing.T) {
 	}
 	if kept, err := KeptRelease(data); err != nil || kept.Tag != "v1.3.0" {
 		t.Fatalf("kept %+v %v", kept, err)
+	}
+}
+
+func TestLocalRecipes(t *testing.T) {
+	cfg := t.TempDir()
+	if local, err := LoadLocal(cfg); err != nil || local != nil {
+		t.Fatalf("no file: %v %v", local, err)
+	}
+	// zig is new; go would replace the built-in one and is passed over.
+	os.WriteFile(filepath.Join(cfg, LocalRecipesFile), releaseRecipes(strings.Repeat("c", 64), "v0.0.0"), 0o644)
+	local, err := LoadLocal(cfg)
+	if err != nil || len(local) != 2 {
+		t.Fatalf("load: %v %v", local, err)
+	}
+	got, notes := Resolve(Builtin(), nil, local, "v1.0.0")
+	if got["zig"].Origin != "local" || got["go"].Origin != "built-in" {
+		t.Fatalf("resolved %+v", got)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], `local recipe "go" is not used`) || !strings.Contains(notes[0], "built-in") {
+		t.Fatalf("notes %v", notes)
+	}
+	// Nor does it replace a release recipe.
+	rel := &ReleaseRecipes{Tag: "v1.1.0", Recipes: local[1:]}
+	if got, notes := Resolve(Builtin(), rel, local, "v1.0.0"); got["zig"].Origin != "release v1.1.0" || len(notes) != 2 {
+		t.Fatalf("release zig: %+v %v", got["zig"], notes)
+	}
+	os.WriteFile(filepath.Join(cfg, LocalRecipesFile), []byte("schema = 1\n[[executor]]\nname = \"Bad Name\"\n"), 0o644)
+	if _, err := LoadLocal(cfg); err == nil || !strings.Contains(err.Error(), "bad name") {
+		t.Fatalf("bad local: %v", err)
 	}
 }

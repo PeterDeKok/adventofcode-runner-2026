@@ -185,10 +185,33 @@ type Resolved struct {
 	Origin string // "built-in", "release vX.Y.Z", "local"
 }
 
+// LocalRecipesFile is the user's own recipes, in the config dir (same
+// format, unsigned).
+const LocalRecipesFile = "executors.toml"
+
+// LoadLocal reads the user's local recipes from configDir; none is fine.
+func LoadLocal(configDir string) ([]Recipe, error) {
+	p := filepath.Join(configDir, LocalRecipesFile)
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rs, err := ParseRecipes(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	return rs.Executors, nil
+}
+
 // Resolve picks one recipe per executor: the built-in one, replaced by the
 // release's when the release is not older than this aoc and this aoc is new
-// enough for it. Notes say what was passed over and why.
-func Resolve(builtin map[string]Recipe, rel *ReleaseRecipes, current string) (map[string]Resolved, []string) {
+// enough for it, plus local recipes under names of their own (a local
+// recipe never replaces a built-in or release one: it is passed over with a
+// note). Notes say what was passed over and why.
+func Resolve(builtin map[string]Recipe, rel *ReleaseRecipes, local []Recipe, current string) (map[string]Resolved, []string) {
 	out := map[string]Resolved{}
 	for n, r := range builtin {
 		out[n] = Resolved{Recipe: r, Origin: "built-in"}
@@ -206,6 +229,17 @@ func Resolve(builtin map[string]Recipe, rel *ReleaseRecipes, current string) (ma
 				out[r.Name] = Resolved{Recipe: r, Origin: "release " + rel.Tag}
 			}
 		}
+	}
+	for _, r := range local {
+		if have, ok := out[r.Name]; ok {
+			notes = append(notes, fmt.Sprintf("local recipe %q is not used: %s has an executor of that name; give yours another name", r.Name, have.Origin))
+			continue
+		}
+		if err := r.CheckVersion(current); err != nil {
+			notes = append(notes, fmt.Sprintf("local recipe: %v", err))
+			continue
+		}
+		out[r.Name] = Resolved{Recipe: r, Origin: "local"}
 	}
 	sort.Strings(notes)
 	return out, notes

@@ -442,7 +442,8 @@ func sameFile(a, b string) bool {
 
 // vmRecipes resolves the executor recipes: built in, replaced by the latest
 // release's signed executors.toml for release binaries (refresh checks
-// GitHub first; otherwise what was kept). Source builds use their own.
+// GitHub first; otherwise what was kept; source builds use their own), plus
+// the user's local recipes from the config dir under names of their own.
 func vmRecipes(c *Ctx, a *app.App, refresh bool) (map[string]vmimage.Resolved, []string, error) {
 	var rel *vmimage.ReleaseRecipes
 	var notes []string
@@ -465,6 +466,10 @@ func vmRecipes(c *Ctx, a *app.App, refresh bool) (map[string]vmimage.Resolved, [
 			return nil, nil, err
 		}
 	}
-	res, more := vmimage.Resolve(vmimage.Builtin(), rel, version.Version)
+	local, err := vmimage.LoadLocal(a.Config.Dirs.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, more := vmimage.Resolve(vmimage.Builtin(), rel, local, version.Version)
 	return res, append(notes, more...), nil
 }
