@@ -5,7 +5,9 @@
 #
 # Updating a pin: change url and sha256 together (the checksum the project
 # publishes next to the download; for an oci base, the image index digest of
-# the tag named in the comment), then `make vm && make test-vm`.
+# the tag named in the comment; for a deb, its SHA256 in trixie's Packages
+# file, with a permanent snapshot.debian.org url), then
+# `make vm && make test-vm`.
 schema = 1
 
 [[executor]]
@@ -21,6 +23,12 @@ allow = ["proxy.golang.org:443", "sum.golang.org:443"]
   kind = "oci"
   url = "oci://registry-1.docker.io/library/debian"
   sha256 = "a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
+
+  # make (the Makefile form of the contract); depends only on libc6.
+  [[executor.download]]
+  kind = "deb"
+  url = "https://snapshot.debian.org/archive/debian/20250406T145741Z/pool/main/m/make-dfsg/make_4.4.1-2_amd64.deb"
+  sha256 = "70a9709e665383b06068ccd423d62ea191b65355f318a25565dbf324b254cec6"
 
   [[executor.download]]
   kind = "tar.gz"
@@ -57,6 +65,12 @@ allow = ["registry.npmjs.org:443"]
   kind = "oci"
   url = "oci://registry-1.docker.io/library/debian"
   sha256 = "a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
+
+  # make (the Makefile form of the contract); depends only on libc6.
+  [[executor.download]]
+  kind = "deb"
+  url = "https://snapshot.debian.org/archive/debian/20250406T145741Z/pool/main/m/make-dfsg/make_4.4.1-2_amd64.deb"
+  sha256 = "70a9709e665383b06068ccd423d62ea191b65355f318a25565dbf324b254cec6"
 
   [[executor.download]]
   kind = "tar.gz"

@@ -72,6 +72,14 @@ func Build(ctx context.Context, o BuildOptions) (string, error) {
 			if err := t.ApplyFile(p, true, ApplyOptions{To: d.To, Strip: d.Strip}); err != nil {
 				return "", fmt.Errorf("%s: %w", d.URL, err)
 			}
+		case KindDeb:
+			p, err := o.Cache.Get(ctx, d.URL, d.SHA256)
+			if err != nil {
+				return "", err
+			}
+			if err := t.ApplyDeb(p); err != nil {
+				return "", fmt.Errorf("%s: %w", d.URL, err)
+			}
 		default:
 			return "", fmt.Errorf("download %d: unknown kind %q", i+1, d.Kind)
 		}

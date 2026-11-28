@@ -32,6 +32,7 @@ const DefaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 const (
 	KindOCI   = "oci"    // an image's root filesystem: its layers, in order, from an OCI registry
 	KindTarGz = "tar.gz" // a gzip tarball unpacked at To
+	KindDeb   = "deb"    // a Debian package: its data.tar.* unpacked at the root
 )
 
 // Recipes is an executors file: the built-in one, later the signed
@@ -75,7 +76,9 @@ func init() {
 downloads (no Docker). Each [[executor]] has [[executor.download]] entries, applied in order:
 kind "oci" (first, exactly once: url oci://REGISTRY/REPOSITORY, sha256 the image index digest;
 its linux/amd64 layers form the base userland) and kind "tar.gz" (url https://…, sha256 of the
-file, unpacked at "to" after dropping "strip" leading path components). Every download is
+file, unpacked at "to" after dropping "strip" leading path components) and kind "deb" (a
+Debian package, url https://… on snapshot.debian.org, sha256 of the .deb; its data.tar.* is
+unpacked at the root, without maintainer scripts; xz data goes through the host's xz). Every download is
 checked against its sha256. aoc adds the guest agent, its settings and the host's CA bundle.
 A recipe's hash (sha256 of its canonical JSON with the file's schema) names its image.`,
 		Example: Recipes{},
@@ -151,8 +154,15 @@ func (r *Recipe) validate() error {
 			if d.Strip < 0 {
 				return fmt.Errorf("download %d: negative strip", i+1)
 			}
+		case KindDeb:
+			if !strings.HasPrefix(d.URL, "https://") {
+				return fmt.Errorf("download %d: url must be https://", i+1)
+			}
+			if d.To != "" || d.Strip != 0 {
+				return fmt.Errorf("download %d: a deb unpacks at the root (no to or strip)", i+1)
+			}
 		default:
-			return fmt.Errorf("download %d: unknown kind %q (want %s or %s)", i+1, d.Kind, KindOCI, KindTarGz)
+			return fmt.Errorf("download %d: unknown kind %q (want %s, %s or %s)", i+1, d.Kind, KindOCI, KindTarGz, KindDeb)
 		}
 	}
 	for _, p := range r.Path {
