@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameModel, rowText, type Shown } from "./framemodel";
+import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
 import { color256 } from "./ansi";
 import { parseData, type Frames } from "./viz";
 
@@ -192,6 +192,26 @@ describe("frame model", () => {
     expect(s[3].palette).toBeUndefined();
     expect(s[3].glyphs).toBeUndefined();
     expect(texts(s[3])).toEqual(["v#"]);
+  });
+
+  it("says the run's frame number, the gaps, and what the file says about itself", () => {
+    const w = new Writer();
+    w.frame("", ["#"]);
+    w.frame("", ["."], { skip: 7541 });
+    const open = frames(w.text());
+    const m = new FrameModel(open);
+    expect(frameCounter(m.frame(0), 2)).toBe("frame 1");
+    expect(frameCounter(m.frame(1), 2)).toBe("frame 7543 (2/2 in the file) · skipped 7541 before");
+    expect(fileNotes(open).open).toMatch(/^not closed/);
+    w.close(7541);
+    expect(fileNotes(frames(w.text()))).toEqual({ thinned: "thinned: 2 of 7543 frames kept, to stay under the file's budget" });
+    const closed = new Writer();
+    closed.frame("", ["#"]);
+    closed.close();
+    expect(fileNotes(frames(closed.text()))).toEqual({});
+    const old = frames('{"frame":["#"]}\n{"frame":["."]}\n');
+    expect(fileNotes(old)).toEqual({});
+    expect(frameCounter(new FrameModel(old).frame(1), 2)).toBe("frame 2/2");
   });
 
   it("counts a first frame past 1 as a gap", () => {

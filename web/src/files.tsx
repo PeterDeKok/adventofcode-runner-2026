@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
 import { coloured, drawCandidates, drawings, parseData, styleRow, ticks, type Drawing, type Frames, type Points } from "./viz";
-import { FrameModel, rowText, type Shown } from "./framemodel";
+import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
 import { css } from "./output";
 
 // Categorical order, validated for the dark surface (dataviz reference
@@ -217,6 +217,7 @@ export function FramesPlayer(props: { data: Frames }) {
   // gets the widest row's width (escapes take no room), so playing does not
   // make the box jump.
   const anyColour = useMemo(() => props.data.frames.some(coloured), [props.data]);
+  const notes = useMemo(() => fileNotes(props.data), [props.data]);
   return (
     <div className="replay">
       <div className="tabs">
@@ -226,8 +227,10 @@ export function FramesPlayer(props: { data: Frames }) {
         <select aria-label="frames per second" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
           {[2, 5, 10, 20, 50].map((v) => <option key={v} value={v}>{v}/s</option>)}
         </select>
-        <span className="muted">frame {i + 1}/{count}{f.label ? ` · ${f.label}` : ""}</span>
+        <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${f.label}` : ""}</span>
       </div>
+      {notes.thinned && <div className="muted">{notes.thinned}</div>}
+      {notes.open && <div className="warn">{notes.open}</div>}
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
       {anyColour ? <ColouredFrame frame={f} width={props.data.width} /> : <pre className="snippet replay-screen">{f.rows.map(rowText).join("\n")}</pre>}

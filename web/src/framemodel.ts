@@ -208,3 +208,25 @@ export class FrameModel {
     return { index: i, n: f.n, gap, label: f.label, palette: f.palette, glyphs: f.glyphs, rows, width, painted };
   }
 }
+
+/**
+ * The player's frame counter: the run's frame number and the gap before it
+ * ("frame 452 · skipped 7541 before"), with the place in the file when the
+ * two differ. Old files (no n): "frame 3/40".
+ */
+export function frameCounter(s: Shown, count: number): string {
+  if (s.n === undefined) return `frame ${s.index + 1}/${count}`;
+  let out = `frame ${s.n}`;
+  if (s.n !== s.index + 1) out += ` (${s.index + 1}/${count} in the file)`;
+  if (s.gap > 0) out += ` · skipped ${s.gap} before`;
+  return out;
+}
+
+/** What the file says about itself: thinned (the end line's tally), or not closed (no end line). */
+export function fileNotes(data: Frames): { thinned?: string; open?: string } {
+  const e = data.end;
+  if (e) return e.dropped > 0 ? { thinned: `thinned: ${e.written} of ${e.frames} frames kept, to stay under the file's budget` } : {};
+  // Old files (frames without n) never had an end line: nothing to say.
+  if (!data.frames.some((f) => f.n !== undefined)) return {};
+  return { open: "not closed: the run did not call Close (or was cut off), so frames held back for the end may be missing" };
+}
