@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 )
 
@@ -95,7 +96,11 @@ func (c *Cache) GetWith(ctx context.Context, label, sum string, newReq func(cont
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, MaxDownload+1))
+	var w io.Writer = io.MultiWriter(tmp, h)
+	if c.Log != nil && resp.ContentLength >= progressMin {
+		w = &progress{w: w, log: c.Log, label: label, total: resp.ContentLength}
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, MaxDownload+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -115,4 +120,27 @@ func (c *Cache) GetWith(ctx context.Context, label, sum string, newReq func(cont
 		return "", err
 	}
 	return dst, nil
+}
+
+// progressMin is the size from which a download reports its progress.
+const progressMin = 10 << 20
+
+// progress logs a download's progress at each quarter: plain lines, which
+// read well in a terminal and in a command's output on the dashboard alike.
+type progress struct {
+	w           io.Writer
+	log         io.Writer
+	label       string
+	total, done int64
+	quarter     int64
+}
+
+func (p *progress) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	p.done += int64(n)
+	if q := p.done * 4 / p.total; q > p.quarter && q < 4 {
+		p.quarter = q
+		fmt.Fprintf(p.log, "  %s: %d%% (%.0f of %.0f MB)\n", path.Base(p.label), q*25, float64(p.done)/1e6, float64(p.total)/1e6)
+	}
+	return n, err
 }

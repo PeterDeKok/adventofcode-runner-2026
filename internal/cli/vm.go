@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
@@ -353,25 +354,62 @@ func fetchVMTo(c *Ctx, a *app.App, tag, dir string) error {
 	return nil
 }
 
-// ensureVM makes sure VM assets exist and fit this binary: a release binary
-// fetches its own release's assets when they are missing or from another
-// version; a source build needs `make vm`.
+// ensureVM makes sure the VM assets fit this binary before a VM runs. The
+// kernel: a release binary fetches its own release's when it is missing or
+// from another release; a source build needs `make vm` (Docker). The
+// images: any executor without an up-to-date image (none yet, another
+// recipe, another host CA bundle, another agent protocol) is built here and
+// now from its recipe, with its progress on stderr (the first time
+// downloads a few hundred MB from upstream and takes a minute or two).
 func ensureVM(c *Ctx, a *app.App) error {
 	if err := vm.Platform(); err != nil {
 		return err
 	}
-	as, err := vm.LoadAssets(a.VMAssets())
-	ok := err == nil && as.Protocol == agent.Version
-	if ok && (!version.Release() || as.Source == "local" || as.Version == version.Version) {
+	dir := a.VMAssets()
+	as, err := vm.LoadAssets(dir)
+	_, kerr := os.Stat(filepath.Join(dir, "kernel", "bzImage"))
+	switch {
+	case version.Release() && (kerr != nil || err != nil || (as.Source == "release" && as.Version != version.Version)):
+		if err := fetchVM(c, a, ""); err != nil {
+			return err
+		}
+	case !version.Release() && kerr != nil:
+		return errors.New("no VM kernel: build it with `make vm` (Docker for the kernel; aoc then builds the images itself)")
+	}
+	recipes, notes, err := vmRecipes(c, a, false)
+	if err != nil {
+		return err
+	}
+	_, ca, err := vmimage.HostCABundle()
+	if err != nil {
+		return err
+	}
+	stale := vm.Stale(dir, recipes, sha256Hex(ca))
+	if len(stale) == 0 {
 		return nil
 	}
-	if !version.Release() {
-		if err == nil {
-			return fmt.Errorf("the VM images speak agent protocol %d, this aoc %d: rebuild them with `make vm`", as.Protocol, agent.Version)
-		}
-		return errors.New("no VM assets: build them with `make vm` (Docker for the kernel)")
+	for _, n := range notes {
+		fmt.Fprintln(c.Stderr, "note:", n)
 	}
-	return fetchVM(c, a, "")
+	var names, why []string
+	for n := range stale {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		why = append(why, n+" ("+stale[n]+")")
+	}
+	fmt.Fprintf(c.Stderr, "building VM images first: %s; the first build downloads a few hundred MB from upstream\n", strings.Join(why, ", "))
+	if err := buildVM(c, a, buildVMOptions{dir: dir, executors: names, keepKernel: true}); err != nil {
+		return fmt.Errorf("building the VM images: %w", err)
+	}
+	fmt.Fprintln(c.Stderr, "VM images ready")
+	return nil
+}
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // printPerfHelper explains host-side instruction counting and the aoc-perf

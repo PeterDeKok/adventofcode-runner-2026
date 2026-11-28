@@ -61,3 +61,36 @@ func TestManifestFromImageRecipe(t *testing.T) {
 		t.Fatal("no node image, but a manifest")
 	}
 }
+
+// What a first run (or a changed recipe or CA bundle) builds before use.
+func TestStale(t *testing.T) {
+	dir := t.TempDir()
+	recipes, _ := vmimage.Resolve(vmimage.Builtin(), nil, nil, "dev")
+	if st := Stale(dir, recipes, "ca"); st["go"] != "no image yet" || st["node"] != "no image yet" {
+		t.Fatalf("empty: %v", st)
+	}
+	os.MkdirAll(filepath.Join(dir, "images"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "kernel"), 0o755)
+	os.WriteFile(filepath.Join(dir, "kernel", "bzImage"), []byte("k"), 0o644)
+	os.WriteFile(filepath.Join(dir, "cache-template.ext4"), []byte("c"), 0o644)
+	images := map[string]Image{}
+	for n, r := range recipes {
+		os.WriteFile(filepath.Join(dir, "images", n+".ext2"), []byte(n), 0o644)
+		images[n] = Image{File: n + ".ext2", Recipe: r.Recipe.Hash(), CA: "ca"}
+	}
+	images["node"] = Image{File: "node.ext2", Recipe: "older", CA: "ca"}
+	if err := WriteAssets(dir, "local", "dev", images); err != nil {
+		t.Fatal(err)
+	}
+	st := Stale(dir, recipes, "ca")
+	if len(st) != 1 || st["node"] != "its recipe changed" {
+		t.Fatalf("recipe: %v", st)
+	}
+	if st := Stale(dir, recipes, "other-ca"); st["go"] != "the host CA bundle changed" {
+		t.Fatalf("ca: %v", st)
+	}
+	os.Remove(filepath.Join(dir, "images", "go.ext2"))
+	if st := Stale(dir, recipes, "ca"); st["go"] != "its file is missing" {
+		t.Fatalf("file: %v", st)
+	}
+}

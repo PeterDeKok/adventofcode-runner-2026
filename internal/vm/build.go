@@ -93,6 +93,7 @@ type Image struct {
 	Recipe string          `json:"recipe,omitempty" doc:"hash of the executor recipe it was built from (empty: a release image)"`
 	Key    string          `json:"key,omitempty" doc:"hash of everything it was built from: recipe, guest agent, host CA bundle, builder version"`
 	Origin string          `json:"origin,omitempty" doc:"where the recipe came from: built-in, release vX.Y.Z or local"`
+	CA     string          `json:"ca,omitempty" doc:"sha256 of the host CA bundle it carries"`
 	Spec   *vmimage.Recipe `json:"spec,omitempty" doc:"the recipe itself: its VMs' network allowlist and environments come from here"`
 }
 
@@ -207,6 +208,13 @@ func Build(ctx context.Context, o BuildOptions) error {
 			return err
 		}
 	}
+	// One build at a time per assets directory (the daemon and a command
+	// may both start one); the second finds the first's images up to date.
+	lock, err := store.LockFile(filepath.Join(o.Dir, ".build.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
 
 	if o.NoKernel {
 		if _, err := os.Stat(filepath.Join(o.Dir, "kernel", "bzImage")); err != nil {
@@ -241,7 +249,7 @@ func Build(ctx context.Context, o BuildOptions) error {
 		if err != nil {
 			return err
 		}
-		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r}
+		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r, CA: sha256Hex(ca)}
 	}
 	if err := ensureCacheTemplate(o.Dir, o.CacheMB); err != nil {
 		return err
@@ -250,6 +258,37 @@ func Build(ctx context.Context, o BuildOptions) error {
 		return err
 	}
 	return pruneImages(o.Dir, images, o.Log)
+}
+
+// Stale lists the executors whose image must be (re)built before use, with
+// why: no image, built from another recipe, carrying another CA bundle, or
+// for another agent protocol. caHash is HostCABundle's content hash.
+func Stale(dir string, recipes map[string]vmimage.Resolved, caHash string) map[string]string {
+	out := map[string]string{}
+	a, err := LoadAssets(dir)
+	for name, r := range recipes {
+		im, ok := a.Images[name]
+		switch {
+		case err != nil || !ok:
+			out[name] = "no image yet"
+		case im.Recipe != r.Recipe.Hash():
+			out[name] = "its recipe changed"
+		case im.CA != caHash:
+			out[name] = "the host CA bundle changed"
+		case a.Protocol != agent.Version:
+			out[name] = "built for another aoc"
+		default:
+			if _, serr := os.Stat(filepath.Join(dir, "images", im.File)); serr != nil {
+				out[name] = "its file is missing"
+			}
+		}
+	}
+	return out
+}
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // keptImages are the images vm.json in dir names whose files are there.

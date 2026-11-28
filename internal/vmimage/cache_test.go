@@ -1,6 +1,7 @@
 package vmimage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,10 +31,26 @@ func fakeFiles(t *testing.T, files map[string][]byte) (*httptest.Server, *atomic
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 		w.Write(b)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &hits
+}
+
+func TestDownloadProgress(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), progressMin+1)
+	srv, _ := fakeFiles(t, map[string][]byte{"/big.tar.gz": body})
+	var log strings.Builder
+	c := &Cache{Dir: t.TempDir(), Log: &log}
+	if _, err := c.Get(context.Background(), srv.URL+"/big.tar.gz", sum(body)); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"big.tar.gz: 25%", "big.tar.gz: 50%", "big.tar.gz: 75%"} {
+		if !strings.Contains(log.String(), q) {
+			t.Fatalf("no %q in %q", q, log.String())
+		}
+	}
 }
 
 func TestCacheDownloadsOnceAndVerifies(t *testing.T) {

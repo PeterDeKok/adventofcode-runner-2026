@@ -141,7 +141,8 @@ func sampleNote(rec runs.Record) string {
 
 // WatchExecutor is where the daemon's watch runs execute: natively with
 // run_mode = "native", else in the warm dev VM, which must be usable now
-// (the daemon cannot ask to download images; `aoc run` once does).
+// (a watch run does not start a minutes-long image build; `aoc run` once,
+// or aoc vm build, builds them).
 func WatchExecutor(a *app.App) (executor.Executor, error) {
 	if a.RunMode() == app.RunNative {
 		return executor.Native{}, nil
@@ -150,7 +151,7 @@ func WatchExecutor(a *app.App) (executor.Executor, error) {
 		return nil, fmt.Errorf("%w; for this machine's toolchain set run_mode = \"native\" (aoc setup)", err)
 	}
 	if as, err := vm.LoadAssets(a.VMAssets()); err != nil || as.Protocol != agent.Version {
-		return nil, errors.New("the dev VM's images are missing or outdated: `aoc run DAY` once sets them up (or set run_mode = \"native\")")
+		return nil, errors.New("the dev VM's images are missing or outdated: `aoc run DAY` once builds them (or aoc vm build; or set run_mode = \"native\")")
 	}
 	return a.Dev(), nil
 }

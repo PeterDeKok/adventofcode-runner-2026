@@ -700,7 +700,13 @@ make test-vm             # the VM tests against those assets
 Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
 binaries fetch the kernel from their release (it ships with its source) and
 build the images on this machine, with aoc itself as the guest agent; no
-images are downloaded from the release. A source build makes the
+images are downloaded from the release. The first VM run (`aoc run`,
+`aoc test`, `aoc bench`) builds any image that is missing or out of date
+(another recipe, another host CA bundle, another aoc) before it starts,
+with its progress on stderr; the first build downloads a few hundred MB
+from upstream and takes a minute or two, later ones reuse the downloads.
+The daemon's watch runs do not start a build: they ask for one `aoc run`.
+A source build makes the
 guest kernel (pinned Linux LTS, everything built in) with Docker. aoc builds
 the executor images itself, without Docker or root, from the recipes in
 `internal/vmimage/executors.toml`: it downloads the pinned parts from
