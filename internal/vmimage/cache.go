@@ -23,6 +23,15 @@ type Cache struct {
 	Dir    string
 	Client *http.Client // default http.DefaultClient
 	Log    io.Writer    // one line per download; nil for none
+
+	registryScheme string // "https"; tests use "http" for a fake registry
+}
+
+func (c *Cache) client() *http.Client {
+	if c.Client != nil {
+		return c.Client
+	}
+	return http.DefaultClient
 }
 
 // Path is where the file with this sha256 is (or would be) kept.
@@ -62,21 +71,20 @@ func (c *Cache) GetWith(ctx context.Context, label, sum string, newReq func(cont
 		return "", err
 	}
 	req.Header.Set("User-Agent", "aoc")
-	client := c.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := c.client().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", label, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized && resp.Header.Get("WWW-Authenticate") != "" {
+		return "", &unauthorized{challenge: resp.Header.Get("WWW-Authenticate")}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download %s: %s", label, resp.Status)
 	}
 	if c.Log != nil {
 		size := ""
-		if resp.ContentLength > 0 {
+		if resp.ContentLength >= 1e6 {
 			size = fmt.Sprintf(" (%.1f MB)", float64(resp.ContentLength)/1e6)
 		}
 		fmt.Fprintf(c.Log, "downloading %s%s\n", label, size)
