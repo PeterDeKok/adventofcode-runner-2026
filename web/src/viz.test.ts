@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coloured, drawCandidates, drawings, paletteStyle, parseData, rowWidth, styleRow, ticks } from "./viz";
+import { coloured, drawCandidates, drawings, paletteEntry, paletteStyle, parseData, rowWidth, styleRow, ticks } from "./viz";
 import { color256 } from "./ansi";
 
 describe("parseData", () => {
@@ -9,7 +9,22 @@ describe("parseData", () => {
   });
   it("reads frames", () => {
     const d = parseData('{"frame":["#.",".#"],"label":"step 1"}\n{"frame":[".#","#."]}\n');
-    expect(d).toEqual({ kind: "frames", frames: [{ label: "step 1", rows: ["#.", ".#"] }, { rows: [".#", "#."] }], skipped: 0 });
+    expect(d).toEqual({ kind: "frames", frames: [{ label: "step 1", rows: ["#.", ".#"] }, { rows: [".#", "#."] }], skipped: 0, chars: ["#", "."], width: 2, height: 2 });
+  });
+  it("reads compact frames: n, deltas, the end line; a chart's end line is not skipped", () => {
+    const d = parseData('{"frame":["...."],"n":1}\n{"delta":[[0,1,"#",[2,"O"]]],"h":1,"n":3,"label":"x"}\n{"end":{"frames":3,"written":2,"dropped":1}}\n');
+    expect(d).toEqual({
+      kind: "frames", skipped: 0, chars: [".", "#", "O"], width: 4, height: 1, end: { frames: 3, written: 2, dropped: 1 },
+      frames: [{ rows: ["...."], n: 1 }, { delta: [[0, 1, "#", [2, "O"]]], h: 1, n: 3, label: "x" }],
+    });
+    const c = parseData('{"x":1,"y":2}\n{"end":{}}\n');
+    expect(c).toEqual({ kind: "points", series: [{ name: "", points: [[1, 2]] }], skipped: 0 });
+  });
+  it("skips malformed deltas", () => {
+    for (const bad of ['[[0]]', '[[0,-2,"#"]]', '[[0,0,[1]]]', '[[0,0,3]]', '"x"']) {
+      const d = parseData(`{"frame":["."]}\n{"delta":${bad},"h":1}\n`);
+      expect(d?.kind === "frames" && d.skipped).toBe(1);
+    }
   });
   it("is null for anything else", () => {
     expect(parseData('{"level":"info"}\n')).toBeNull();
@@ -27,8 +42,8 @@ describe("ticks", () => {
 describe("drawings", () => {
   it("loads the run's data files, small enough, in name order", () => {
     expect(drawCandidates([
-      { name: "b.jsonl", size: 10 }, { name: "a.ndjson", size: 10 }, { name: "pic.png", size: 10 }, { name: "huge.jsonl", size: 64 << 20 },
-    ])).toEqual(["a.ndjson", "b.jsonl"]);
+      { name: "b.jsonl", size: 10 }, { name: "a.ndjson", size: 10 }, { name: "pic.png", size: 10 }, { name: "huge.jsonl", size: 64 << 20 }, { name: "thinned.jsonl", size: 32 << 20 },
+    ])).toEqual(["a.ndjson", "b.jsonl", "thinned.jsonl"]);
   });
   it("keeps frames files, one drawing each; points files are charts", () => {
     const got = drawings([
@@ -73,6 +88,13 @@ describe("coloured frames", () => {
     expect(paletteStyle("#12")).toBeNull();
     expect(paletteStyle(3)).toBeNull();
   });
+  it("splits a glyph off a palette value", () => {
+    expect(paletteEntry("red arrow-up")).toEqual({ style: { fg: color256(1) }, glyph: "arrow-up" });
+    expect(paletteEntry("bright red Block")).toEqual({ style: { fg: color256(9) }, glyph: "block" });
+    expect(paletteEntry("ring")).toEqual({ style: {}, glyph: "ring" });
+    expect(paletteEntry("#abc")).toEqual({ style: { fg: "#abc" } });
+    expect(paletteEntry("red spiral")).toBeNull();
+  });
   it("lets a row's own ANSI codes win over the palette for their cells", () => {
     const pal = { "#": { fg: "green" }, ".": { dim: true } };
     const runs = styleRow("#.\x1b[31m#.\x1b[0m#", pal);
@@ -89,7 +111,7 @@ describe("coloured frames", () => {
   });
   it("leaves frames without colour as they were", () => {
     const d = parseData('{"frame":["#.",".#"],"label":"step 1"}\n');
-    expect(d).toEqual({ kind: "frames", frames: [{ label: "step 1", rows: ["#.", ".#"] }], skipped: 0 });
+    expect(d).toEqual({ kind: "frames", frames: [{ label: "step 1", rows: ["#.", ".#"] }], skipped: 0, chars: ["#", "."], width: 2, height: 2 });
     if (d?.kind === "frames") expect(coloured(d.frames[0])).toBe(false);
   });
 });

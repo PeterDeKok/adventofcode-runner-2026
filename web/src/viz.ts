@@ -1,12 +1,21 @@
 // Data a run wrote to AOC_OUT as JSON lines, in one of two shapes:
 //
 //   points: {"x": 3, "y": 17, "series": "queue"}     one per line; series optional
-//   frames: {"frame": ["#..", ".#."], "label": "step 3"}   label optional
+//   frames: {"frame": ["#..", ".#."], "n": 3, "label": "step 3"}   n and label optional
 //
 // Frames may be coloured: rows can hold ANSI SGR colour codes, and a
 // palette line {"palette": {"#": "green", "O": "#e06c75", ".": "dim"}}
 // colours by character every frame after it, until the next palette line.
-// A palette line is neither a frame nor a point, and not a skipped line.
+// A palette value may name a glyph after the colour ("red arrow-up"), drawn
+// by the pixel view. A palette line is neither a frame nor a point, and not
+// a skipped line.
+//
+// Compact frames (lib/draw's frames.go writes and defines them): a delta
+// line {"delta": [[row, col, segment...]], "h": 4, "n": 2} changes the
+// frame before it, and an end line {"end": {"frames", "written",
+// "dropped"}} says the run closed the file. n numbers every frame the run
+// drew, written or not: gaps are frames thinning dropped. Deltas stay
+// compact here; framemodel.ts rebuilds a frame when it is shown.
 //
 // Lines that do not fit are skipped; a file is the kind its first fitting
 // line says.
@@ -14,9 +23,33 @@ import { color256, parseAnsi, type Style } from "./ansi";
 
 /** A palette: the style per character (a single code point). */
 export type Palette = Record<string, Style>;
-export interface Frame { label?: string; rows: string[]; palette?: Palette }
+/** The glyphs a palette value may name, drawn by the pixel view (lib/draw Palette). */
+export const GLYPHS = ["block", "square", "dot", "circle", "ring", "cross", "plus", "diamond", "arrow-up", "arrow-down", "arrow-left", "arrow-right"] as const;
+export type Glyph = (typeof GLYPHS)[number];
+/** A delta segment: text as is, or [count, "c"], one character repeated. */
+export type Segment = string | [number, string];
+/** A delta entry: [row, col, segment...]; col -1 is the whole row. */
+export type DeltaEntry = [number, number, ...Segment[]];
+/**
+ * One frame line: a whole frame (rows), or a delta on the frame before it
+ * (delta, h). n: the run's frame number (absent in old files).
+ */
+export interface Frame {
+  label?: string; n?: number; rows?: string[]; delta?: DeltaEntry[]; h?: number;
+  palette?: Palette; glyphs?: Record<string, Glyph>;
+}
+/** The end line Close writes: frames drawn, written, dropped (thinned). */
+export interface End { frames: number; written: number; dropped: number }
 export interface Points { kind: "points"; series: { name: string; points: [number, number][] }[]; skipped: number }
-export interface Frames { kind: "frames"; frames: Frame[]; skipped: number }
+export interface Frames {
+  kind: "frames"; frames: Frame[]; skipped: number;
+  /** The end line; absent when the run did not close the file. */
+  end?: End;
+  /** Characters in any frame, in order of first appearance (escapes not counted). */
+  chars: string[];
+  /** The largest frame: most rows, widest row (code points, escapes take no room). */
+  width: number; height: number;
+}
 
 // The 16 ANSI colour names, as the terminal views draw them (ansi.ts).
 const ansiNames = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
@@ -40,15 +73,105 @@ export function paletteStyle(v: unknown): Style | null {
   return null;
 }
 
+/** A palette value split into its colour and glyph: "red arrow-up", "arrow-up", "red". */
+export function paletteEntry(v: unknown): { style: Style; glyph?: Glyph } | null {
+  if (typeof v !== "string") return null;
+  const words = v.trim().split(/\s+/);
+  const last = words[words.length - 1].toLowerCase();
+  const glyph = (GLYPHS as readonly string[]).includes(last) ? (last as Glyph) : undefined;
+  if (glyph) words.pop();
+  if (words.length === 0) return glyph ? { style: {}, glyph } : null;
+  const style = paletteStyle(words.join(" "));
+  if (!style) return null;
+  return glyph ? { style, glyph } : { style };
+}
+
 /** A palette line's map, resolved: single characters only, known colours only. */
 export function parsePalette(m: unknown): Palette | undefined {
-  if (!m || typeof m !== "object" || Array.isArray(m)) return undefined;
-  const out: Palette = {};
+  return parsePaletteLine(m).palette;
+}
+
+/** A palette line's colours and glyphs, each undefined when empty. */
+export function parsePaletteLine(m: unknown): { palette?: Palette; glyphs?: Record<string, Glyph> } {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return {};
+  const palette: Palette = {};
+  const glyphs: Record<string, Glyph> = {};
   for (const [ch, v] of Object.entries(m as Record<string, unknown>)) {
-    const st = paletteStyle(v);
-    if (st && [...ch].length === 1) out[ch] = st;
+    const e = paletteEntry(v);
+    if (!e || [...ch].length !== 1) continue;
+    palette[ch] = e.style;
+    if (e.glyph) glyphs[ch] = e.glyph;
   }
-  return Object.keys(out).length > 0 ? out : undefined;
+  return {
+    palette: Object.keys(palette).length > 0 ? palette : undefined,
+    glyphs: Object.keys(glyphs).length > 0 ? glyphs : undefined,
+  };
+}
+
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+
+/** A delta line's entries, checked (rows within h); null when any entry is malformed. */
+function parseDelta(d: unknown, h: number): DeltaEntry[] | null {
+  if (!Array.isArray(d)) return null;
+  for (const e of d) {
+    if (!Array.isArray(e) || e.length < 2 || !isInt(e[0]) || !isInt(e[1]) || e[0] < 0 || e[0] >= h || e[1] < -1) return null;
+    for (let k = 2; k < e.length; k++) {
+      const s = e[k];
+      if (typeof s === "string") continue;
+      if (!Array.isArray(s) || s.length !== 2 || !isInt(s[0]) || s[0] < 0 || typeof s[1] !== "string") return null;
+    }
+  }
+  return d as DeltaEntry[];
+}
+
+/** The text a delta entry writes, decoded. */
+export function entryText(e: DeltaEntry): string {
+  let t = "";
+  for (let k = 2; k < e.length; k++) {
+    const s = e[k] as Segment;
+    t += typeof s === "string" ? s : s[1].repeat(s[0]);
+  }
+  return t;
+}
+
+/** Code points in a decoded entry, without building its text. */
+function entryLen(e: DeltaEntry): number {
+  let n = 0;
+  for (let k = 2; k < e.length; k++) {
+    const s = e[k] as Segment;
+    n += typeof s === "string" ? cpLen(s) : s[0] * cpLen(s[1]);
+  }
+  return n;
+}
+
+/** Code points in s (a surrogate pair counts once). */
+export function cpLen(s: string): number {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00) { n--; i++; }
+  }
+  return n;
+}
+
+/** The characters of the frames in order of first appearance, collected fast (big files). */
+class CharSet {
+  readonly list: string[] = [];
+  private bmp = new Uint8Array(65536);
+  private astral = new Set<number>();
+  add(s: string) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+        const cp = s.codePointAt(i)!;
+        i++;
+        if (!this.astral.has(cp)) { this.astral.add(cp); this.list.push(String.fromCodePoint(cp)); }
+      } else if (!this.bmp[c]) {
+        this.bmp[c] = 1;
+        this.list.push(String.fromCharCode(c));
+      }
+    }
+  }
 }
 
 export function parseData(text: string): Points | Frames | null {
@@ -56,7 +179,17 @@ export function parseData(text: string): Points | Frames | null {
   const frames: Frame[] = [];
   let kind: "points" | "frames" | null = null;
   let skipped = 0;
-  let palette: Palette | undefined;
+  let pal: { palette?: Palette; glyphs?: Record<string, Glyph> } = {};
+  let end: End | undefined;
+  const chars = new CharSet();
+  let width = 0, height = 0;
+  let h = -1; // rows of the frame before (-1: none yet, so a delta has nothing to change)
+  const push = (f: Frame, n: number | undefined) => {
+    if (n !== undefined) f.n = n;
+    if (pal.palette) f.palette = pal.palette;
+    if (pal.glyphs) f.glyphs = pal.glyphs;
+    frames.push(f);
+  };
   for (const line of text.split("\n")) {
     const t = line.trim();
     if (!t) continue;
@@ -64,8 +197,14 @@ export function parseData(text: string): Points | Frames | null {
     try { o = JSON.parse(t); } catch { skipped++; continue; }
     if (!o || typeof o !== "object" || Array.isArray(o)) { skipped++; continue; }
     const r = o as Record<string, unknown>;
+    const n = isInt(r.n) ? r.n : undefined;
+    const label = typeof r.label === "string" ? r.label : undefined;
     if ("palette" in r && !("frame" in r)) {
-      palette = parsePalette(r.palette); // {} (or nothing usable) ends the colouring
+      pal = parsePaletteLine(r.palette); // {} (or nothing usable) ends the colouring
+    } else if (r.end && typeof r.end === "object" && !Array.isArray(r.end)) {
+      const e = r.end as Record<string, unknown>;
+      // A chart's end line has no tally: closed, nothing more to say.
+      end = isInt(e.frames) && isInt(e.written) && isInt(e.dropped) ? { frames: e.frames, written: e.written, dropped: e.dropped } : { frames: 0, written: 0, dropped: 0 };
     } else if (kind !== "frames" && typeof r.x === "number" && typeof r.y === "number") {
       kind = "points";
       const name = typeof r.series === "string" ? r.series : "";
@@ -73,20 +212,42 @@ export function parseData(text: string): Points | Frames | null {
       series.get(name)!.push([r.x, r.y]);
     } else if (kind !== "points" && Array.isArray(r.frame) && r.frame.every((x) => typeof x === "string")) {
       kind = "frames";
-      const f: Frame = { label: typeof r.label === "string" ? r.label : undefined, rows: r.frame as string[] };
-      if (palette) f.palette = palette;
-      frames.push(f);
+      const rows = r.frame as string[];
+      push({ label, rows }, n);
+      h = rows.length;
+      height = Math.max(height, h);
+      for (const row of rows) {
+        const vis = row.includes("\x1b") ? row.replace(escapes, "") : row;
+        chars.add(vis);
+        width = Math.max(width, cpLen(vis));
+      }
+    } else if (kind === "frames" && h >= 0 && isInt(r.h) && r.h >= 0 && parseDelta(r.delta, r.h)) {
+      const delta = r.delta as DeltaEntry[];
+      push({ label, delta, h: r.h }, n);
+      h = r.h;
+      height = Math.max(height, h);
+      for (const e of delta) {
+        for (let k = 2; k < e.length; k++) {
+          const s = e[k] as Segment;
+          chars.add(typeof s === "string" ? s : s[1]);
+        }
+        width = Math.max(width, Math.max(e[1], 0) + entryLen(e));
+      }
     } else {
       skipped++;
     }
   }
   if (kind === "points") return { kind, series: [...series].map(([name, points]) => ({ name, points })), skipped };
-  if (kind === "frames") return { kind, frames, skipped };
+  if (kind === "frames") {
+    const out: Frames = { kind, frames, skipped, chars: chars.list, width, height };
+    if (end) out.end = end;
+    return out;
+  }
   return null;
 }
 
 // eslint-disable-next-line no-control-regex
-const escapes = /\x1b(?:\[[0-9;?]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+export const escapes = /\x1b(?:\[[0-9;?]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** A row's width on screen: escape sequences take no room. */
 export function rowWidth(row: string): number {
@@ -95,7 +256,7 @@ export function rowWidth(row: string): number {
 
 /** Whether a frame needs colour at all (escapes in a row, or a palette). */
 export function coloured(f: Frame): boolean {
-  return !!f.palette || f.rows.some((r) => r.includes("\x1b"));
+  return !!f.palette || !!f.rows?.some((r) => r.includes("\x1b"));
 }
 
 const plain = (s: Style) => !s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline;
@@ -124,7 +285,8 @@ export interface Drawing { name: string; data: Frames }
 
 // Data files bigger than this are not loaded for the draw tab (the files
 // list can still draw them on request): a browser tab parses them whole.
-const DRAW_MAX = 16 << 20;
+// lib/draw keeps a frames file under 32 MiB (thinning), plus its end line.
+export const DRAW_MAX = 33 << 20;
 
 /** The run's data files worth loading for the draw tab, in name order. */
 export function drawCandidates(files: { name: string; size: number }[]): string[] {

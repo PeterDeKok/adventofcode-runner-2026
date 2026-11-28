@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { coloured, drawCandidates, drawings, parseData, rowWidth, styleRow, ticks, type Drawing, type Frame, type Frames, type Points } from "./viz";
+import { coloured, drawCandidates, drawings, parseData, styleRow, ticks, type Drawing, type Frames, type Points } from "./viz";
+import { FrameModel, rowText, type Shown } from "./framemodel";
 import { css } from "./output";
 
 // Categorical order, validated for the dark surface (dataviz reference
@@ -198,49 +199,49 @@ export function PointsChart(props: { data: Points }) {
   );
 }
 
-/** Frames (rows of text) played as an animation. */
+/** Frames (rows of text) played as an animation, rebuilt from the file's compact lines as they are shown. */
 export function FramesPlayer(props: { data: Frames }) {
-  const { frames } = props.data;
-  const [i, setI] = useState(frames.length - 1);
+  const model = useMemo(() => new FrameModel(props.data), [props.data]);
+  const count = model.length;
+  const [i, setI] = useState(count - 1);
   const [playing, setPlaying] = useState(false);
   const [fps, setFps] = useState(10);
   useEffect(() => {
     if (!playing) return;
-    if (i >= frames.length - 1) { setPlaying(false); return; }
+    if (i >= count - 1) { setPlaying(false); return; }
     const t = setTimeout(() => setI((x) => x + 1), 1000 / fps);
     return () => clearTimeout(t);
-  }, [playing, i, fps, frames.length]);
-  const f = frames[Math.min(i, frames.length - 1)];
+  }, [playing, i, fps, count]);
+  const f = useMemo(() => model.frame(i), [model, i]);
   // Frames without colour render exactly as before; with it, every frame
   // gets the widest row's width (escapes take no room), so playing does not
   // make the box jump.
-  const anyColour = useMemo(() => frames.some(coloured), [frames]);
-  const width = useMemo(() => (anyColour ? frames.reduce((w, x) => x.rows.reduce((v, row) => Math.max(v, rowWidth(row)), w), 0) : 0), [frames, anyColour]);
+  const anyColour = useMemo(() => props.data.frames.some(coloured), [props.data]);
   return (
     <div className="replay">
       <div className="tabs">
-        <button className="link-btn" onClick={() => { if (i >= frames.length - 1) setI(0); setPlaying(!playing); }}>[{playing ? "pause" : "play"}]</button>
+        <button className="link-btn" onClick={() => { if (i >= count - 1) setI(0); setPlaying(!playing); }}>[{playing ? "pause" : "play"}]</button>
         <button className="link-btn" onClick={() => { setPlaying(false); setI(Math.max(0, i - 1)); }}>[◀]</button>
-        <button className="link-btn" onClick={() => { setPlaying(false); setI(Math.min(frames.length - 1, i + 1)); }}>[▶]</button>
+        <button className="link-btn" onClick={() => { setPlaying(false); setI(Math.min(count - 1, i + 1)); }}>[▶]</button>
         <select aria-label="frames per second" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
           {[2, 5, 10, 20, 50].map((v) => <option key={v} value={v}>{v}/s</option>)}
         </select>
-        <span className="muted">frame {i + 1}/{frames.length}{f.label ? ` · ${f.label}` : ""}</span>
+        <span className="muted">frame {i + 1}/{count}{f.label ? ` · ${f.label}` : ""}</span>
       </div>
-      <input className="replay-pos" type="range" min={0} max={frames.length - 1} value={i} aria-label="frame"
+      <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
-      {anyColour ? <ColouredFrame frame={f} width={width} /> : <pre className="snippet replay-screen">{f.rows.join("\n")}</pre>}
+      {anyColour ? <ColouredFrame frame={f} width={props.data.width} /> : <pre className="snippet replay-screen">{f.rows.map(rowText).join("\n")}</pre>}
     </div>
   );
 }
 
 /** A frame with its ANSI colours and palette applied, row by row. */
-function ColouredFrame(props: { frame: Frame; width: number }) {
+function ColouredFrame(props: { frame: Shown; width: number }) {
   return (
     <pre className="snippet replay-screen" style={{ minWidth: `${props.width}ch` }}>
       {props.frame.rows.map((row, r) => (
         <div key={r}>
-          {row === "" ? "\u00a0" : styleRow(row, props.frame.palette).map((x, i) => <span key={i} style={css(x.style)}>{x.text}</span>)}
+          {row.cp.length === 0 ? "\u00a0" : styleRow(row.raw ?? rowText(row), props.frame.palette).map((x, i) => <span key={i} style={css(x.style)}>{x.text}</span>)}
         </div>
       ))}
     </pre>
