@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
 import { completeDash, dashCommands, scope, scopePrefixes, type DashCtx } from "./dashcmd";
+import { keepSel, sameItems } from "./cmdlist";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -41,6 +42,15 @@ export function CommandBar(props: {
   // on screen as the list changes.
   const bar = useRef<HTMLElement>(null);
   useEffect(() => { bar.current?.scrollIntoView({ block: "nearest" }); }, [items.length]);
+  // The dashboard re-renders every second and reloads its state now and then,
+  // which refreshes this list. Only a new line, or moving the selection,
+  // scrolls the list: a refresh leaves where the user scrolled it alone.
+  const list = useRef<HTMLDivElement>(null);
+  const shownFor = useRef<string | null>(null);
+  const [shown, setShown] = useState(0); // bumped when a new line's list is shown
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [sel, shown]);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
@@ -52,10 +62,18 @@ export function CommandBar(props: {
       const dash = sc.only !== "aoc" && props.dash ? pre(completeDash(sc.rest, props.dash)) : [];
       const prefixes = sc.only === null && !line.includes(" ") ? scopePrefixes.filter((p) => p.text.startsWith(line.trimStart())) : [];
       const merge = (c: Completion[]) => [...prefixes, ...dash, ...pre(c)].sort((a, b) => a.text.localeCompare(b.text));
-      if (sc.only === "dashboard") { setItems(merge([])); setSel(0); return; }
+      const show = (c: Completion[]) => {
+        const next = merge(c);
+        const same = shownFor.current === line;
+        shownFor.current = line;
+        setItems((prev) => sameItems(prev, next) ? prev : next);
+        setSel((s) => keepSel(same, s, next.length));
+        if (!same) setShown((n) => n + 1);
+      };
+      if (sc.only === "dashboard") { show([]); return; }
       props.api.complete(sc.rest, props.day)
-        .then((c) => { if (live) { setItems(merge(c)); setSel(0); } })
-        .catch(() => { if (live) { setItems(merge([])); setSel(0); } });
+        .then((c) => { if (live) show(c); })
+        .catch(() => { if (live) show([]); });
     }, 60);
     return () => { live = false; clearTimeout(t); };
   }, [line, props.api, props.day, props.dash]);
@@ -110,12 +128,11 @@ export function CommandBar(props: {
         <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
       </div>
       {items.length > 0 && (
-        <div role="listbox" className="suggestions">
+        <div role="listbox" className="suggestions" ref={list}>
           {items.map((c, i) => {
             const dashOnly = c.help.startsWith("dashboard: ");
             return (
               <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
-                ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus(); }}>
                 <span className="t">{c.text}</span>
                 <span className="muted">{dashOnly && <span className="tag">dashboard</span>}{dashOnly ? c.help.slice(11) : c.help}</span>
