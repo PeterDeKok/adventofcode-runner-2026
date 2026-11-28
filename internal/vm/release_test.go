@@ -27,6 +27,9 @@ func fakeAssets(t *testing.T) string {
 		os.WriteFile(filepath.Join(dir, rel), b, 0o644)
 	}
 	write("kernel/bzImage", []byte("kernel"))
+	if err := InstallAgent(dir, []byte("\x7fELF an invented agent")); err != nil {
+		t.Fatal(err)
+	}
 	images := map[string]Image{}
 	for _, n := range Executors() {
 		write("images/"+n+"-built.ext2", bytes.Repeat([]byte(n), 1000))
@@ -56,7 +59,7 @@ func TestReleaseAssetsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	names, _ := os.ReadDir(out)
-	if len(names) != 2 {
+	if len(names) != 3 {
 		t.Fatalf("release files %v", names)
 	}
 	files := map[string][]byte{}
@@ -102,8 +105,11 @@ func TestReleaseAssetsRoundTrip(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	want, _ := LoadAssets(src)
-	if a.Kernel != want.Kernel || a.Images["go"].File != "go-k.ext2" || len(a.Images) != 1 {
+	if a.Kernel != want.Kernel || a.Agent != want.Agent || a.Agent == "" || a.Images["go"].File != "go-k.ext2" || len(a.Images) != 1 {
 		t.Fatalf("contents: %+v", a)
+	}
+	if _, err := os.Stat(AgentDiskPath(dst)); err != nil {
+		t.Fatalf("no agent boot disk: %v", err)
 	}
 	// The cache template is made here, sparse.
 	var st syscall.Stat_t

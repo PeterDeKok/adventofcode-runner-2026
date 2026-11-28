@@ -2,6 +2,7 @@ package vmimage
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -33,11 +34,11 @@ func TestBuildImage(t *testing.T) {
 	ca := []byte("-----BEGIN CERTIFICATE-----\ninvented\n-----END CERTIFICATE-----\n")
 	out := filepath.Join(t.TempDir(), "img.ext2")
 	cache := &Cache{Dir: t.TempDir(), registryScheme: "http"}
-	key, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, Agent: []byte("agent"), CA: ca, Out: out})
+	key, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, CA: ca, Out: out})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key != ImageKey(r.Hash(), []byte("agent"), ca) || key == ImageKey(r.Hash(), []byte("agent"), append(ca, '\n')) {
+	if key != ImageKey(r.Hash(), CAHash(ca)) || key == ImageKey(r.Hash(), CAHash(append(ca, '\n'))) {
 		t.Fatal("the key does not follow the CA bundle")
 	}
 	fsck(t, out)
@@ -61,7 +62,7 @@ func TestBuildImage(t *testing.T) {
 		"/etc/os-release":    "invented",
 		"/etc/old":           "<missing>",
 		"/opt/tool/bin/tool": "tool binary",
-		"/aoc/agent":         "agent",
+		"/aoc/agent":         "<missing>",
 		"/aoc/executor":      "tool\n",
 		GuestCAFile:          string(ca),
 	} {
@@ -77,7 +78,7 @@ func TestBuildImage(t *testing.T) {
 
 	// Equal inputs give an equal image.
 	again := filepath.Join(t.TempDir(), "img.ext2")
-	if _, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, Agent: []byte("agent"), CA: ca, Out: again}); err != nil {
+	if _, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, CA: ca, Out: again}); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := os.ReadFile(out)
@@ -96,4 +97,28 @@ func TestWriteEmpty(t *testing.T) {
 		t.Fatalf("size %d", fi.Size())
 	}
 	fsck(t, out)
+}
+
+// The agent's boot disk: /aoc/agent and the directories it mounts first.
+func TestWriteAgentDisk(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "agent.ext2")
+	if err := WriteAgentDisk(out, []byte("a static agent")); err != nil {
+		t.Fatal(err)
+	}
+	fsck(t, out)
+	img := openExt2(t, out)
+	if label := string(bytes.TrimRight(img.sb[120:136], "\x00")); label != AgentDiskLabel {
+		t.Fatalf("label %q", label)
+	}
+	root, _ := img.dir(img.inode(ext2RootIno))
+	for _, d := range []string{"dev", "image", "aoc"} {
+		if root[d].typ != 2 {
+			t.Fatalf("no /%s directory", d)
+		}
+	}
+	aoc, _ := img.dir(img.inode(root["aoc"].ino))
+	in := img.inode(aoc["agent"].ino)
+	if string(img.data(in)) != "a static agent" || in[0]&0o111 == 0 {
+		t.Fatal("agent missing or not executable")
+	}
 }

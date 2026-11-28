@@ -5,8 +5,7 @@
 // port named "aoc": it receives code and input into tmpfs, runs phases in
 // fresh cgroups with metrics, sends build workspaces back, and powers off on
 // shutdown or when the host goes away. It has no network code and reads no
-// host files. Both cmd/aoc-agent and aoc itself (as /aoc/agent in an image)
-// run it.
+// host files. cmd/aoc-agent runs it.
 package guest
 
 import (
@@ -20,10 +19,6 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 )
-
-// IsInit reports whether this process is an image's init (/aoc/agent as
-// PID 1), so aoc's own binary runs the agent instead of its CLI.
-func IsInit() bool { return os.Getpid() == 1 && os.Args[0] == "/aoc/agent" }
 
 // Main runs the agent and powers the VM off; it does not return.
 func Main() {
@@ -40,7 +35,66 @@ func Main() {
 	select {}
 }
 
+// The kernel starts the agent from its own small boot disk (label
+// aoc-agent); the executor image is another read-only disk (label aoc),
+// which the agent makes its root before anything else, as switch_root does.
+// Images from before (the agent inside, booted as the root) still work: then
+// there is nothing to switch.
+func switchToImage() error {
+	if _, err := os.Stat("/aoc/env.json"); err == nil {
+		return nil // booted from the image itself
+	}
+	if err := unix.Mount("devtmpfs", "/dev", "devtmpfs", unix.MS_NOSUID, "mode=0755"); err != nil {
+		return fmt.Errorf("mount /dev: %w", err)
+	}
+	dev, err := diskByLabel("aoc")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount(dev, "/image", "ext4", unix.MS_RDONLY|unix.MS_NODEV, ""); err != nil {
+		return fmt.Errorf("mount the executor image %s: %w", dev, err)
+	}
+	if err := unix.Unmount("/dev", 0); err != nil {
+		return fmt.Errorf("unmount /dev: %w", err)
+	}
+	if err := unix.Chdir("/image"); err != nil {
+		return err
+	}
+	if err := unix.Mount(".", "/", "", unix.MS_MOVE, ""); err != nil {
+		return fmt.Errorf("move the image to /: %w", err)
+	}
+	if err := unix.Chroot("."); err != nil {
+		return fmt.Errorf("chroot: %w", err)
+	}
+	return unix.Chdir("/")
+}
+
+// diskByLabel finds the virtio disk whose ext2/ext4 volume name is label
+// (no udev or blkid here: the superblock's name at byte 1144).
+func diskByLabel(label string) (string, error) {
+	devs, _ := filepath.Glob("/dev/vd[a-z]")
+	for _, d := range devs {
+		f, err := os.Open(d)
+		if err != nil {
+			continue
+		}
+		sb := make([]byte, 136)
+		_, err = f.ReadAt(sb, 1024)
+		f.Close()
+		if err != nil || sb[56] != 0x53 || sb[57] != 0xef {
+			continue
+		}
+		if strings.TrimRight(string(sb[120:136]), "\x00") == label {
+			return d, nil
+		}
+	}
+	return "", fmt.Errorf("no disk labelled %q among %v", label, devs)
+}
+
 func serve() error {
+	if err := switchToImage(); err != nil {
+		return err
+	}
 	mounts := []struct {
 		src, dst, fstype string
 		flags            uintptr
@@ -61,9 +115,9 @@ func serve() error {
 			return fmt.Errorf("mount %s: %w", m.dst, err)
 		}
 	}
-	// The build VM gets a writable dependency cache as a second disk.
-	if _, err := os.Stat("/dev/vdb"); err == nil {
-		if err := unix.Mount("/dev/vdb", "/cache", "ext4", unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
+	// The build VM gets a writable dependency cache as another disk.
+	if dev, err := diskByLabel("aoc-cache"); err == nil {
+		if err := unix.Mount(dev, "/cache", "ext4", unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
 			return fmt.Errorf("mount /cache: %w", err)
 		}
 		os.Chmod("/cache", 0o777)

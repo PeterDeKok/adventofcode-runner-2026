@@ -84,6 +84,7 @@ type Assets struct {
 	Kernel   string           `json:"kernel" doc:"sha256 of kernel/bzImage"`
 	Images   map[string]Image `json:"images" doc:"executor name -> its image (fields below)"`
 	Cache    string           `json:"cache" doc:"sha256 of cache-template.ext4 (empty dependency cache)"`
+	Agent    string           `json:"agent,omitempty" doc:"sha256 of the guest agent, agent/aoc-agent; VMs boot it from agent/disk.ext2 and it switches to the executor image (absent: images with the agent inside, booted directly)"`
 }
 
 // Image is one executor's root filesystem image.
@@ -126,15 +127,16 @@ func (im *Image) UnmarshalJSON(b []byte) error {
 func init() {
 	formats.Register(formats.Format{
 		Name:     "vm-assets",
-		Path:     "~/.cache/aoc/vm/vm.json (with kernel/bzImage, images/<executor>-<key>.ext2, cache-template.ext4, caches/<executor>.ext4, downloads/)",
+		Path:     "~/.cache/aoc/vm/vm.json (with kernel/bzImage, agent/aoc-agent, agent/disk.ext2, images/<executor>-<key>.ext2, cache-template.ext4, caches/<executor>.ext4, downloads/)",
 		Encoding: "JSON",
 		Schema:   AssetsSchema,
 		Doc: `The VM executor's kernel and executor images. aoc vm build makes the images itself from
 the executor recipes (see executor-recipes; downloads/ keeps the verified downloads by sha256)
 and the kernel with Docker, or takes the kernel from the release (checked against its signed
 SHA256SUMS); releases carry no images.
-An image is named by its key, so a changed recipe, agent or host CA bundle builds a new one
-and the old one is removed. caches/ holds the build VMs' writable dependency caches (Go
+An image is named by its key, so a changed recipe or host CA bundle builds a new one and the
+old one is removed. The guest agent is not in the images: VMs boot it from its own small disk
+and it switches to the image as its root, so a new agent rebuilds nothing. caches/ holds the build VMs' writable dependency caches (Go
 modules, npm); everything here can be deleted and rebuilt or re-downloaded.`,
 		Example: Assets{},
 	})
@@ -163,9 +165,6 @@ type BuildOptions struct {
 // cache image. An image whose key has not changed is kept; images no longer
 // in vm.json are removed.
 func Build(ctx context.Context, o BuildOptions) error {
-	if len(o.Agent) == 0 {
-		return errors.New("no agent binary (build cmd/aoc-agent first: make vm)")
-	}
 	if o.Docker == "" {
 		o.Docker = "docker"
 	}
@@ -216,6 +215,14 @@ func Build(ctx context.Context, o BuildOptions) error {
 	}
 	defer lock.Unlock()
 
+	if len(o.Agent) > 0 {
+		if err := InstallAgent(o.Dir, o.Agent); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(AgentPath(o.Dir)); err != nil {
+		return errors.New("no guest agent in the assets (make vm builds bin/vm/aoc-agent; pass -agent)")
+	}
 	if o.NoKernel {
 		if _, err := os.Stat(filepath.Join(o.Dir, "kernel", "bzImage")); err != nil {
 			return fmt.Errorf("no kernel to keep: %w", err)
@@ -235,21 +242,21 @@ func Build(ctx context.Context, o BuildOptions) error {
 	fmt.Fprintf(o.Log, "CA bundle: %s\n", caPath)
 	for _, name := range o.Executors {
 		r := recipes[name].Recipe
-		key := vmimage.ImageKey(r.Hash(), o.Agent, ca)
+		key := vmimage.ImageKey(r.Hash(), vmimage.CAHash(ca))
 		if im, ok := images[name]; ok && im.Key == key && im.Spec != nil {
 			fmt.Fprintf(o.Log, "image %s: up to date\n", name)
 			continue
 		}
 		fmt.Fprintf(o.Log, "image %s: building from its %s recipe\n", name, recipes[name].Origin)
 		file := name + "-" + key[:16] + ".ext2"
-		if _, err := vmimage.Build(ctx, vmimage.BuildOptions{Cache: cache, Recipe: r, Agent: o.Agent, CA: ca, Out: filepath.Join(o.Dir, "images", file), Log: o.Log}); err != nil {
+		if _, err := vmimage.Build(ctx, vmimage.BuildOptions{Cache: cache, Recipe: r, CA: ca, Out: filepath.Join(o.Dir, "images", file), Log: o.Log}); err != nil {
 			return fmt.Errorf("image %s: %w", name, err)
 		}
 		sum, err := fileHash(filepath.Join(o.Dir, "images", file))
 		if err != nil {
 			return err
 		}
-		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r, CA: sha256Hex(ca)}
+		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r, CA: vmimage.CAHash(ca)}
 	}
 	if err := ensureCacheTemplate(o.Dir, o.CacheMB); err != nil {
 		return err
@@ -262,7 +269,7 @@ func Build(ctx context.Context, o BuildOptions) error {
 
 // Stale lists the executors whose image must be (re)built before use, with
 // why: no image, built from another recipe, carrying another CA bundle, or
-// for another agent protocol. caHash is HostCABundle's content hash.
+// by another image builder. caHash is vmimage.CAHash of the host bundle.
 func Stale(dir string, recipes map[string]vmimage.Resolved, caHash string) map[string]string {
 	out := map[string]string{}
 	a, err := LoadAssets(dir)
@@ -275,8 +282,8 @@ func Stale(dir string, recipes map[string]vmimage.Resolved, caHash string) map[s
 			out[name] = "its recipe changed"
 		case im.CA != caHash:
 			out[name] = "the host CA bundle changed"
-		case a.Protocol != agent.Version:
-			out[name] = "built for another aoc"
+		case im.Key != vmimage.ImageKey(im.Recipe, caHash):
+			out[name] = "the image builder changed"
 		default:
 			if _, serr := os.Stat(filepath.Join(dir, "images", im.File)); serr != nil {
 				out[name] = "its file is missing"
@@ -286,9 +293,27 @@ func Stale(dir string, recipes map[string]vmimage.Resolved, caHash string) map[s
 	return out
 }
 
-func sha256Hex(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
+// AgentPath is the guest agent in an assets directory; AgentDiskPath is
+// the small disk the VM boots it from.
+func AgentPath(dir string) string     { return filepath.Join(dir, "agent", "aoc-agent") }
+func AgentDiskPath(dir string) string { return filepath.Join(dir, "agent", "disk.ext2") }
+
+// InstallAgent puts the guest agent into an assets directory, with its boot
+// disk. The images do not change: the agent is not in them.
+func InstallAgent(dir string, bin []byte) error {
+	if len(bin) < 4 || string(bin[:4]) != "\x7fELF" {
+		return errors.New("the guest agent is not an ELF binary (a linux/amd64 aoc-agent)")
+	}
+	if err := os.MkdirAll(filepath.Dir(AgentPath(dir)), 0o755); err != nil {
+		return err
+	}
+	if err := store.WriteFileAtomic(AgentPath(dir), bin); err != nil {
+		return err
+	}
+	if err := os.Chmod(AgentPath(dir), 0o755); err != nil {
+		return err
+	}
+	return vmimage.WriteAgentDisk(AgentDiskPath(dir), bin)
 }
 
 // keptImages are the images vm.json in dir names whose files are there.
@@ -379,6 +404,11 @@ func WriteAssets(dir, source, version string, images map[string]Image) error {
 	}
 	if a.Cache, err = fileHash(filepath.Join(dir, "cache-template.ext4")); err != nil {
 		return err
+	}
+	if _, serr := os.Stat(AgentDiskPath(dir)); serr == nil {
+		if a.Agent, err = fileHash(AgentPath(dir)); err != nil {
+			return err
+		}
 	}
 	b, _ := json.MarshalIndent(a, "", "  ")
 	return store.WriteFileAtomic(filepath.Join(dir, "vm.json"), append(b, '\n'))

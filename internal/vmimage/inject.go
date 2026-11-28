@@ -3,7 +3,6 @@ package vmimage
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,14 +16,12 @@ const GuestCAFile = "/etc/ssl/certs/ca-certificates.crt"
 // read-only, so they must exist in the image).
 var mountPoints = []string{"/proc", "/sys", "/dev", "/tmp", "/run", "/work", "/input", "/cache"}
 
-// Inject adds what aoc puts in every image: the guest agent at /aoc/agent
-// (the VM's init), the image environment at /aoc/env.json, the executor name
-// at /aoc/executor, the host's CA bundle and the agent's mount points.
-// Anything a download put under /aoc was skipped already.
-func Inject(t *Tree, agentBin []byte, r Recipe, ca []byte) error {
-	if len(agentBin) == 0 {
-		return errors.New("no agent binary")
-	}
+// Inject adds what aoc puts in every image: the image environment at
+// /aoc/env.json, the executor name at /aoc/executor, the host's CA bundle
+// and the agent's mount points. The agent itself is not in the image: it
+// boots from its own disk and switches to the image as its root. Anything a
+// download put under /aoc was skipped already.
+func Inject(t *Tree, r Recipe, ca []byte) error {
 	env, err := json.Marshal(r.Environ())
 	if err != nil {
 		return err
@@ -37,7 +34,6 @@ func Inject(t *Tree, agentBin []byte, r Recipe, ca []byte) error {
 		perm uint32
 		data []byte
 	}{
-		{"/aoc/agent", 0o755, agentBin},
 		{"/aoc/env.json", 0o644, env},
 		{"/aoc/executor", 0o644, []byte(r.Name + "\n")},
 		{GuestCAFile, 0o644, ca},

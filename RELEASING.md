@@ -68,6 +68,7 @@ and writes everything to `bin/dist/`:
 | `install.sh` | copy of `scripts/install.sh` |
 | `executors.toml` | the executor recipes (copy of `internal/vmimage/executors.toml`). Release binaries take it from the latest release only (never one older than the highest seen), checked against the signed `SHA256SUMS`, so a pin can move without a new binary; a recipe that needs a newer aoc is passed over with "run aoc update". |
 | `aoc-vm_kernel_amd64.gz` | the VM kernel, the only GPL binary in a release. Release binaries download it on the first VM run (or `aoc vm fetch`) and check it against the signed `SHA256SUMS`. |
+| `aoc-vm_agent_amd64.gz` | the VM guest agent (`cmd/aoc-agent`, static linux/amd64). Fetched with the kernel; VMs boot it from its own small disk, so the images never contain it. |
 | `aoc-vm_kernel-source.tar` | its corresponding source: the unmodified kernel.org tarball (checked against the pin in `internal/vm/files/kernel/Dockerfile`; `make dist` downloads it into `bin/vm/dist-assets/downloads/`), that Dockerfile and `aoc.config`. |
 
 Releases carry no executor images: each aoc builds them from the recipes, downloading the parts from upstream, so aoc distributes none of Debian's, Go's or Node's files.

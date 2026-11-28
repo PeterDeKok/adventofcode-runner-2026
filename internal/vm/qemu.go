@@ -110,6 +110,15 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 	if o.cpu == "" {
 		o.cpu = "host"
 	}
+	// The VM boots the agent from its own small disk, which then makes the
+	// image its root; images with the agent inside (older assets) boot as
+	// the root themselves. Disks are found by label in the guest.
+	root := image
+	var imageDrive []string
+	if _, err := os.Stat(AgentDiskPath(o.Assets)); err == nil {
+		root = AgentDiskPath(o.Assets)
+		imageDrive = []string{"-drive", "file=" + image + ",if=none,id=image,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=image"}
+	}
 	cmdline := []string{"console=ttyS0", "root=/dev/vda", "ro", "rootfstype=ext4", "init=/aoc/agent", "quiet", "panic=-1", "random.trust_cpu=on"}
 	args := []string{
 		"-machine", "q35,accel=kvm", "-cpu", o.cpu, "-smp", strconv.Itoa(o.CPUs), "-m", strconv.Itoa(o.MemoryMB),
@@ -117,12 +126,13 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 		"-name", "aoc,debug-threads=on", // names vCPU threads "CPU n/KVM" (host-side counting)
 		"-serial", "file:" + s.console,
 		"-kernel", kernel,
-		"-drive", "file=" + image + ",if=none,id=root,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=root",
+		"-drive", "file=" + root + ",if=none,id=root,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=root",
 		"-device", "virtio-rng-pci",
 		"-device", "virtio-serial-pci,id=vs",
 		"-chardev", "socket,id=agent,path=" + sockPath,
 		"-device", "virtserialport,bus=vs.0,chardev=agent,name=aoc",
 	}
+	args = append(args, imageDrive...)
 	if o.CacheDisk != "" {
 		args = append(args, "-drive", "file="+o.CacheDisk+",if=none,id=cache,format=raw", "-device", "virtio-blk-pci,drive=cache")
 	}

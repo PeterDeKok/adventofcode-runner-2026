@@ -698,11 +698,16 @@ make test-vm             # the VM tests against those assets
 ```
 
 Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
-binaries fetch the kernel from their release (it ships with its source) and
-build the images on this machine, with aoc itself as the guest agent; no
-images are downloaded from the release. The first VM run (`aoc run`,
-`aoc test`, `aoc bench`) builds any image that is missing or out of date
-(another recipe, another host CA bundle, another aoc) before it starts,
+binaries fetch the kernel (it ships with its source) and the small guest
+agent `aoc-agent` from their release and build the images on this machine;
+no images are downloaded from the release. A source build's `make vm`
+builds `bin/vm/aoc-agent`, and `make install` puts it next to `aoc`, where
+aoc finds it. The agent is not inside the images: a VM boots it from its own
+tiny read-only disk, and it then mounts the executor image read-only and
+makes it its root, so a new aoc never rebuilds an image. The first VM run
+(`aoc run`, `aoc test`, `aoc bench`) builds any image that is missing or out
+of date (another recipe, another host CA bundle, another image builder)
+before it starts,
 with its progress on stderr; the first build downloads a few hundred MB
 from upstream and takes a minute or two, later ones reuse the downloads.
 The daemon's watch runs do not start a build: they ask for one `aoc run`.

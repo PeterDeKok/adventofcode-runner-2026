@@ -36,9 +36,10 @@ release: web build ## dashboard + binary; the result runs without Node
 
 # From a clone: one command to a working setup. SETUP= skips `aoc setup`.
 SETUP ?= 1
-install: release ## install bin/aoc into $(PREFIX)/bin, then run `aoc setup`
+install: release vm-agent ## install bin/aoc (and the VM guest agent) into $(PREFIX)/bin, then run `aoc setup`
 	install -d $(PREFIX)/bin
 	install -m 0755 $(BIN) $(PREFIX)/bin/aoc
+	install -m 0755 bin/vm/aoc-agent $(PREFIX)/bin/aoc-agent  # the VM guest agent (linux/amd64); aoc finds it next to itself
 	install -m 0755 scripts/aoc-bench-mode $(PREFIX)/bin/aoc-bench-mode  # optional helper, unprivileged copy (aoc vm bench-mode)
 	@echo "installed $(PREFIX)/bin/aoc"
 	@case ":$$PATH:" in *":$(PREFIX)/bin:"*) ;; *) echo "note: add $(PREFIX)/bin to your PATH";; esac

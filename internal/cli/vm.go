@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -30,7 +29,7 @@ func init() {
 				Name: "build", Summary: "build the executor images from their recipes (a source build also builds the kernel with Docker)",
 				Usage: "[-agent PATH] [-executor go,node] [-dir DIR] [-keep-kernel] [-kernel-only]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					agentPath := fs.String("agent", "", "the guest agent binary (default: this aoc, on linux/amd64)")
+					agentPath := fs.String("agent", "", "the guest agent, aoc-agent (default: the one next to aoc, or the one in the assets)")
 					execs := fs.String("executor", "", "only these executors, comma-separated (default: all)")
 					dir := fs.String("dir", "", "assets directory (default: the cache dir's vm/)")
 					keepKernel := fs.Bool("keep-kernel", false, "keep the kernel that is there (no Docker needed)")
@@ -290,7 +289,9 @@ func buildVM(c *Ctx, a *app.App, o buildVMOptions) error {
 	}
 	if version.Release() && !o.kernelOnly {
 		o.keepKernel = true
-		if _, err := os.Stat(filepath.Join(o.dir, "kernel", "bzImage")); err != nil {
+		_, kerr := os.Stat(filepath.Join(o.dir, "kernel", "bzImage"))
+		_, aerr := os.Stat(vm.AgentPath(o.dir))
+		if kerr != nil || aerr != nil {
 			if err := fetchVMTo(c, a, "", o.dir); err != nil {
 				return err
 			}
@@ -307,21 +308,59 @@ func buildVM(c *Ctx, a *app.App, o buildVMOptions) error {
 		NoKernel: o.keepKernel, KernelOnly: o.kernelOnly, Recipes: recipes})
 }
 
-// agentBinary reads the guest agent: the given file, or this aoc itself,
-// which runs the agent when it is an image's /aoc/agent (linux/amd64 only:
-// the guests are x86-64 Linux).
+// agentBinary reads the guest agent: the given file, else the aoc-agent
+// that came with this aoc (localAgent); nil when there is none, so the one
+// in the assets stays.
 func agentBinary(p string) ([]byte, error) {
 	if p == "" {
-		if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-			return nil, usageErr("-agent is required off linux/amd64 (the guest agent is a linux/amd64 binary)")
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		p = exe
+		p = localAgent()
+	}
+	if p == "" {
+		return nil, nil
 	}
 	return os.ReadFile(p)
+}
+
+// localAgent is the aoc-agent next to this aoc (make install puts it there)
+// or in vm/ beside it (a source tree's bin/aoc and bin/vm/aoc-agent); "" if
+// neither exists. Release binaries fetch theirs with the kernel instead.
+func localAgent() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	for _, p := range []string{filepath.Join(filepath.Dir(exe), "aoc-agent"), filepath.Join(filepath.Dir(exe), "vm", "aoc-agent")} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// syncAgent installs the local aoc-agent (source builds) into the assets
+// when it differs from the one there: a cheap boot disk, no image changes.
+func syncAgent(dir string, as vm.Assets) error {
+	p := localAgent()
+	if p == "" {
+		if _, err := os.Stat(vm.AgentPath(dir)); err != nil {
+			return errors.New("no guest agent: `make vm` builds bin/vm/aoc-agent, `make install` puts aoc-agent next to aoc")
+		}
+		return nil
+	}
+	bin, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if sha256Hex(bin) == as.Agent {
+		return nil
+	}
+	if err := vm.InstallAgent(dir, bin); err != nil {
+		return err
+	}
+	return vm.WriteAssets(dir, as.Source, as.Version, as.Images)
 }
 
 // fetchVM downloads a release's VM kernel into the cache dir.
@@ -369,12 +408,16 @@ func ensureVM(c *Ctx, a *app.App) error {
 	as, err := vm.LoadAssets(dir)
 	_, kerr := os.Stat(filepath.Join(dir, "kernel", "bzImage"))
 	switch {
-	case version.Release() && (kerr != nil || err != nil || (as.Source == "release" && as.Version != version.Version)):
+	case version.Release() && (kerr != nil || err != nil || as.Agent == "" || (as.Source == "release" && as.Version != version.Version)):
 		if err := fetchVM(c, a, ""); err != nil {
 			return err
 		}
 	case !version.Release() && kerr != nil:
 		return errors.New("no VM kernel: build it with `make vm` (Docker for the kernel; aoc then builds the images itself)")
+	case !version.Release() && err == nil:
+		if err := syncAgent(dir, as); err != nil {
+			return err
+		}
 	}
 	recipes, notes, err := vmRecipes(c, a, false)
 	if err != nil {
@@ -384,7 +427,7 @@ func ensureVM(c *Ctx, a *app.App) error {
 	if err != nil {
 		return err
 	}
-	stale := vm.Stale(dir, recipes, sha256Hex(ca))
+	stale := vm.Stale(dir, recipes, vmimage.CAHash(ca))
 	if len(stale) == 0 {
 		return nil
 	}

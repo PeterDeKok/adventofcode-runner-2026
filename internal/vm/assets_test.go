@@ -76,7 +76,7 @@ func TestStale(t *testing.T) {
 	images := map[string]Image{}
 	for n, r := range recipes {
 		os.WriteFile(filepath.Join(dir, "images", n+".ext2"), []byte(n), 0o644)
-		images[n] = Image{File: n + ".ext2", Recipe: r.Recipe.Hash(), CA: "ca"}
+		images[n] = Image{File: n + ".ext2", Recipe: r.Recipe.Hash(), CA: "ca", Key: vmimage.ImageKey(r.Recipe.Hash(), "ca")}
 	}
 	images["node"] = Image{File: "node.ext2", Recipe: "older", CA: "ca"}
 	if err := WriteAssets(dir, "local", "dev", images); err != nil {
@@ -89,6 +89,13 @@ func TestStale(t *testing.T) {
 	if st := Stale(dir, recipes, "other-ca"); st["go"] != "the host CA bundle changed" {
 		t.Fatalf("ca: %v", st)
 	}
+	images["go"] = Image{File: "go.ext2", Recipe: recipes["go"].Recipe.Hash(), CA: "ca", Key: "from an older builder"}
+	WriteAssets(dir, "local", "dev", images)
+	if st := Stale(dir, recipes, "ca"); st["go"] != "the image builder changed" {
+		t.Fatalf("builder: %v", st)
+	}
+	images["go"] = Image{File: "go.ext2", Recipe: recipes["go"].Recipe.Hash(), CA: "ca", Key: vmimage.ImageKey(recipes["go"].Recipe.Hash(), "ca")}
+	WriteAssets(dir, "local", "dev", images)
 	os.Remove(filepath.Join(dir, "images", "go.ext2"))
 	if st := Stale(dir, recipes, "ca"); st["go"] != "its file is missing" {
 		t.Fatalf("file: %v", st)

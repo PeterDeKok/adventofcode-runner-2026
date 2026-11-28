@@ -172,12 +172,10 @@ func TestInject(t *testing.T) {
 	tr := NewTree()
 	mustApply(t, tr, tarOf(t, entry{name: "tmp/", typ: tar.TypeDir, mode: 0o1777}, entry{name: "etc/", typ: tar.TypeDir, mode: 0o755}), ApplyOptions{Whiteouts: true})
 	r := Builtin()["go"]
-	if err := Inject(tr, []byte("agent"), r, []byte("-----BEGIN CERTIFICATE-----\n")); err != nil {
+	if err := Inject(tr, r, []byte("-----BEGIN CERTIFICATE-----\n")); err != nil {
 		t.Fatal(err)
 	}
-	if a := wantFile(t, tr, "/aoc/agent", "agent"); a.Perm != 0o755 || a.UID != 0 {
-		t.Fatalf("agent %+v", a)
-	}
+	wantNone(t, tr, "/aoc/agent") // the agent boots from its own disk
 	wantFile(t, tr, "/aoc/executor", "go\n")
 	wantFile(t, tr, GuestCAFile, "-----BEGIN CERTIFICATE-----\n")
 	var env []string

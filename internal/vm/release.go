@@ -15,16 +15,19 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vmimage"
 )
 
-// A release carries the guest kernel (the only GPL binary aoc ships) and
-// its corresponding source; no executor images: aoc builds those itself
-// from their recipes, downloading the parts from upstream.
+// A release carries the guest kernel (the only GPL binary aoc ships), its
+// corresponding source and the guest agent; no executor images: aoc builds
+// those itself from their recipes, downloading the parts from upstream.
 const (
 	ReleaseKernel       = "aoc-vm_kernel_amd64.gz"
 	ReleaseKernelSource = "aoc-vm_kernel-source.tar"
+	ReleaseAgent        = "aoc-vm_agent_amd64.gz"
 )
 
 // ReleaseFileNames lists the VM files a release carries.
-func ReleaseFileNames() []string { return []string{ReleaseKernel, ReleaseKernelSource} }
+func ReleaseFileNames() []string {
+	return []string{ReleaseAgent, ReleaseKernel, ReleaseKernelSource}
+}
 
 // KernelSource is the upstream tarball the kernel is built from.
 type KernelSource struct {
@@ -72,6 +75,14 @@ func Pack(ctx context.Context, o PackOptions) error {
 	}
 	defer in.Close()
 	if err := writeGzip(in, filepath.Join(o.Out, ReleaseKernel)); err != nil {
+		return err
+	}
+	ag, err := os.Open(AgentPath(o.Dir))
+	if err != nil {
+		return fmt.Errorf("%w (the guest agent: make vm)", err)
+	}
+	defer ag.Close()
+	if err := writeGzip(ag, filepath.Join(o.Out, ReleaseAgent)); err != nil {
 		return err
 	}
 	cache := &vmimage.Cache{Dir: o.Downloads, Log: o.Log}
@@ -163,39 +174,51 @@ type Downloader interface {
 	DownloadVerified(ctx context.Context, tag, file string, w io.Writer) error
 }
 
-// Fetch downloads release tag's kernel into dir, checked against the
-// release's signed SHA256SUMS before it is unpacked, writes the empty cache
-// image locally and writes vm.json, keeping the images built here.
+// Fetch downloads release tag's kernel and guest agent into dir, each
+// checked against the release's signed SHA256SUMS before it is used, writes
+// the agent's boot disk and the empty cache image locally and writes
+// vm.json, keeping the images built here (they hold no agent).
 func Fetch(ctx context.Context, d Downloader, tag, dir string, log io.Writer) error {
 	if log == nil {
 		log = io.Discard
 	}
-	dst := filepath.Join(dir, "kernel", "bzImage")
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	fmt.Fprintf(log, "downloading %s\n", ReleaseKernel)
-	gz, err := os.CreateTemp(dir, ".download-*")
-	if err != nil {
-		return err
-	}
-	err = func() error {
+	get := func(name, dst string) error {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "downloading %s\n", name)
+		gz, err := os.CreateTemp(dir, ".download-*")
+		if err != nil {
+			return err
+		}
 		defer os.Remove(gz.Name())
 		defer gz.Close()
-		if err := d.DownloadVerified(ctx, tag, ReleaseKernel, gz); err != nil {
-			return err
+		if err := d.DownloadVerified(ctx, tag, name, gz); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 		if _, err := gz.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
 		zr, err := gzip.NewReader(gz)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", name, err)
 		}
 		return sparseWrite(zr, dst)
-	}()
+	}
+	agentTmp := filepath.Join(dir, ".agent-download")
+	defer os.Remove(agentTmp)
+	if err := get(ReleaseAgent, agentTmp); err != nil {
+		return err
+	}
+	if err := get(ReleaseKernel, filepath.Join(dir, "kernel", "bzImage")); err != nil {
+		return err
+	}
+	bin, err := os.ReadFile(agentTmp)
 	if err != nil {
-		return fmt.Errorf("%s: %w", ReleaseKernel, err)
+		return err
+	}
+	if err := InstallAgent(dir, bin); err != nil {
+		return err
 	}
 	if err := ensureCacheTemplate(dir, 0); err != nil {
 		return err

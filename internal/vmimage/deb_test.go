@@ -111,7 +111,7 @@ func TestBuildWithDeb(t *testing.T) {
 	r := Recipe{Name: "m", MinAoc: "v0.0.0", Download: []Download{reg.download(index), {Kind: KindDeb, URL: files.URL + "/make.deb", SHA256: sum(deb)}}}
 	out := filepath.Join(t.TempDir(), "img.ext2")
 	cache := &Cache{Dir: t.TempDir(), registryScheme: "http"}
-	if _, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, Agent: []byte("a"), CA: []byte("ca"), Out: out}); err != nil {
+	if _, err := Build(context.Background(), BuildOptions{Cache: cache, Recipe: r, CA: []byte("ca"), Out: out}); err != nil {
 		t.Fatal(err)
 	}
 	img := openExt2(t, out)
