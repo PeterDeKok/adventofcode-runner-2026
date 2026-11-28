@@ -29,41 +29,26 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vmimage"
 )
 
 //go:embed files
 var files embed.FS
 
-// Manifest describes an executor (files/executors/<name>/manifest.toml).
+// Manifest is what an executor's VMs may do: the network the build VM may
+// reach and the phase environments, from its recipe (internal/vmimage).
 type Manifest struct {
-	Schema   int               `toml:"schema"`
-	Name     string            `toml:"name"`
-	Allow    []string          `toml:"allow"`     // host:port the build VM may reach
-	BuildEnv map[string]string `toml:"build_env"` // build phase environment
-	RunEnv   map[string]string `toml:"run_env"`   // run phase environment
+	Name     string
+	Allow    []string          // host:port the build VM may reach
+	BuildEnv map[string]string // build phase environment
+	RunEnv   map[string]string // run phase environment
 }
 
 // Manifests returns the executors this binary knows, by name.
 func Manifests() (map[string]Manifest, error) {
 	out := map[string]Manifest{}
-	dirs, err := fs.ReadDir(files, "files/executors")
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range dirs {
-		b, err := files.ReadFile("files/executors/" + d.Name() + "/manifest.toml")
-		if err != nil {
-			return nil, err
-		}
-		var m Manifest
-		if err := tomlx.Unmarshal(b, &m); err != nil {
-			return nil, fmt.Errorf("executor %s: %w", d.Name(), err)
-		}
-		if m.Schema != 1 || m.Name != d.Name() {
-			return nil, fmt.Errorf("executor %s: bad manifest", d.Name())
-		}
-		out[m.Name] = m
+	for name, r := range vmimage.Builtin() {
+		out[name] = Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}
 	}
 	return out, nil
 }

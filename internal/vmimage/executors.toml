@@ -1,0 +1,81 @@
+# The built-in executor recipes. aoc builds each image itself from these
+# pinned upstream downloads (no Docker, no root): the base userland's layers
+# from its OCI registry, then the toolchain tarballs, then the guest agent,
+# aoc's settings and the host's CA bundle, written as a read-only ext2 image.
+#
+# Updating a pin: change url and sha256 together (the checksum the project
+# publishes next to the download; for an oci base, the image index digest of
+# the tag named in the comment), then `make vm && make test-vm`.
+schema = 1
+
+[[executor]]
+name = "go"
+min_aoc = "v0.0.0"
+path = ["/usr/local/go/bin"]
+# Hosts the build VM may reach through the host's allowlisting proxy (HTTPS
+# CONNECT only). The run VM has no network device at all.
+allow = ["proxy.golang.org:443", "sum.golang.org:443"]
+
+  # debian:trixie-slim
+  [[executor.download]]
+  kind = "oci"
+  url = "oci://registry-1.docker.io/library/debian"
+  sha256 = "a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
+
+  [[executor.download]]
+  kind = "tar.gz"
+  url = "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz"
+  sha256 = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+  to = "/usr/local"
+
+  # No C toolchain in the image: cgo stays off.
+  [executor.env]
+  CGO_ENABLED = "0"
+  GOTOOLCHAIN = "local"
+
+  [executor.build_env]
+  GOPROXY = "https://proxy.golang.org"
+  GOSUMDB = "sum.golang.org"
+  GOMODCACHE = "/cache/go/mod"
+  GOCACHE = "/cache/go/build"
+  GOFLAGS = "-modcacherw"
+  GOTOOLCHAIN = "local"
+
+  [executor.run_env]
+  GOPROXY = "off"
+  GOTOOLCHAIN = "local"
+  GOCACHE = "/tmp/go-build"
+
+# Node LTS; TypeScript runs with Node's built-in type stripping.
+[[executor]]
+name = "node"
+min_aoc = "v0.0.0"
+allow = ["registry.npmjs.org:443"]
+
+  # debian:trixie-slim
+  [[executor.download]]
+  kind = "oci"
+  url = "oci://registry-1.docker.io/library/debian"
+  sha256 = "a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
+
+  [[executor.download]]
+  kind = "tar.gz"
+  url = "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz"
+  sha256 = "061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2"
+  to = "/usr/local"
+  strip = 1
+
+  # Node trusts its own bundled roots; this adds the host's (proxy and
+  # corporate CAs), which aoc puts in every image.
+  [executor.env]
+  NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt"
+
+  [executor.build_env]
+  npm_config_cache = "/cache/npm"
+  npm_config_update_notifier = "false"
+  npm_config_fund = "false"
+  npm_config_audit = "false"
+
+  [executor.run_env]
+  npm_config_update_notifier = "false"
+  NODE_OPTIONS = "--disable-warning=ExperimentalWarning"
