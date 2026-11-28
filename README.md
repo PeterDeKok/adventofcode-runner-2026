@@ -1106,3 +1106,7 @@ skip without it; never commit real pages.
 | `internal/server` | the daemon (`aoc daemon`, `aoc serve`): cookie keeper, scheduler, control socket, dashboard API, security checks, command bar, SSE |
 | `web/` | React + TypeScript + Vite dashboard, embedded with `go:embed` |
 | `internal/cli` | the command grammar, shared with the dashboard's command bar |
+
+## License
+
+MIT, see [LICENSE](LICENSE). A built binary embeds a few third-party components (two Go modules, React, and the Source Code Pro font under the SIL Open Font License); their notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which release archives include.

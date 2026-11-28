@@ -55,7 +55,7 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	  os=$${p%/*}; arch=$${p#*/}; d=$(DIST)/aoc_$${os}_$${arch}; \
 	  echo "build $$os/$$arch"; mkdir -p $$d; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '$(DIST_LDFLAGS)' -o $$d/aoc ./cmd/aoc || exit 1; \
-	  cp README.md $$d/; files="aoc README.md"; \
+	  cp README.md LICENSE THIRD-PARTY-NOTICES.md $$d/; files="aoc README.md LICENSE THIRD-PARTY-NOTICES.md"; \
 	  if [ $$os = linux ]; then CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '-s -w' -o $$d/aoc-perf ./cmd/aoc-perf || exit 1; cp scripts/aoc-bench-mode $$d/; files="$$files aoc-perf aoc-bench-mode"; fi; \
 	  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $$d -cf - $$files | gzip -n > $$d.tar.gz; \
 	  rm -rf $$d; \
