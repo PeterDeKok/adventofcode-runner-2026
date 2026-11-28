@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
 import { coloured, drawCandidates, drawings, parseData, styleRow, ticks, type Drawing, type Frames, type Points } from "./viz";
 import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
+import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
+import { PixelView } from "./pixelview";
 import { css } from "./output";
 
 // Categorical order, validated for the dark surface (dataviz reference
@@ -47,7 +49,7 @@ export function DrawPanel(props: { drawings: Drawing[] }): ReactNode {
       {props.drawings.map((d) => (
         <div key={d.name} className="drawing">
           <div className="muted"><code>{d.name}</code> · {d.data.frames.length} frame{d.data.frames.length === 1 ? "" : "s"}{d.data.skipped > 0 ? ` · ${d.data.skipped} line(s) skipped` : ""}</div>
-          <FramesPlayer data={d.data} />
+          <FramesPlayer data={d.data} name={d.name} />
         </div>
       ))}
     </div>
@@ -123,7 +125,7 @@ function DataView(props: { api: Api; day: number; id: string; name: string }) {
   if (!data) return <div className="muted">not a known shape: one JSON object per line, either {"{\"x\": 1, \"y\": 2, \"series\": \"name\"}"} or {"{\"frame\": [\"row\", …], \"label\": \"…\"}"}</div>;
   return (
     <div className="data-view">
-      {data.kind === "points" ? <PointsChart data={data} /> : <FramesPlayer data={data} />}
+      {data.kind === "points" ? <PointsChart data={data} /> : <FramesPlayer data={data} name={name} />}
       {data.skipped > 0 && <div className="muted">{data.skipped} line(s) skipped</div>}
     </div>
   );
@@ -199,9 +201,18 @@ export function PointsChart(props: { data: Points }) {
   );
 }
 
-/** Frames (rows of text) played as an animation, rebuilt from the file's compact lines as they are shown. */
-export function FramesPlayer(props: { data: Frames }) {
-  const model = useMemo(() => new FrameModel(props.data), [props.data]);
+/**
+ * Frames (rows of text) played as an animation, rebuilt from the file's
+ * compact lines as they are shown; as text, or as pixels (automatically
+ * for big drawings; the choice is remembered per drawing name).
+ */
+export function FramesPlayer(props: { data: Frames; name?: string }) {
+  const { data, name } = props;
+  const model = useMemo(() => new FrameModel(data), [data]);
+  const index = useMemo(() => new CharIndex(data.chars), [data]);
+  const content = useMemo(() => ({ w: Math.max(1, data.width), h: Math.max(1, data.height) }), [data]);
+  const [mode, setModeState] = useState<DrawMode>(() => (name && loadMode(name)) || autoMode(data));
+  const setMode = (m: DrawMode) => { if (name) saveMode(name, m); setModeState(m); };
   const count = model.length;
   const [i, setI] = useState(count - 1);
   const [playing, setPlaying] = useState(false);
@@ -227,13 +238,21 @@ export function FramesPlayer(props: { data: Frames }) {
         <select aria-label="frames per second" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
           {[2, 5, 10, 20, 50].map((v) => <option key={v} value={v}>{v}/s</option>)}
         </select>
+        <button className={"link-btn" + (mode === "text" ? " on" : "")} onClick={() => setMode("text")} title="the frame as text">[text]</button>
+        <button className={"link-btn" + (mode === "pixels" ? " on" : "")} onClick={() => setMode("pixels")} title="one cell per character, coloured">[pixels]</button>
         <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${f.label}` : ""}</span>
       </div>
       {notes.thinned && <div className="muted">{notes.thinned}</div>}
       {notes.open && <div className="warn">{notes.open}</div>}
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
-      {anyColour ? <ColouredFrame frame={f} width={props.data.width} /> : <pre className="snippet replay-screen">{f.rows.map(rowText).join("\n")}</pre>}
+      {mode === "pixels" ? (
+        <PixelView frame={f} index={index} content={content} />
+      ) : anyColour ? (
+        <ColouredFrame frame={f} width={data.width} />
+      ) : (
+        <pre className="snippet replay-screen">{f.rows.map(rowText).join("\n")}</pre>
+      )}
     </div>
   );
 }
