@@ -46,7 +46,7 @@ describe("solveCell", () => {
 describe("wantsStart", () => {
   const part = (p: Partial<Part>): Part => ({ part: 1, wrong_count: 0, ...p });
   const view = (over: Partial<DayView>): DayView => ({
-    year: 2026, day: 2, unlock: "2026-12-02T05:00:00Z", locked: false, title: "", articles: [], input: true, samples: [], runs: [],
+    year: 2026, day: 2, unlock: "2026-12-02T05:00:00Z", locked: false, title: "", articles: [], input: true, samples: [], inputs: [], runs: [],
     submissions: [], parts: [part({}), part({ part: 2 })], solutions: ["main"], benchmarks: [], repo: "", code: true, fetched: {}, ...over,
   });
   const on = { shown: true, sent: new Set<string>() };

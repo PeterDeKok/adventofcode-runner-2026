@@ -21,6 +21,8 @@ import { CatchUpDialog, CommitDialog } from "./commit";
 import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
 import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
+import { InputDrawer } from "./inputs";
+import { iTarget } from "./inputsmodel";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -109,6 +111,8 @@ export function App(props: { token: string }) {
   const [sel, setSel] = useState(0);
   const [runLimit, setRunLimit] = useState(RUNS_PAGE); // the run list shows a page at a time
   const [details, setDetails] = useState(false);
+  // The input drawer: the entry it shows (null: closed).
+  const [drawer, setDrawer] = useState<string | null>(null);
   const [cmd, setCmd] = useState<string | null>(null);
   const [last, setLast] = useState<CommandResult | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -273,6 +277,7 @@ export function App(props: { token: string }) {
     setSel(0);
     setRunLimit(RUNS_PAGE);
     setDetails(false);
+    setDrawer(null);
     setPart(null);
     setCommitting(false);
   }, [day, loadDay]);
@@ -771,13 +776,19 @@ export function App(props: { token: string }) {
         case "details": setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
-        case "escape": setHelp(false); setDetails(false); setToast(null); break;
+        case "escape": if (drawer !== null && tab === "mine") { setDrawer(null); break; } setHelp(false); setDetails(false); setToast(null); break;
+        case "inputs": {
+          const t = iTarget(view?.inputs ?? []);
+          if (t) setDrawer(t.id);
+          else setToast({ ok: false, more: false, text: `no input stored for day ${d} yet` });
+          break;
+        }
         case "view": setTab((t) => tabs[(tabs.indexOf(t) + 1) % tabs.length]); break;
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -864,6 +875,16 @@ export function App(props: { token: string }) {
               <Keys locked={view.locked} />
             </aside>
           </div>
+        )}
+        {tab === "mine" && view && view.day === day && drawer !== null && (
+          <InputDrawer api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
+            onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
+            onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
+            onEdit={async (s, answer) => {
+              const r = await runCommand(sampleConfirmLine(view.day, s, answer));
+              return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
+            }}
+            onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
         )}
         {cmd !== null && (
           <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />

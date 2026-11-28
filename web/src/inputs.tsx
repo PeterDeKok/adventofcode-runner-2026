@@ -1,0 +1,225 @@
+// The day view's input drawer: one stored entry (your input, a hand-placed
+// one, a sample) with facts about its text and a snapshot of its lines.
+// The logic is in inputsmodel.ts; this file only draws it.
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { Api, InputDetail, InputEntry, InputLine, Sample } from "./api";
+import {
+  answerFact, cellReadout, charLabel, colAt, displayText, entryName, entryTag, nextFrom, numbersLine,
+  pickerOrder, rareLine, sampleFact, sectionsLine, shapeLine, thousands,
+} from "./inputsmodel";
+import { editAction, editHint } from "./sampleedit";
+
+/** Lines per stretch of the snapshot ([more] loads the next). */
+const STRETCH = 50;
+
+const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
+
+export function InputDrawer(props: {
+  api: Api; day: number; id: string; entries: InputEntry[]; samples: Sample[];
+  onPick: (id: string) => void; onClose: () => void;
+  onConfirm: (s: Sample) => void;
+  // [edit]: confirm with this answer (null: saved, else why not); [drop]: remove the part's answer.
+  onEdit: (s: Sample, answer: string) => Promise<string | null>;
+  onDrop: (s: Sample) => void;
+  onNamed: () => void;
+}) {
+  const { api, day, id } = props;
+  const entry = props.entries.find((e) => e.id === id);
+  const [detail, setDetail] = useState<InputDetail | null>(null);
+  const [lines, setLines] = useState<InputLine[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cell, setCell] = useState<{ line: number; col: number } | null>(null);
+  const [cellW, setCellW] = useState(0);
+  const measure = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    setDetail(null); setLines([]); setErr(null); setNote(null); setCell(null);
+    api.input(day, id, 0, STRETCH).then((d) => { if (live) { setDetail(d); setLines(d.lines); } }, (e) => { if (live) setErr(errText(e)); });
+    return () => { live = false; };
+  }, [api, day, id]);
+  // One cell of the monospace font, for the column under the pointer.
+  useLayoutEffect(() => { if (measure.current) setCellW(measure.current.getBoundingClientRect().width / 10); }, [detail]);
+
+  const more = detail ? nextFrom(detail.from, lines.length, detail.total) : null;
+  const loadMore = async () => {
+    if (more === null || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const d = await api.input(day, id, more, STRETCH, false);
+      setLines((cur) => [...cur, ...d.lines]);
+    } catch (e) { setNote({ ok: false, text: errText(e) }); }
+    setLoadingMore(false);
+  };
+  const copy = async (what: "input" | "path") => {
+    try {
+      const text = what === "path" ? detail?.path ?? "" : await api.inputRaw(day, id);
+      await navigator.clipboard.writeText(text);
+      setNote({ ok: true, text: what === "path" ? "path copied" : `copied the whole input (${thousands(text.length)} characters)` });
+    } catch (e) { setNote({ ok: false, text: `could not copy: ${errText(e)}` }); }
+  };
+
+  const st = detail?.stats;
+  const mine = props.samples.filter((s) => s.id === id);
+  return (
+    <aside className="drawer" role="dialog" aria-label="input">
+      <div className="sec-head">
+        <span>-- input --</span>
+        <span className="keys">
+          <button className="link-btn" onClick={() => void copy("input")} disabled={!detail} title="copy the whole input to the clipboard">[copy]</button>
+          {" · "}<button className="link-btn" onClick={props.onClose}>[close]</button> <kbd>esc</kbd>
+        </span>
+      </div>
+      <div className="field drawer-pick">
+        <select aria-label="entry" value={id} onChange={(e) => props.onPick(e.target.value)}>
+          {pickerOrder(props.entries).map((e) => <option key={e.id} value={e.id}>{entryTag(e)} · {entryName(e)}</option>)}
+          {!entry && <option value={id}>{id.slice(0, 10)} (gone)</option>}
+        </select>
+      </div>
+      {entry && <Names key={entry.id} entry={entry} save={async (label, owner) => {
+        try { await api.inputNames(day, id, label, owner); props.onNamed(); return null; } catch (e) { return errText(e); }
+      }} />}
+      {detail && <div className="drawer-path"><button className="link-btn" title="click to copy the path" onClick={() => void copy("path")}>{detail.path}</button></div>}
+      {note && <div className={`drawer-note ${note.ok ? "ok" : "bad"}`} role="status">{note.text}</div>}
+      {entry && entry.kind === "input" && <div className="line drawer-answers muted">{answerFact(1, entry.p1)}<span>{answerFact(2, entry.p2)}</span></div>}
+      {entry && entry.kind === "sample" && (
+        <div className="list drawer-samples">
+          {mine.length === 0 ? <div className="empty">no expected answers: this sample is not run</div>
+            : mine.map((s) => <SamplePart key={s.part} s={s} onConfirm={props.onConfirm} onEdit={props.onEdit} onDrop={props.onDrop} />)}
+        </div>
+      )}
+      {err && <div className="bad">{err}</div>}
+      {!detail && !err && <div className="empty">loading…</div>}
+      {st && (
+        <>
+          <div className="drawer-shape">{shapeLine(st)}</div>
+          <div className="chars">
+            {st.chars.map((c) => <span key={c.char} className="chip"><b>{charLabel(c.char)}</b> {thousands(c.count)}</span>)}
+          </div>
+          <details className="drawer-more">
+            <summary>more{st.traps.length > 0 && <span className="warn"> · {st.traps.length} parsing {st.traps.length === 1 ? "trap" : "traps"}</span>}</summary>
+            <div className="kv">
+              <div><span>grid</span><span>{st.grid ? `${st.grid.w} × ${st.grid.h}` : "no (line lengths differ)"}</span></div>
+              {st.grid && st.grid.rare.length > 0 && <div><span>rare (x,y from 0)</span><span>{rareLine(st.grid.rare)}</span></div>}
+              <div><span>sections</span><span>{st.sections ? sectionsLine(st.sections.list, st.sections.count) : "one (no blank lines between)"}</span></div>
+              <div><span>numbers</span><span>{st.numbers ? numbersLine(st.numbers) : "none"}</span></div>
+              <div><span>parsing traps</span><span>{st.traps.length === 0 ? <span className="ok">none found</span> : <span className="warn">{st.traps.join(" · ")}</span>}</span></div>
+            </div>
+          </details>
+        </>
+      )}
+      {detail && (
+        <>
+          <div className="snap-head muted">
+            <span>lines 1–{thousands(lines.length)} of {thousands(detail.total)}</span>
+            <span>{cell ? cellReadout(cell.line, cell.col) : "point at a character for its column"}</span>
+          </div>
+          <div className="snap" onMouseLeave={() => setCell(null)}>
+            <span ref={measure} className="snap-measure" aria-hidden="true">0000000000</span>
+            {lines.map((l) => (
+              <div className="snap-line" key={l.n}>
+                <span className="ln">{l.n}</span>
+                <span className="tx" onMouseMove={(e) => {
+                  const c = colAt(e.clientX - e.currentTarget.getBoundingClientRect().left, cellW, [...l.text].length);
+                  setCell(c === null ? null : { line: l.n, col: c });
+                }}>{displayText(l.text)}</span>
+                {l.cut && <span className="cut" title={`cut: the line is ${thousands(l.len)} characters`}>…</span>}
+              </div>
+            ))}
+          </div>
+          {more !== null && <button className="link-btn snap-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "loading…" : `[more] lines ${more + 1}–${Math.min(more + STRETCH, detail.total)}`}</button>}
+        </>
+      )}
+    </aside>
+  );
+}
+
+/** Label and owner, editable inline (answers.toml). */
+function Names(props: { entry: InputEntry; save: (label: string, owner: string) => Promise<string | null> }) {
+  const { entry } = props;
+  const [ed, setEd] = useState<{ label: string; owner: string; saving: boolean; err: string | null } | null>(null);
+  const save = async () => {
+    if (!ed || ed.saving) return;
+    setEd({ ...ed, saving: true, err: null });
+    const e = await props.save(ed.label, ed.owner);
+    setEd((cur) => (cur ? (e ? { ...cur, saving: false, err: e } : null) : cur));
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === "Enter") { e.preventDefault(); void save(); }
+    if (e.key === "Escape") { e.preventDefault(); setEd(null); }
+  };
+  if (!ed) {
+    return (
+      <div className="line drawer-names">
+        <span><span className="muted">label</span> {entry.label || <span className="muted">–</span>}</span>
+        <span><span className="muted">owner</span> {entry.owner || <span className="muted">–</span>}</span>
+        <button className="link-btn" onClick={() => setEd({ label: entry.label ?? "", owner: entry.owner ?? "", saving: false, err: null })}>[edit]</button>
+      </div>
+    );
+  }
+  return (
+    <div className="drawer-names editing">
+      <div className="line">
+        <input aria-label="label" placeholder="label" value={ed.label} autoFocus disabled={ed.saving} autoComplete="off" spellCheck={false}
+          onChange={(e) => setEd({ ...ed, label: e.target.value, err: null })} onKeyDown={keys} />
+        <input aria-label="owner" placeholder="owner" value={ed.owner} disabled={ed.saving} autoComplete="off" spellCheck={false}
+          onChange={(e) => setEd({ ...ed, owner: e.target.value, err: null })} onKeyDown={keys} />
+        <button className="link-btn" disabled={ed.saving} onClick={() => void save()}>[save]</button>
+        <button className="link-btn" disabled={ed.saving} onClick={() => setEd(null)}>[cancel]</button>
+      </div>
+      <div className="hint">{ed.saving ? "saving…" : "enter saves · esc cancels · empty clears · written to answers.toml"}{ed.err && <span className="bad"> · {ed.err}</span>}</div>
+    </div>
+  );
+}
+
+/** A sample's part: its facts, [confirm] when suggested, and [edit] / [drop]. */
+function SamplePart(props: {
+  s: Sample; onConfirm: (s: Sample) => void;
+  onEdit: (s: Sample, answer: string) => Promise<string | null>; onDrop: (s: Sample) => void;
+}) {
+  const { s } = props;
+  const [ed, setEd] = useState<{ value: string; err: string | null; saving: boolean } | null>(null);
+  const f = sampleFact(s);
+  const save = async () => {
+    if (!ed || ed.saving) return;
+    const act = editAction(s, ed.value);
+    if (!act) { setEd(null); return; }
+    setEd({ ...ed, saving: true, err: null });
+    const e = await props.onEdit(s, act === "save" ? ed.value.trim() : "");
+    setEd((cur) => (cur ? (e ? { ...cur, saving: false, err: e } : null) : cur));
+  };
+  if (ed) {
+    // Typing here never reaches the normal-mode keys (App ignores keys
+    // aimed at an input); enter and esc are handled by the box itself.
+    return (
+      <div className="sample-edit">
+        <div className="line">
+          <span className={f.tone}>[{f.tag}]</span>
+          <span>part {s.part}</span>
+          <span className="muted">expected</span>
+          <input aria-label={`expected answer of sample ${s.index} part ${s.part}`} value={ed.value} autoFocus disabled={ed.saving}
+            autoComplete="off" spellCheck={false}
+            onChange={(e) => setEd({ ...ed, value: e.target.value, err: null })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); void save(); }
+              if (e.key === "Escape") { e.preventDefault(); setEd(null); }
+            }} />
+          <button className="link-btn" disabled={ed.saving} onClick={() => void save()}>[save]</button>
+          <button className="link-btn" disabled={ed.saving} onClick={() => setEd(null)}>[cancel]</button>
+        </div>
+        <div className="hint">{ed.saving ? "saving…" : editHint(s)}{ed.err && <span className="bad"> · {ed.err}</span>}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="line">
+      <span className={f.tone}>[{f.tag}]</span>
+      <span className="muted">{f.text}</span>
+      {s.provenance === "suggested" && <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>}
+      <button className="link-btn" title="correct the expected answer" onClick={() => setEd({ value: s.expected, err: null, saving: false })}>[edit]</button>
+      <button className="link-btn" title="remove this part's answer: the sample is no longer run for it" onClick={() => props.onDrop(s)}>[drop]</button>
+    </div>
+  );
+}

@@ -701,7 +701,7 @@ export function Keys(props: { locked: boolean }) {
   const rows: [string[], string][] = props.locked
     ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
     : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["b", "B"], "benchmark / measure again"], [["C"], "commit this part"], [[":"], "command bar"]];
+      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["i"], "input drawer"], [["b", "B"], "benchmark / measure again"], [["C"], "commit this part"], [[":"], "command bar"]];
   return (
     <section className="card plain">
       <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
@@ -723,6 +723,7 @@ export const allKeys: [string, string][] = [
   ["B", "benchmark again even if this exact code was measured already (b reuses that result)"],
   ["o", "year overview: stars, total and median runtime, box plots per part"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
+  ["i", "the input drawer on your input: shape, characters, first lines, parsing traps; [copy], label and owner; samples' edit and drop (esc closes)"],
   ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
   ["C", "commit this part in your repo (aoc commit): the plan, its type, files and trailers; asks first, never pushes"],
   ["x / ctrl-c", "cancel the running command"],

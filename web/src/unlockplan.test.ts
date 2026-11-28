@@ -8,7 +8,7 @@ const unlock = "2026-12-02T05:00:00Z"; // 06:00 in Amsterdam
 
 function day(over: Partial<DayView>): DayView {
   return {
-    year: 2026, day: 2, unlock, locked: true, title: "", articles: [], input: false, samples: [], runs: [],
+    year: 2026, day: 2, unlock, locked: true, title: "", articles: [], input: false, samples: [], inputs: [], runs: [],
     submissions: [], parts: [], solutions: ["main"], benchmarks: [], repo: "/home/me/adventofcode-2026", code: false,
     fetched: {}, code_dir: "d02", ...over,
   };

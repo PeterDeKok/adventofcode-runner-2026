@@ -364,3 +364,43 @@ table.runs.folds tr { cursor: pointer; }
   font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 2px 8px; min-width: 12em;
 }
 .sample-edit .hint { margin-top: 2px; }
+
+/* The input drawer (i, or a row of the inputs card): over the page from the
+   right, scrolling on its own; under the confirm dialog (drop asks first). */
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 9; width: min(720px, 90vw);
+  overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px 28px;
+  background: var(--deep); border-left: 1px solid var(--line-2); box-shadow: -8px 0 24px rgba(0, 0, 0, .5);
+  display: flex; flex-direction: column; gap: 10px; font-size: 14px;
+  animation: drawer-in .16s ease-out;
+}
+@keyframes drawer-in { from { transform: translateX(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
+.drawer .sec-head { margin-bottom: 0; }
+.drawer select, .drawer-names input {
+  font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 4px 8px;
+}
+.drawer-pick select { flex: 1; min-width: 0; }
+.drawer-names input { min-width: 10em; flex: 1; }
+.drawer-names .hint { margin-top: 2px; }
+.drawer-path { font-size: 12px; overflow-wrap: anywhere; }
+.drawer-path .link-btn { text-align: left; color: var(--muted); }
+.drawer-path .link-btn:hover { color: var(--green-hi); }
+.drawer-note { font-size: 13px; }
+.drawer-shape { color: var(--bright); }
+.chars { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
+.chars .chip { border: 1px solid var(--line-2); padding: 0 6px; color: var(--muted); white-space: pre; }
+.chars .chip b { color: var(--bright); font-weight: 400; }
+.drawer-more summary { cursor: pointer; color: var(--muted); }
+.drawer-more summary:hover { color: var(--text); }
+.drawer-more .kv { margin-top: 8px; font-size: 13px; gap: 6px; }
+.drawer-more .kv > div > span:first-child { color: var(--muted); white-space: nowrap; }
+.snap-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+.snap { position: relative; overflow-x: auto; background: var(--ground); border: 1px solid var(--line); padding: 6px 0; font-size: 13px; line-height: 1.35; }
+.snap-line { display: flex; white-space: pre; }
+.snap-line:hover { background: var(--raised); }
+.snap-line .ln { flex: none; width: 6ch; padding-right: 1.5ch; text-align: right; color: var(--dim); user-select: none; }
+.snap-line .tx { color: var(--text); }
+.snap-line .cut { color: var(--amber); padding-left: 2px; cursor: help; }
+.snap-measure { position: absolute; visibility: hidden; white-space: pre; }
+.snap-more { align-self: flex-start; }

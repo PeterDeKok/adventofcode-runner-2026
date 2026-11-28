@@ -99,6 +99,29 @@ export interface Sample {
   id: string; short: string; index: number; part: number; expected: string;
   provenance: "suggested" | "confirmed"; input: string; last?: Run;
 }
+/** An input's known answer for a part (answers.toml; internal/inputs Answer). */
+export interface InputAnswer { value: string; provenance: "accepted" | "attested" | "suggested" | "confirmed"; at?: string }
+/** One stored entry of a day (internal/server/inputs.go inputView): your input, a hand-placed one, or a sample. */
+export interface InputEntry {
+  id: string; short: string; kind: "input" | "sample"; personal?: boolean;
+  index?: number; // samples: "sample N"
+  label?: string; owner?: string; p1?: InputAnswer; p2?: InputAnswer;
+}
+/** A blank-line separated block: first line (from 0), lines, lengths. */
+export interface Section { start: number; lines: number; min_len: number; max_len: number }
+/** Facts about an input's text (internal/inputs Stats); lengths count characters. */
+export interface InputStats {
+  bytes: number; lines: number; min_len: number; max_len: number; final_newline: boolean;
+  chars: { char: string; count: number }[];
+  grid?: { w: number; h: number; rare: { char: string; at: [number, number][] }[] }; // all lines equally long; rare: x,y from 0
+  sections?: { count: number; list: Section[] };
+  numbers?: { count: number; min: string; max: string; negatives: boolean; max_digits: number };
+  traps: string[];
+}
+/** One line of a slice, cut at 200 characters (cut; len is the full length). */
+export interface InputLine { n: number; text: string; len: number; cut?: boolean }
+/** The drawer's view of an entry: lines [from, from + lines.length) of total. */
+export interface InputDetail extends InputEntry { path: string; stats?: InputStats; from: number; lines: InputLine[]; total: number }
 export interface Submission {
   schema: number; year: number; day: number; part: number; answer: string;
   outcome: "accepted" | "wrong" | "too_soon" | "wrong_level" | "unknown";
@@ -148,6 +171,7 @@ export interface DayStart { at: string; trigger: "dashboard" | "new" | "run" | "
 export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
+  inputs: InputEntry[]; // every stored entry: your input, other inputs, samples
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
@@ -379,6 +403,23 @@ export class Api {
   }
   addSample(day: number, part: number, input: string, answer: string): Promise<{ id: string; short: string }> {
     return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer }) });
+  }
+  /** An entry for the drawer: lines [from, from + n), with the stats unless stats is false. */
+  input(day: number, id: string, from: number, n: number, stats = true): Promise<InputDetail> {
+    const q = new URLSearchParams({ from: String(from), n: String(n) });
+    if (!stats) q.set("stats", "0");
+    if (this.year) q.set("year", String(this.year));
+    return this.call(`/api/day/${day}/inputs/${encodeURIComponent(id)}?${q}`);
+  }
+  /** The whole input.txt ([copy]). */
+  async inputRaw(day: number, id: string): Promise<string> {
+    const res = await fetch(`/api/day/${day}/inputs/${encodeURIComponent(id)}/raw${this.q()}`, { headers: { "X-AOC-Token": this.token } });
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({ error: res.statusText }))).error ?? res.statusText);
+    return res.text();
+  }
+  /** Sets an entry's label and owner (answers.toml). */
+  inputNames(day: number, id: string, label: string, owner: string): Promise<InputEntry> {
+    return this.call(`/api/day/${day}/inputs/${encodeURIComponent(id)}/names${this.q()}`, { method: "POST", body: JSON.stringify({ label, owner }) });
   }
   update(): Promise<UpdateInfo> { return this.call("/api/update"); }
   updateCheck(): Promise<UpdateInfo> { return this.call("/api/update/check", { method: "POST" }); }

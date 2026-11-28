@@ -40,6 +40,7 @@ describe("keys", () => {
     expect(handleKey({ pending: null }, "l", 12).action).toEqual({ kind: "day", delta: 1 });
     expect(handleKey({ pending: null }, ":", 12).action).toEqual({ kind: "command" });
     expect(handleKey({ pending: null }, "z", 12).action).toBeUndefined();
+    expect(handleKey({ pending: null }, "i", 12).action).toEqual({ kind: "inputs" });
   });
 });
 
