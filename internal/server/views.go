@@ -217,14 +217,17 @@ func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
 }
 
 type dayView struct {
-	Year        int                  `json:"year"`
-	Day         int                  `json:"day"`
-	Unlock      time.Time            `json:"unlock"`
-	Locked      bool                 `json:"locked"`
-	Title       string               `json:"title"`
-	Articles    []string             `json:"articles"` // sanitized HTML, part 1 first
-	Input       bool                 `json:"input"`
-	Samples     []sampleView         `json:"samples"`
+	Year     int          `json:"year"`
+	Day      int          `json:"day"`
+	Unlock   time.Time    `json:"unlock"`
+	Locked   bool         `json:"locked"`
+	Title    string       `json:"title"`
+	Articles []string     `json:"articles"` // sanitized HTML, part 1 first
+	Input    bool         `json:"input"`
+	Samples  []sampleView `json:"samples"`
+	// Inputs are every stored entry of the day (inputs.go): the personal
+	// input first, other inputs, then samples.
+	Inputs      []inputView          `json:"inputs"`
 	Runs        []runView            `json:"runs"` // newest first
 	Submissions []submissions.Record `json:"submissions"`
 	Parts       []partView           `json:"parts"`
@@ -358,7 +361,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	s.watchEdits(year) // a year the dashboard shows is one the daemon serves
 	now := a.Clock.Now()
 	v := dayView{Year: year, Day: day, Unlock: calendar.Unlock(year, day), Locked: !calendar.Unlocked(year, day, now),
-		Articles: []string{}, Samples: []sampleView{}, Runs: []runView{}, Submissions: []submissions.Record{}}
+		Articles: []string{}, Samples: []sampleView{}, Inputs: []inputView{}, Runs: []runView{}, Submissions: []submissions.Record{}}
 	base := gateway.RealBaseURL
 	if a.BaseURL != "" {
 		base = a.BaseURL
@@ -481,6 +484,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			v.Samples = append(v.Samples, sv)
 		}
 	}
+	v.Inputs = dayInputs(a.Inputs, year, day)
 
 	for _, sub := range subs {
 		if sub.Day == day {
