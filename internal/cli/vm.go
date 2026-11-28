@@ -47,7 +47,7 @@ func init() {
 						if *execs != "" {
 							list = strings.Split(*execs, ",")
 						}
-						if err := buildVM(c, a, buildVMOptions{dir: out, agent: *agentPath, executors: list, keepKernel: *keepKernel, kernelOnly: *kernelOnly}); err != nil {
+						if err := buildVM(c, a, buildVMOptions{dir: out, agent: *agentPath, executors: list, keepKernel: *keepKernel, kernelOnly: *kernelOnly, refresh: true}); err != nil {
 							return err
 						}
 						c.Printf("VM assets in %s\n", out)
@@ -277,6 +277,7 @@ type buildVMOptions struct {
 	executors  []string
 	keepKernel bool
 	kernelOnly bool
+	refresh    bool // check the latest release's recipes first (aoc vm build)
 }
 
 // buildVM builds the executor images from the resolved recipes. A release
@@ -297,7 +298,7 @@ func buildVM(c *Ctx, a *app.App, o buildVMOptions) error {
 			}
 		}
 	}
-	recipes, notes, err := vmRecipes(c, a, true)
+	recipes, notes, err := vmRecipes(c, a, o.refresh)
 	if err != nil {
 		return err
 	}

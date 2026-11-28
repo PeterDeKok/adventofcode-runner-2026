@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vmimage"
 )
 
 func init() {
@@ -276,14 +278,20 @@ func checkNow(c *Ctx) {
 // AutoUpdate runs the self-updater in the background of a long-running
 // command (serve, watch): one pass now, then hourly. Checks happen at most
 // daily; installs follow the policy and skip while busy. onInstall is called
-// after an install, which takes effect on the next start.
+// after an install, which takes effect on the next start. Each check also
+// looks at the latest release's executor recipes (the same schedule); when
+// they change, the daemon's image builder is asked to look.
 func AutoUpdate(ctx context.Context, c *Ctx, a *app.App, busy func() bool, onInstall func(update.State)) {
 	u, err := updaterFor(c, a)
 	if err != nil || !u.Release || u.Policy.Mode == update.ModeOff {
 		return
 	}
 	for {
+		before, _ := u.Load()
 		st, installed, err := u.Auto(ctx, busy)
+		if st.CheckedAt.After(before.CheckedAt) {
+			refreshRecipes(ctx, a.DataDir(), a.Clock.Now(), a.Log, u)
+		}
 		switch {
 		case err != nil && ctx.Err() == nil:
 			a.Log.Warn("self-update", "err", err)
@@ -297,6 +305,27 @@ func AutoUpdate(ctx context.Context, c *Ctx, a *app.App, busy func() bool, onIns
 		case <-ctx.Done():
 			return
 		case <-a.Clock.After(time.Hour):
+		}
+	}
+}
+
+// refreshRecipes rides along with an update check: the latest release's
+// executors.toml, kept when it changed; a changed recipe kicks the
+// daemon's image builder (which rebuilds when nothing runs).
+func refreshRecipes(ctx context.Context, dataDir string, now time.Time, log *slog.Logger, src vmimage.ReleaseSource) {
+	before, _ := vmimage.KeptRelease(dataDir)
+	rel, note, err := vmimage.RefreshRelease(ctx, src, dataDir, now)
+	switch {
+	case err != nil:
+		log.Warn("executor recipes", "err", err)
+		return
+	case note != "":
+		log.Info("executor recipes", "note", note)
+	}
+	if rel != nil && (before == nil || before.Tag != rel.Tag) {
+		log.Info("executor recipes: from release", "tag", rel.Tag)
+		if DaemonBuildVM != nil {
+			DaemonBuildVM()
 		}
 	}
 }
