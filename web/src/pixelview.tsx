@@ -205,6 +205,11 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
   }
 }
 
+/** A scale as pixels per cell, as short as reads well. */
+function scaleLabel(s: number): string {
+  return `${s >= 10 ? Math.round(s) : s >= 1 ? s.toFixed(1) : s.toFixed(2)} px`;
+}
+
 /** The characters of a frame with their colour and count: the pixel view's key. */
 function Legend(props: { chars: readonly string[]; looks: Look[]; counts: Uint32Array }) {
   const MAX = 16;
@@ -250,7 +255,15 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
   const height = vp.box.w > 0 ? Math.round(Math.min(window.innerHeight * 0.7, Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   return (
     <div className="pixel-view">
-      <div ref={vp.ref} className="pixel-box" style={{ height }}>
+      <div className="tabs">
+        <button className={"link-btn" + (vp.view.fit ? " on" : "")} onClick={vp.fit} title="fit the drawing (key 0)">[fit]</button>
+        <button className="link-btn" onClick={vp.actual} title="one pixel per cell (key 1)">[1:1]</button>
+        <button className="link-btn" onClick={() => vp.zoom(1.25)} title="zoom in (key +)">[+]</button>
+        <button className="link-btn" onClick={() => vp.zoom(0.8)} title="zoom out (key -)">[-]</button>
+        <span className="muted">{scaleLabel(vp.view.scale)} per cell · wheel zooms, drag pans</span>
+      </div>
+      <div ref={vp.ref} className="pixel-box" style={{ height }} tabIndex={0}
+        aria-label="pixel view: wheel or + and - zoom, drag pans, 0 fits, 1 is one pixel per cell">
         <canvas ref={canvas} />
       </div>
       <Legend chars={index.chars} looks={looks} counts={counts} />
