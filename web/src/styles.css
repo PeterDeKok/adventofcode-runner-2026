@@ -297,6 +297,11 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .replay .replay-pos { width: 100%; margin: 4px 0 8px; }
 .replay select { background: var(--panel, transparent); color: inherit; border: 1px solid var(--line, #333); font: inherit; font-size: 13px; }
 .replay-screen { max-height: 560px; overflow: auto; white-space: pre; margin: 0; line-height: 1.2; }
+/* fit: scaled as a picture; when squashed, lines as tall as a monospace cell is wide (about 0.6em), so a grid keeps its shape */
+.replay-fit { position: relative; overflow: hidden; width: 100%; }
+.replay-screen.fit { position: absolute; top: 0; left: 0; max-height: none; overflow: visible; width: max-content; transform-origin: 0 0; }
+.replay-screen.fit.squash { line-height: 0.6; }
+.replay-frame { color: var(--fg, inherit); }
 
 /* AOC_OUT files */
 .draw-panel { white-space: normal; }

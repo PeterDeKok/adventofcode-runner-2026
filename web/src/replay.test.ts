@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPos, defaultPace, frameIndexes, splitFrames, step, termSize } from "./replay";
+import { clampPos, defaultPace, fitScale, frameAt, frameIndexes, splitFrames, step, termSize } from "./replay";
 
 describe("replay pacing", () => {
   const at = [0, 10, 20, 30, 40, 50]; // ns apart: real time is instant
@@ -55,5 +55,27 @@ describe("the replay terminal's size", () => {
     expect(termSize([{ data: grid(5, 5) }], [0])).toEqual({ cols: 160, rows: 60 });
     expect(termSize([{ data: grid(2000, 1) }], [0]).rows).toBe(1000);
     expect(termSize([{ data: "x".repeat(400) }], [])).toEqual({ cols: 160, rows: 60 }); // no frames: the default
+  });
+});
+
+describe("frame counter", () => {
+  const frames = [2, 5, 8]; // two writes of log text, then three frames of three writes
+  it("counts the frame on screen and whether it is still being drawn", () => {
+    expect(frameAt([], 3, 10)).toBeNull();
+    expect(frameAt(frames, 0, 11)).toEqual({ frame: 0, of: 3, drawing: false });
+    expect(frameAt(frames, 2, 11)).toEqual({ frame: 0, of: 3, drawing: false }); // before the first frame's first write
+    expect(frameAt(frames, 3, 11)).toEqual({ frame: 1, of: 3, drawing: true });
+    expect(frameAt(frames, 5, 11)).toEqual({ frame: 1, of: 3, drawing: false }); // frame 1 complete
+    expect(frameAt(frames, 9, 11)).toEqual({ frame: 3, of: 3, drawing: true });
+    expect(frameAt(frames, 11, 11)).toEqual({ frame: 3, of: 3, drawing: false }); // the end
+  });
+});
+
+describe("fit zoom", () => {
+  it("shrinks to the tighter side and never enlarges", () => {
+    expect(fitScale(8000, 8000, 800, 400)).toBe(0.05);
+    expect(fitScale(8000, 1000, 800, 400)).toBe(0.1);
+    expect(fitScale(400, 300, 800, 600)).toBe(1);
+    expect(fitScale(0, 300, 800, 600)).toBe(1);
   });
 });

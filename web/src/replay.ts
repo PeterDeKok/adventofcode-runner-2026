@@ -91,3 +91,25 @@ export function termSize(steps: { data: string }[], frames: number[]): { cols: n
   }
   return { cols: Math.min(cols, 1000), rows: Math.min(rows, 1000) };
 }
+
+/**
+ * The frame the screen shows at pos (writes applied): 1-based, 0 before the
+ * first frame starts. A frame is complete once the next one is about to
+ * start (pos at a frame's first write) or the output has ended; in between,
+ * it is still being drawn. null: no frames.
+ */
+export function frameAt(frames: number[], pos: number, n: number): { frame: number; of: number; drawing: boolean } | null {
+  if (frames.length === 0) return null;
+  const frame = frames.filter((i) => i < pos).length;
+  const drawing = frame > 0 && pos < n && !frames.includes(pos);
+  return { frame, of: frames.length, drawing };
+}
+
+/**
+ * The scale that fits a screen of natural size w×h into a box maxW wide and
+ * maxH tall, never enlarging it.
+ */
+export function fitScale(w: number, h: number, maxW: number, maxH: number): number {
+  if (w <= 0 || h <= 0 || maxW <= 0 || maxH <= 0) return 1;
+  return Math.min(1, maxW / w, maxH / h);
+}
