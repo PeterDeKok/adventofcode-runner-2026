@@ -57,10 +57,8 @@ func (e *Executor) Supports(name string) bool {
 	if err != nil {
 		return false
 	}
-	_, ok := a.Images[name]
-	ms, _ := Manifests()
-	_, known := ms[name]
-	return ok && known
+	_, ok := a.Manifest(name)
+	return ok
 }
 
 func (e *Executor) log(f string, args ...any) {
@@ -92,16 +90,13 @@ func (e *Executor) Run(ctx context.Context, s executor.Spec) executor.Result {
 }
 
 func (e *Executor) manifest(name string) (Manifest, error) {
-	ms, err := Manifests()
+	a, err := LoadAssets(e.Assets)
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, fmt.Errorf("%w: no VM assets (%v): run `aoc vm build`", executor.ErrUnsupported, err)
 	}
-	m, ok := ms[name]
+	m, ok := a.Manifest(name)
 	if !ok {
-		return m, fmt.Errorf("%w: executor %q", executor.ErrUnsupported, name)
-	}
-	if !e.Supports(name) {
-		return m, fmt.Errorf("no VM image for %q: run `aoc vm build`", name)
+		return m, fmt.Errorf("%w: no VM image for %q: run `aoc vm build`", executor.ErrUnsupported, name)
 	}
 	return m, nil
 }

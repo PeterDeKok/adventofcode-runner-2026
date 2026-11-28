@@ -177,12 +177,13 @@ func (d *Dev) get(ctx context.Context, executorName, repo string) (*devVM, error
 }
 
 func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, error) {
-	ms, err := Manifests()
-	if err != nil {
-		return nil, err
+	var m Manifest
+	a, err := LoadAssets(d.Assets)
+	ok := err == nil
+	if ok {
+		m, ok = a.Manifest(executorName)
 	}
-	m, ok := ms[executorName]
-	if !ok || !d.Supports(executorName) {
+	if !ok {
 		return nil, fmt.Errorf("%w: no VM image for %q here (aoc vm build, or a release download)", executor.ErrUnsupported, executorName)
 	}
 	// The dev VM's own dependency cache: the build VMs' one is locked per

@@ -120,3 +120,10 @@ func (s *Server) Publish(tag string) {
 	s.file[tag+"/SHA256SUMS.sig"] = update.Sign(s.Key, sums)
 	s.tag = tag
 }
+
+// SetLatest makes tag the latest release without publishing anything.
+func (s *Server) SetLatest(tag string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tag = tag
+}

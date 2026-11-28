@@ -42,13 +42,21 @@ type Manifest struct {
 	RunEnv   map[string]string // run phase environment
 }
 
-// Manifests returns the executors this binary knows, by name.
+// Manifests returns the executors built into this binary, by name.
 func Manifests() (map[string]Manifest, error) {
 	out := map[string]Manifest{}
-	for name, r := range vmimage.Builtin() {
-		out[name] = Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}
+	for name := range vmimage.Builtin() {
+		out[name], _ = builtinManifest(name)
 	}
 	return out, nil
+}
+
+func builtinManifest(name string) (Manifest, bool) {
+	r, ok := vmimage.Builtin()[name]
+	if !ok {
+		return Manifest{}, false
+	}
+	return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}, true
 }
 
 // Executors lists the executor names, sorted.
@@ -80,10 +88,27 @@ type Assets struct {
 
 // Image is one executor's root filesystem image.
 type Image struct {
-	File   string `json:"file" doc:"the image file under images/"`
-	SHA256 string `json:"sha256" doc:"sha256 of the image file"`
-	Recipe string `json:"recipe,omitempty" doc:"hash of the executor recipe it was built from (empty: a release image)"`
-	Key    string `json:"key,omitempty" doc:"hash of everything it was built from: recipe, guest agent, host CA bundle, builder version"`
+	File   string          `json:"file" doc:"the image file under images/"`
+	SHA256 string          `json:"sha256" doc:"sha256 of the image file"`
+	Recipe string          `json:"recipe,omitempty" doc:"hash of the executor recipe it was built from (empty: a release image)"`
+	Key    string          `json:"key,omitempty" doc:"hash of everything it was built from: recipe, guest agent, host CA bundle, builder version"`
+	Origin string          `json:"origin,omitempty" doc:"where the recipe came from: built-in, release vX.Y.Z or local"`
+	Spec   *vmimage.Recipe `json:"spec,omitempty" doc:"the recipe itself: its VMs' network allowlist and environments come from here"`
+}
+
+// Manifest is what an executor's VMs may do, from the recipe its image was
+// built from (built-in for images without one).
+func (a Assets) Manifest(name string) (Manifest, bool) {
+	im, ok := a.Images[name]
+	if !ok {
+		return Manifest{}, false
+	}
+	if im.Spec != nil {
+		r := im.Spec
+		return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}, true
+	}
+	m, ok := builtinManifest(name)
+	return m, ok
 }
 
 // UnmarshalJSON also reads schema 1, where an image was its hash alone.
@@ -124,6 +149,8 @@ type BuildOptions struct {
 	CacheMB   int    // size of the empty dependency cache image (default 4096)
 	Downloads string // download cache (default Dir/downloads)
 	NoKernel  bool   // keep the kernel that is there (no Docker)
+	// Recipes to build from (vmimage.Resolve); default: the built-in ones.
+	Recipes map[string]vmimage.Resolved
 }
 
 // Build makes the VM assets: the kernel (with Docker), the executor images
@@ -146,16 +173,24 @@ func Build(ctx context.Context, o BuildOptions) error {
 	if o.Downloads == "" {
 		o.Downloads = filepath.Join(o.Dir, "downloads")
 	}
-	recipes := vmimage.Builtin()
+	recipes := o.Recipes
+	if recipes == nil {
+		recipes, _ = vmimage.Resolve(vmimage.Builtin(), nil, o.Version)
+	}
+	var known []string
+	for n := range recipes {
+		known = append(known, n)
+	}
+	sort.Strings(known)
 	if len(o.Executors) == 0 {
-		o.Executors = Executors()
+		o.Executors = known
 	}
 	for _, n := range o.Executors {
 		r, ok := recipes[n]
 		if !ok {
-			return fmt.Errorf("unknown executor %q (have %s)", n, strings.Join(Executors(), ", "))
+			return fmt.Errorf("unknown executor %q (have %s)", n, strings.Join(known, ", "))
 		}
-		if err := r.CheckVersion(o.Version); err != nil {
+		if err := r.Recipe.CheckVersion(o.Version); err != nil {
 			return err
 		}
 	}
@@ -188,13 +223,13 @@ func Build(ctx context.Context, o BuildOptions) error {
 	cache := &vmimage.Cache{Dir: o.Downloads, Log: o.Log}
 	fmt.Fprintf(o.Log, "CA bundle: %s\n", caPath)
 	for _, name := range o.Executors {
-		r := recipes[name]
+		r := recipes[name].Recipe
 		key := vmimage.ImageKey(r.Hash(), o.Agent, ca)
-		if im, ok := images[name]; ok && im.Key == key {
+		if im, ok := images[name]; ok && im.Key == key && im.Spec != nil {
 			fmt.Fprintf(o.Log, "image %s: up to date\n", name)
 			continue
 		}
-		fmt.Fprintf(o.Log, "image %s: building from its recipe\n", name)
+		fmt.Fprintf(o.Log, "image %s: building from its %s recipe\n", name, recipes[name].Origin)
 		file := name + "-" + key[:16] + ".ext2"
 		if _, err := vmimage.Build(ctx, vmimage.BuildOptions{Cache: cache, Recipe: r, Agent: o.Agent, CA: ca, Out: filepath.Join(o.Dir, "images", file), Log: o.Log}); err != nil {
 			return fmt.Errorf("image %s: %w", name, err)
@@ -203,7 +238,7 @@ func Build(ctx context.Context, o BuildOptions) error {
 		if err != nil {
 			return err
 		}
-		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key}
+		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r}
 	}
 	fmt.Fprintln(o.Log, "cache template: empty ext2")
 	if err := vmimage.WriteEmpty(filepath.Join(o.Dir, "cache-template.ext4"), "aoc-cache", int64(o.CacheMB)<<20); err != nil {

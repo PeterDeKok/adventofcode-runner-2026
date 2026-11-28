@@ -61,11 +61,12 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	  rm -rf $$d; \
 	done
 	cp scripts/install.sh $(DIST)/install.sh
+	cp internal/vmimage/executors.toml $(DIST)/executors.toml
 	@echo "VM assets (kernel with Docker, images from their recipes; linux/amd64)"
 	$(MAKE) --no-print-directory vm-agent
 	$(GO) run ./cmd/aoc vm build -agent bin/vm/aoc-agent -dir bin/vm/dist-assets
 	$(GO) run ./cmd/aoc vm pack -dir bin/vm/dist-assets -out $(DIST)
-	cd $(DIST) && sha256sum *.tar.gz *.gz install.sh | sort -u -k2 > SHA256SUMS
+	cd $(DIST) && sha256sum *.tar.gz *.gz install.sh executors.toml | sort -u -k2 > SHA256SUMS
 	$(GO) run ./cmd/aoc dev sign-release -key $(RELEASE_KEY) $(DIST)/SHA256SUMS
 	@echo "$(VERSION): $$(ls $(DIST) | tr '\n' ' ')"
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
@@ -21,7 +22,7 @@ import (
 func init() {
 	register(&Command{
 		Name: "vm", Summary: "VM executor assets: kernel and executor images",
-		Usage: "build|status",
+		Usage: "build|status|recipes",
 		Sub: []*Command{
 			{
 				Name: "build", Summary: "build the executor images from their recipes, and the kernel (Docker)",
@@ -51,10 +52,47 @@ func init() {
 						if *execs != "" {
 							list = strings.Split(*execs, ",")
 						}
-						if err := vm.Build(c, vm.BuildOptions{Dir: out, Agent: bin, Executors: list, Log: c.Stderr, Version: version.Version, NoKernel: *keepKernel}); err != nil {
+						recipes, notes, err := vmRecipes(c, a, true)
+						if err != nil {
+							return err
+						}
+						for _, n := range notes {
+							fmt.Fprintln(c.Stderr, "note:", n)
+						}
+						if err := vm.Build(c, vm.BuildOptions{Dir: out, Agent: bin, Executors: list, Log: c.Stderr, Version: version.Version, NoKernel: *keepKernel, Recipes: recipes}); err != nil {
 							return err
 						}
 						c.Printf("VM assets in %s\n", out)
+						return nil
+					}
+				},
+			},
+			{
+				Name: "recipes", Summary: "the executor recipes in use and where each comes from",
+				Usage: "[-refresh]",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					refresh := fs.Bool("refresh", false, "check the latest release's executors.toml first (release binaries)")
+					return func(args []string) error {
+						a, err := c.App()
+						if err != nil {
+							return err
+						}
+						recipes, notes, err := vmRecipes(c, a, *refresh)
+						if err != nil {
+							return err
+						}
+						var names []string
+						for n := range recipes {
+							names = append(names, n)
+						}
+						sort.Strings(names)
+						for _, n := range names {
+							r := recipes[n]
+							c.Printf("%-8s %-16s recipe %s  min aoc %s\n", n, r.Origin, r.Recipe.Hash()[:12], r.Recipe.MinAoc)
+						}
+						for _, n := range notes {
+							c.Printf("note: %s\n", n)
+						}
 						return nil
 					}
 				},
@@ -198,8 +236,13 @@ func init() {
 							c.Printf("assets:   none in %s (aoc vm build, or a release downloads them on first use)\n", dir)
 						} else {
 							c.Printf("assets:   %s, %s %s, built %s\n", dir, as.Source, as.Version, as.BuiltAt.Local().Format("2006-01-02 15:04"))
-							recipes := vmimage.Builtin()
-							for _, n := range vm.Executors() {
+							recipes, _, _ := vmRecipes(c, a, false)
+							var names []string
+							for n := range recipes {
+								names = append(names, n)
+							}
+							sort.Strings(names)
+							for _, n := range names {
 								state := "missing"
 								if im, ok := as.Images[n]; ok {
 									switch {
@@ -207,7 +250,7 @@ func init() {
 										state = "ready (release image)"
 									case im.Recipe == "":
 										state = "ready (built with Docker by an older aoc; aoc vm build rebuilds it)"
-									case im.Recipe != recipes[n].Hash():
+									case im.Recipe != recipes[n].Recipe.Hash():
 										state = "built from an older recipe: aoc vm build"
 									default:
 										state = "ready, recipe " + im.Recipe[:12]
@@ -395,4 +438,33 @@ func sameFile(a, b string) bool {
 	x, err1 := os.ReadFile(a)
 	y, err2 := os.ReadFile(b)
 	return err1 == nil && err2 == nil && bytes.Equal(x, y)
+}
+
+// vmRecipes resolves the executor recipes: built in, replaced by the latest
+// release's signed executors.toml for release binaries (refresh checks
+// GitHub first; otherwise what was kept). Source builds use their own.
+func vmRecipes(c *Ctx, a *app.App, refresh bool) (map[string]vmimage.Resolved, []string, error) {
+	var rel *vmimage.ReleaseRecipes
+	var notes []string
+	if version.Release() {
+		var err error
+		if refresh {
+			u, uerr := updaterFor(c, a)
+			if uerr != nil {
+				return nil, nil, uerr
+			}
+			var note string
+			rel, note, err = vmimage.RefreshRelease(c, u, a.DataDir(), a.Clock.Now())
+			if note != "" {
+				notes = append(notes, note)
+			}
+		} else {
+			rel, err = vmimage.KeptRelease(a.DataDir())
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	res, more := vmimage.Resolve(vmimage.Builtin(), rel, version.Version)
+	return res, append(notes, more...), nil
 }

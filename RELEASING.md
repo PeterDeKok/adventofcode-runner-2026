@@ -66,6 +66,7 @@ and writes everything to `bin/dist/`:
 | `SHA256SUMS` | checksums of the archives and `install.sh`; the install script refuses an archive that does not match |
 | `SHA256SUMS.sig` | SSH signature (namespace `aoc-release`) over `SHA256SUMS`; installed binaries update only when it verifies. Check it yourself: `ssh-keygen -Y verify -f <(echo "release $(cat ~/.config/aoc-release/release.pub)") -I release -n aoc-release -s SHA256SUMS.sig < SHA256SUMS` |
 | `install.sh` | copy of `scripts/install.sh` |
+| `executors.toml` | the executor recipes (copy of `internal/vmimage/executors.toml`). Release binaries take it from the latest release only (never one older than the highest seen), checked against the signed `SHA256SUMS`, so a pin can move without a new binary; a recipe that needs a newer aoc is passed over with "run aoc update". |
 | `aoc-vm_kernel_amd64.gz`, `aoc-vm_<executor>_amd64.ext4.gz`, `aoc-vm_cache_amd64.ext4.gz` | VM kernel, executor images, empty dependency cache. Release binaries download them on the first `aoc run -vm` (or `aoc vm fetch`) and check them against the signed `SHA256SUMS`. The images are large (hundreds of MB compressed); upload them with the rest. |
 
 Check before uploading:

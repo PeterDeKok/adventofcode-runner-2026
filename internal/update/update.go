@@ -196,6 +196,12 @@ func (u *Updater) Check(ctx context.Context, force bool) (State, error) {
 	})
 }
 
+// LatestTag returns the latest release's tag (no state is recorded).
+func (u *Updater) LatestTag(ctx context.Context) (string, error) {
+	u.defaults()
+	return u.latestTag(ctx)
+}
+
 // latestTag follows releases/latest one hop: GitHub redirects it to
 // releases/tag/<tag>. Pre-releases are never "latest" on GitHub.
 func (u *Updater) latestTag(ctx context.Context) (string, error) {
