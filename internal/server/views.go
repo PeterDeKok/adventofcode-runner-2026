@@ -177,6 +177,8 @@ func (s *Server) ready() readyView {
 		rv.Runs = "native"
 	case vm.Platform() != nil:
 		rv.Runs = "dev VM unavailable: needs Linux x86-64 (set run_mode = native)"
+	case s.imagesNote() != "":
+		rv.Runs = "dev VM: " + s.imagesNote()
 	case len(a.Dev().Running()) > 0:
 		rv.Runs = "dev VM: warm"
 	default:

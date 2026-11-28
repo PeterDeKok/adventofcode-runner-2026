@@ -710,7 +710,12 @@ of date (another recipe, another host CA bundle, another image builder)
 before it starts,
 with its progress on stderr; the first build downloads a few hundred MB
 from upstream and takes a minute or two, later ones reuse the downloads.
-The daemon's watch runs do not start a build: they ask for one `aoc run`.
+The daemon builds stale images itself, in the background as soon as
+nothing runs (no command, puzzle request or benchmark), and in any case
+from 15 minutes before an unlock, so the 2-minute warm-up finds them
+ready; benchmarks wait while it builds, and a watch run in the meantime
+says the images are being built. `aoc vm status` and the dashboard's "runs"
+line say what is pending.
 A source build makes the
 guest kernel (pinned Linux LTS, everything built in) with Docker. aoc builds
 the executor images itself, without Docker or root, from the recipes in

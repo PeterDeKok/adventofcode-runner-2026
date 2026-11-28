@@ -131,6 +131,8 @@ func (s *Server) benchView() benchView {
 		v.VM = "no VM assets (aoc vm build, or a release fetches them)"
 	} else if as.Protocol != agent.Version {
 		v.VM = "the VM images are for another aoc version: rebuild or fetch them"
+	} else if note := s.imagesNote(); note != "" {
+		v.VM = note
 	}
 	q := a.BenchQueue()
 	v.Queued, _ = q.List(bench.Queued)
@@ -382,6 +384,14 @@ var (
 // one run at a time). stopBench interrupts it.
 func (s *Server) workBench(ctx context.Context) error {
 	if queued, _ := s.App.BenchQueue().List(bench.Queued); len(queued) == 0 {
+		return nil
+	}
+	// An image build changes the images under it and loads the machine:
+	// the queue waits for the next round.
+	if s.imagesBuilding() {
+		s.bench.mu.Lock()
+		s.bench.note = "waiting for the VM images being built"
+		s.bench.mu.Unlock()
 		return nil
 	}
 	ctx, cancel := context.WithCancelCause(ctx)

@@ -394,60 +394,101 @@ func fetchVMTo(c *Ctx, a *app.App, tag, dir string) error {
 }
 
 // ensureVM makes sure the VM assets fit this binary before a VM runs. The
-// kernel: a release binary fetches its own release's when it is missing or
-// from another release; a source build needs `make vm` (Docker). The
-// images: any executor without an up-to-date image (none yet, another
-// recipe, another host CA bundle, another agent protocol) is built here and
-// now from its recipe, with its progress on stderr (the first time
-// downloads a few hundred MB from upstream and takes a minute or two).
+// kernel and agent: a release binary fetches its own release's when they
+// are missing or from another release; a source build needs `make vm`
+// (Docker) for the kernel and takes the aoc-agent beside it. The images:
+// any executor without an up-to-date image (none yet, another recipe,
+// another host CA bundle, another image builder) is built here and now from
+// its recipe, with its progress on stderr (the first time downloads a few
+// hundred MB from upstream and takes a minute or two).
 func ensureVM(c *Ctx, a *app.App) error {
-	if err := vm.Platform(); err != nil {
-		return err
-	}
-	dir := a.VMAssets()
-	as, err := vm.LoadAssets(dir)
-	_, kerr := os.Stat(filepath.Join(dir, "kernel", "bzImage"))
-	switch {
-	case version.Release() && (kerr != nil || err != nil || as.Agent == "" || (as.Source == "release" && as.Version != version.Version)):
-		if err := fetchVM(c, a, ""); err != nil {
-			return err
-		}
-	case !version.Release() && kerr != nil:
-		return errors.New("no VM kernel: build it with `make vm` (Docker for the kernel; aoc then builds the images itself)")
-	case !version.Release() && err == nil:
-		if err := syncAgent(dir, as); err != nil {
-			return err
-		}
-	}
-	recipes, notes, err := vmRecipes(c, a, false)
-	if err != nil {
-		return err
-	}
-	_, ca, err := vmimage.HostCABundle()
-	if err != nil {
-		return err
-	}
-	stale := vm.Stale(dir, recipes, vmimage.CAHash(ca))
-	if len(stale) == 0 {
-		return nil
-	}
-	for _, n := range notes {
-		fmt.Fprintln(c.Stderr, "note:", n)
-	}
-	var names, why []string
+	_, err := prepareVM(c, a, true)
+	return err
+}
+
+// EnsureVM is ensureVM for the daemon's background builder; progress goes
+// to c.Stderr.
+func EnsureVM(c *Ctx, a *app.App) error { return ensureVM(c, a) }
+
+// VMStale says what ensureVM would do, without doing it (no network, no
+// build): executor -> why its image needs building, plus "kernel" when the
+// kernel or agent must be fetched first. An error means VMs cannot run
+// here or need the user (make vm).
+func VMStale(a *app.App) (map[string]string, error) { return prepareVM(nil, a, false) }
+
+// StaleText lists stale images with why, sorted: "go (its recipe changed)".
+func StaleText(stale map[string]string) string {
+	var names, out []string
 	for n := range stale {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		why = append(why, n+" ("+stale[n]+")")
+		out = append(out, n+" ("+stale[n]+")")
 	}
-	fmt.Fprintf(c.Stderr, "building VM images first: %s; the first build downloads a few hundred MB from upstream\n", strings.Join(why, ", "))
+	return strings.Join(out, ", ")
+}
+
+// DaemonBuildVM asks the daemon's image builder to look now (set by the
+// daemon; nil elsewhere).
+var DaemonBuildVM func()
+
+const staleKernel = "kernel"
+
+func prepareVM(c *Ctx, a *app.App, build bool) (map[string]string, error) {
+	if err := vm.Platform(); err != nil {
+		return nil, err
+	}
+	dir := a.VMAssets()
+	as, err := vm.LoadAssets(dir)
+	_, kerr := os.Stat(filepath.Join(dir, "kernel", "bzImage"))
+	stale := map[string]string{}
+	switch {
+	case version.Release() && (kerr != nil || err != nil || as.Agent == "" || (as.Source == "release" && as.Version != version.Version)):
+		if !build {
+			stale[staleKernel] = "this release's kernel and agent are not fetched yet"
+			break
+		}
+		if err := fetchVM(c, a, ""); err != nil {
+			return nil, err
+		}
+	case !version.Release() && kerr != nil:
+		return nil, errors.New("no VM kernel: build it with `make vm` (Docker for the kernel; aoc then builds the images itself)")
+	case !version.Release() && err == nil && build:
+		if err := syncAgent(dir, as); err != nil {
+			return nil, err
+		}
+	}
+	recipes, notes, err := vmRecipes(nil, a, false)
+	if err != nil {
+		return nil, err
+	}
+	_, ca, err := vmimage.HostCABundle()
+	if err != nil {
+		return nil, err
+	}
+	for n, why := range vm.Stale(dir, recipes, vmimage.CAHash(ca)) {
+		stale[n] = why
+	}
+	if len(stale) == 0 || !build {
+		return stale, nil
+	}
+	for _, n := range notes {
+		fmt.Fprintln(c.Stderr, "note:", n)
+	}
+	var names []string
+	for n := range stale {
+		if n != staleKernel {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	fmt.Fprintf(c.Stderr, "building VM images first: %s; the first build downloads a few hundred MB from upstream\n", StaleText(stale))
 	if err := buildVM(c, a, buildVMOptions{dir: dir, executors: names, keepKernel: true}); err != nil {
-		return fmt.Errorf("building the VM images: %w", err)
+		return nil, fmt.Errorf("building the VM images: %w", err)
 	}
 	fmt.Fprintln(c.Stderr, "VM images ready")
-	return nil
+	return nil, nil
 }
 
 func sha256Hex(b []byte) string {
@@ -573,7 +614,7 @@ func vmRecipes(c *Ctx, a *app.App, refresh bool) (map[string]vmimage.Resolved, [
 	var notes []string
 	if version.Release() {
 		var err error
-		if refresh {
+		if refresh && c != nil {
 			u, uerr := updaterFor(c, a)
 			if uerr != nil {
 				return nil, nil, uerr

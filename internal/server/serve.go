@@ -393,7 +393,8 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	cli.DaemonKick = func(job string) { s.sched.RunNow(ctx, job) }
 	cli.DaemonBenchWait = s.waitBench
 	go s.sched.loop(ctx, 30*time.Second)
-	go s.prewarm(ctx, year)
+	go s.vmImages(ctx, c, year)
+	go s.prewarm(ctx, c, year)
 	if earlyCodeOn(a.Config.Profile) {
 		s.daycode = s.newCreator(year)
 		go s.daycode.Run(ctx)

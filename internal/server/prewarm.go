@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 )
 
 // PrewarmLead is how long before an unlock the dev VM is booted, so the
@@ -15,7 +16,9 @@ const PrewarmLead = 2 * time.Minute
 // prewarm boots the dev VM before each unlock of the event: for the solution
 // repo and the executor the day's main solution declares. The VM then shuts
 // down after app.DevIdle unused, like any other.
-func (s *Server) prewarm(ctx context.Context, year int) {
+// The VM images are built first if they are not ready (the builder does so
+// from imageBuildLead before an unlock already).
+func (s *Server) prewarm(ctx context.Context, c *cli.Ctx, year int) {
 	a := s.App
 	for {
 		d, at, ok := a.Calendar.NextUnlock(year, a.Clock.Now())
@@ -29,6 +32,7 @@ func (s *Server) prewarm(ctx context.Context, year int) {
 			case <-a.Clock.After(wait):
 			}
 		}
+		s.buildImages(ctx, c, year, true)
 		if err := s.warmFor(ctx, year, d); errors.Is(err, app.ErrNoDevVM) {
 			// nothing to say
 		} else if err != nil {

@@ -316,6 +316,16 @@ func InstallAgent(dir string, bin []byte) error {
 	return vmimage.WriteAgentDisk(AgentDiskPath(dir), bin)
 }
 
+// Building reports whether an image build holds dir's build lock now.
+func Building(dir string) bool {
+	lock, err := store.TryLockFile(filepath.Join(dir, ".build.lock"))
+	if err != nil || lock == nil {
+		return err == nil
+	}
+	lock.Unlock()
+	return false
+}
+
 // keptImages are the images vm.json in dir names whose files are there.
 func keptImages(dir string) map[string]Image {
 	images := map[string]Image{}
