@@ -135,6 +135,7 @@ type entry struct {
 	key      string
 	plan     contract.Plan
 	exeVer   string
+	recipe   string // hash of the executor recipe the image was built from
 	commit   string // of the code that runs
 
 	verdict    string
@@ -299,9 +300,10 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				if perr == nil {
 					exeVer = e.Machine.Version(plan.Executor)
 				}
+				recipe := recipeOf(e.Machine, plan.Executor)
 				for _, in := range ins {
 					sum.Entries++
-					en := &entry{member: m, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan, exeVer: exeVer,
+					en := &entry{member: m, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan, exeVer: exeVer, recipe: recipe,
 						commit: commit, key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
 					if !j.Force && done[en.key] {
 						sum.Cached++
@@ -679,7 +681,7 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 			replaced[fmt.Sprintf("%d/%s", en.part, en.input.ID)] = true
 			bd.Results = append(bd.Results, team.BenchResult{
 				Part: en.part, Input: en.input.ID, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
-				Key: en.key, ExecutorVersion: en.exeVer, VMProfile: e.Profile, Measurement: runs.MeasurementVersion, Warmups: e.Warmups,
+				Key: en.key, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Measurement: runs.MeasurementVersion, Warmups: e.Warmups,
 			})
 		}
 		// Keep earlier results of the same commit that this job did not

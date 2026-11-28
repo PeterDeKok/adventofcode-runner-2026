@@ -11,11 +11,15 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/guest"
 	_ "github.com/PeterDeKok/adventofcode-runner-2026/internal/server" // registers `aoc serve`
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tui"
 )
 
 func main() {
+	if guest.IsInit() { // this binary is an image's /aoc/agent
+		guest.Main()
+	}
 	st, _ := os.Stdin.Stat()
 	interactive := st != nil && st.Mode()&os.ModeCharDevice != 0
 	env := cli.Env{

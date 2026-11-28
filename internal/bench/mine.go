@@ -130,7 +130,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 		r := LocalResult{
 			At: now, Job: j.ID, Year: j.Year, Day: en.day, Part: en.part, Solution: sol, Input: en.input.ID,
 			Personal: en.input.Answers.Personal, Commit: commit, Dirty: dirty, Tree: tree,
-			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, VMProfile: e.Profile, Machine: e.MachineID,
+			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Machine: e.MachineID,
 			Bench: sum.Bench, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
 			Measurement: runs.MeasurementVersion, Warmups: e.Warmups, Key: en.key, Team: sum.Commit,
 			Code: dayCode(c, en.day, files), Answers: en.answers,
@@ -197,7 +197,7 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 					}
 					sum.Entries++
 					en := &entry{member: me, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan,
-						exeVer: exeVer, commit: commit,
+						exeVer: exeVer, recipe: recipeOf(e.Machine, plan.Executor), commit: commit,
 						key: Key(code, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
 					if at, ok := done[en.key]; ok && !j.Force {
 						sum.Cached++

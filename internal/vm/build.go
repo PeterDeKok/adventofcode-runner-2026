@@ -130,7 +130,8 @@ func init() {
 		Schema:   AssetsSchema,
 		Doc: `The VM executor's kernel and executor images. aoc vm build makes the images itself from
 the executor recipes (see executor-recipes; downloads/ keeps the verified downloads by sha256)
-and the kernel with Docker; a release download is checked against its signed SHA256SUMS.
+and the kernel with Docker, or takes the kernel from the release (checked against its signed
+SHA256SUMS); releases carry no images.
 An image is named by its key, so a changed recipe, agent or host CA bundle builds a new one
 and the old one is removed. caches/ holds the build VMs' writable dependency caches (Go
 modules, npm); everything here can be deleted and rebuilt or re-downloaded.`,
@@ -149,6 +150,9 @@ type BuildOptions struct {
 	CacheMB   int    // size of the empty dependency cache image (default 4096)
 	Downloads string // download cache (default Dir/downloads)
 	NoKernel  bool   // keep the kernel that is there (no Docker)
+	// KernelOnly builds the kernel (and cache image) but no executor images
+	// (make dist: releases carry no images).
+	KernelOnly bool
 	// Recipes to build from (vmimage.Resolve); default: the built-in ones.
 	Recipes map[string]vmimage.Resolved
 }
@@ -212,14 +216,13 @@ func Build(ctx context.Context, o BuildOptions) error {
 		return err
 	}
 
-	images := map[string]Image{}
-	if old, err := LoadAssets(o.Dir); err == nil {
-		for n, im := range old.Images {
-			if _, err := os.Stat(filepath.Join(o.Dir, "images", im.File)); err == nil {
-				images[n] = im
-			}
+	if o.KernelOnly {
+		if err := ensureCacheTemplate(o.Dir, o.CacheMB); err != nil {
+			return err
 		}
+		return WriteAssets(o.Dir, "local", o.Version, keptImages(o.Dir))
 	}
+	images := keptImages(o.Dir)
 	cache := &vmimage.Cache{Dir: o.Downloads, Log: o.Log}
 	fmt.Fprintf(o.Log, "CA bundle: %s\n", caPath)
 	for _, name := range o.Executors {
@@ -240,14 +243,42 @@ func Build(ctx context.Context, o BuildOptions) error {
 		}
 		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key, Origin: recipes[name].Origin, Spec: &r}
 	}
-	fmt.Fprintln(o.Log, "cache template: empty ext2")
-	if err := vmimage.WriteEmpty(filepath.Join(o.Dir, "cache-template.ext4"), "aoc-cache", int64(o.CacheMB)<<20); err != nil {
-		return fmt.Errorf("cache template: %w", err)
+	if err := ensureCacheTemplate(o.Dir, o.CacheMB); err != nil {
+		return err
 	}
 	if err := WriteAssets(o.Dir, "local", o.Version, images); err != nil {
 		return err
 	}
 	return pruneImages(o.Dir, images, o.Log)
+}
+
+// keptImages are the images vm.json in dir names whose files are there.
+func keptImages(dir string) map[string]Image {
+	images := map[string]Image{}
+	if old, err := LoadAssets(dir); err == nil {
+		for n, im := range old.Images {
+			if _, err := os.Stat(filepath.Join(dir, "images", im.File)); err == nil {
+				images[n] = im
+			}
+		}
+	}
+	return images
+}
+
+// ensureCacheTemplate writes the empty dependency cache image (sparse, ext2)
+// of mb MiB (0: 4096) unless one of that size is there.
+func ensureCacheTemplate(dir string, mb int) error {
+	if mb == 0 {
+		mb = 4096
+	}
+	p := filepath.Join(dir, "cache-template.ext4")
+	if fi, err := os.Stat(p); err == nil && fi.Size() == int64(mb)<<20 {
+		return nil
+	}
+	if err := vmimage.WriteEmpty(p, "aoc-cache", int64(mb)<<20); err != nil {
+		return fmt.Errorf("cache template: %w", err)
+	}
+	return nil
 }
 
 // buildKernel builds the pinned guest kernel with Docker.

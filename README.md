@@ -691,13 +691,16 @@ VM per input instead of the warm dev VM:
 aoc vm status            # assets, KVM/QEMU, benchmark gate
 aoc vm recipes           # executor recipes in use: built-in, release or local
 aoc vm warm [DAY]        # the daemon boots the dev VM now (it does so 2 minutes before each unlock)
-aoc vm fetch             # release binaries: download this release's kernel + images (signed)
+aoc vm fetch             # release binaries: download this release's kernel (signed)
+aoc vm build             # build the executor images from their recipes
 make vm                  # from source: build them (Docker for the kernel only)
 make test-vm             # the VM tests against those assets
 ```
 
 Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
-binaries fetch the assets on the first VM run. A source build makes the
+binaries fetch the kernel from their release (it ships with its source) and
+build the images on this machine, with aoc itself as the guest agent; no
+images are downloaded from the release. A source build makes the
 guest kernel (pinned Linux LTS, everything built in) with Docker. aoc builds
 the executor images itself, without Docker or root, from the recipes in
 `internal/vmimage/executors.toml`: it downloads the pinned parts from

@@ -36,6 +36,7 @@ type LocalResult struct {
 	Tree            string    `json:"tree" doc:"hash of the files that were measured (what the VM got)"`
 	Executor        string    `json:"executor" doc:"VM executor"`
 	ExecutorVersion string    `json:"executor_version" doc:"kernel and image of the executor"`
+	Recipe          string    `json:"recipe,omitempty" doc:"hash of the executor recipe the image was built from (absent: an image without one)"`
 	VMProfile       string    `json:"vm_profile" doc:"VM CPUs and memory"`
 	Machine         string    `json:"machine" doc:"machine fingerprint"`
 	Bench           string    `json:"bench" doc:"canonical (benchmark gate passed) or non-canonical: <failed checks>"`

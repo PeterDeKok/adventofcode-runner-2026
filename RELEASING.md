@@ -55,7 +55,7 @@ make dist                        # refuses a dirty tree
 
 `make dist` builds the dashboard, then four static release binaries with
 the dashboard embedded (linux and darwin, each for amd64 and arm64), then the
-VM assets (the kernel with Docker, the executor images from their recipes; linux/amd64). It signs
+VM kernel with Docker (linux/amd64) and its source tarball. It signs
 `SHA256SUMS` with the key whose public half is `RELEASE_KEY` (default
 `~/.config/aoc-release/release.pub`; the private key in your SSH agent)
 and writes everything to `bin/dist/`:
@@ -67,7 +67,10 @@ and writes everything to `bin/dist/`:
 | `SHA256SUMS.sig` | SSH signature (namespace `aoc-release`) over `SHA256SUMS`; installed binaries update only when it verifies. Check it yourself: `ssh-keygen -Y verify -f <(echo "release $(cat ~/.config/aoc-release/release.pub)") -I release -n aoc-release -s SHA256SUMS.sig < SHA256SUMS` |
 | `install.sh` | copy of `scripts/install.sh` |
 | `executors.toml` | the executor recipes (copy of `internal/vmimage/executors.toml`). Release binaries take it from the latest release only (never one older than the highest seen), checked against the signed `SHA256SUMS`, so a pin can move without a new binary; a recipe that needs a newer aoc is passed over with "run aoc update". |
-| `aoc-vm_kernel_amd64.gz`, `aoc-vm_<executor>_amd64.ext4.gz`, `aoc-vm_cache_amd64.ext4.gz` | VM kernel, executor images, empty dependency cache. Release binaries download them on the first `aoc run -vm` (or `aoc vm fetch`) and check them against the signed `SHA256SUMS`. The images are large (hundreds of MB compressed); upload them with the rest. |
+| `aoc-vm_kernel_amd64.gz` | the VM kernel, the only GPL binary in a release. Release binaries download it on the first VM run (or `aoc vm fetch`) and check it against the signed `SHA256SUMS`. |
+| `aoc-vm_kernel-source.tar` | its corresponding source: the unmodified kernel.org tarball (checked against the pin in `internal/vm/files/kernel/Dockerfile`; `make dist` downloads it into `bin/vm/dist-assets/downloads/`), that Dockerfile and `aoc.config`. |
+
+Releases carry no executor images: each aoc builds them from the recipes, downloading the parts from upstream, so aoc distributes none of Debian's, Go's or Node's files.
 
 Check before uploading:
 

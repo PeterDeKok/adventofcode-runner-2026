@@ -47,6 +47,7 @@ type BenchResult struct {
 
 	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version (and the solution, unless main); a job skips entries whose key has a result"`
 	ExecutorVersion string `json:"executor_version,omitempty" doc:"VM kernel and image identity"`
+	Recipe          string `json:"recipe,omitempty" doc:"hash of the executor recipe the image was built from: the same on every machine, unlike the image"`
 	VMProfile       string `json:"vm_profile,omitempty" doc:"VM size, e.g. cpus=2,mem=2048"`
 	Measurement     int    `json:"measurement,omitempty" doc:"measurement version"`
 	Warmups         int    `json:"warmups,omitempty" doc:"discarded warmup runs before the measured ones"`

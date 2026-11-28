@@ -40,6 +40,23 @@ func (m VMMachine) Version(name string) string {
 	return short(a.Kernel) + "/" + short(a.Images[name].SHA256)
 }
 
+// Recipe is the hash of the recipe the executor's image was built from.
+func (m VMMachine) Recipe(name string) string {
+	a, err := vm.LoadAssets(m.Assets)
+	if err != nil {
+		return ""
+	}
+	return a.Images[name].Recipe
+}
+
+// recipeOf asks a machine that knows recipes (VMMachine) for one.
+func recipeOf(m any, name string) string {
+	if r, ok := m.(interface{ Recipe(string) string }); ok && name != "" {
+		return r.Recipe(name)
+	}
+	return ""
+}
+
 // Gate is the benchmark gate for the run VM size.
 func (m VMMachine) Gate() (bool, string) {
 	g := vm.CheckGate(Profile.CPUs)

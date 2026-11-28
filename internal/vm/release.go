@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -8,78 +9,153 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"strings"
+	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vmimage"
 )
 
-// releaseFile is one VM file of a release.
-type releaseFile struct {
-	name     string // release file name
-	rel      string // where a fetch puts it in the assets directory
-	executor string // the executor whose image it is, "" for the others
-}
-
-// releaseFiles lists a release's VM files. VM assets exist for linux/amd64
-// hosts (KVM) only.
-func releaseFiles() []releaseFile {
-	fs := []releaseFile{
-		{name: "aoc-vm_kernel_amd64.gz", rel: "kernel/bzImage"},
-		{name: "aoc-vm_cache_amd64.ext4.gz", rel: "cache-template.ext4"},
-	}
-	for _, n := range Executors() {
-		fs = append(fs, releaseFile{name: "aoc-vm_" + n + "_amd64.ext4.gz", rel: "images/" + n + ".ext4", executor: n})
-	}
-	sort.Slice(fs, func(i, j int) bool { return fs[i].name < fs[j].name })
-	return fs
-}
+// A release carries the guest kernel (the only GPL binary aoc ships) and
+// its corresponding source; no executor images: aoc builds those itself
+// from their recipes, downloading the parts from upstream.
+const (
+	ReleaseKernel       = "aoc-vm_kernel_amd64.gz"
+	ReleaseKernelSource = "aoc-vm_kernel-source.tar"
+)
 
 // ReleaseFileNames lists the VM files a release carries.
-func ReleaseFileNames() []string {
-	var out []string
-	for _, f := range releaseFiles() {
-		out = append(out, f.name)
-	}
-	return out
+func ReleaseFileNames() []string { return []string{ReleaseKernel, ReleaseKernelSource} }
+
+// KernelSource is the upstream tarball the kernel is built from.
+type KernelSource struct {
+	Version, URL, SHA256 string
 }
 
-// Pack writes the release files for the assets in dir into out (make dist):
-// gzip without names or times, so equal assets give equal files.
-func Pack(dir, out string) error {
-	a, err := LoadAssets(dir)
+// PinnedKernelSource is the kernel.org tarball of the pinned kernel.
+func PinnedKernelSource() (KernelSource, error) {
+	v, sha, err := PinnedKernel()
 	if err != nil {
-		return fmt.Errorf("%w (build the assets first: make vm)", err)
+		return KernelSource{}, err
 	}
-	for _, rf := range releaseFiles() {
-		src := filepath.Join(dir, rf.rel)
-		if rf.executor != "" {
-			p, ok := a.ImagePath(dir, rf.executor)
-			if !ok {
-				return fmt.Errorf("no %s image in %s (build the assets first: make vm)", rf.executor, dir)
+	major, _, _ := strings.Cut(v, ".")
+	return KernelSource{Version: v, SHA256: sha, URL: "https://cdn.kernel.org/pub/linux/kernel/v" + major + ".x/linux-" + v + ".tar.xz"}, nil
+}
+
+// PackOptions configure Pack.
+type PackOptions struct {
+	Dir       string        // assets with the built kernel
+	Out       string        // release directory
+	Downloads string        // download cache for the kernel source (default Dir/downloads)
+	Source    *KernelSource // default: PinnedKernelSource
+	Log       io.Writer
+}
+
+// Pack writes the release's VM files (make dist): the kernel, gzipped
+// without names or times so equal kernels give equal files, and its source:
+// a tar of the verbatim kernel.org tarball (checked against the pin) with
+// the config and build recipe it was built with.
+func Pack(ctx context.Context, o PackOptions) error {
+	if o.Downloads == "" {
+		o.Downloads = filepath.Join(o.Dir, "downloads")
+	}
+	src := o.Source
+	if src == nil {
+		s, err := PinnedKernelSource()
+		if err != nil {
+			return err
+		}
+		src = &s
+	}
+	in, err := os.Open(filepath.Join(o.Dir, "kernel", "bzImage"))
+	if err != nil {
+		return fmt.Errorf("%w (build the kernel first: make vm)", err)
+	}
+	defer in.Close()
+	if err := writeGzip(in, filepath.Join(o.Out, ReleaseKernel)); err != nil {
+		return err
+	}
+	cache := &vmimage.Cache{Dir: o.Downloads, Log: o.Log}
+	tarball, err := cache.Get(ctx, src.URL, src.SHA256)
+	if err != nil {
+		return fmt.Errorf("kernel source: %w", err)
+	}
+	return writeKernelSource(filepath.Join(o.Out, ReleaseKernelSource), tarball, *src)
+}
+
+func writeGzip(in io.Reader, out string) error {
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	zw, _ := gzip.NewWriterLevel(f, gzip.BestCompression)
+	_, err = io.Copy(zw, in)
+	if cerr := zw.Close(); err == nil {
+		err = cerr
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// writeKernelSource writes the kernel's corresponding source as one tar.
+func writeKernelSource(out, tarball string, src KernelSource) error {
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(f)
+	add := func(name string, b []byte, r io.Reader, size int64) error {
+		if r == nil {
+			r, size = bytes.NewReader(b), int64(len(b))
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0), Format: tar.FormatPAX}); err != nil {
+			return err
+		}
+		_, err := io.Copy(tw, r)
+		return err
+	}
+	err = func() error {
+		readme := fmt.Sprintf(`aoc guest kernel: corresponding source
+
+linux-%[1]s.tar.xz  the unmodified kernel.org release (sha256 %[2]s,
+                    from %[3]s)
+Dockerfile          how the released bzImage was built (docker build -o OUT .)
+aoc.config          the configuration merged into tinyconfig
+
+The kernel is GPL-2.0 (see COPYING in the tarball). aoc runs it in its VMs;
+nothing else in aoc's release is derived from it.
+`, src.Version, src.SHA256, src.URL)
+		if err := add("README", []byte(readme), nil, 0); err != nil {
+			return err
+		}
+		for _, n := range []string{"Dockerfile", "aoc.config"} {
+			b, err := files.ReadFile("files/kernel/" + n)
+			if err != nil {
+				return err
 			}
-			src = p
+			if err := add(n, b, nil, 0); err != nil {
+				return err
+			}
 		}
-		in, err := os.Open(src)
-		if err != nil {
-			return fmt.Errorf("%s: %w (build the assets first: make vm)", rf.rel, err)
-		}
-		f, err := os.Create(filepath.Join(out, rf.name))
-		if err != nil {
-			in.Close()
-			return err
-		}
-		zw, _ := gzip.NewWriterLevel(f, gzip.BestCompression)
-		_, err = io.Copy(zw, in)
-		in.Close()
-		if cerr := zw.Close(); err == nil {
-			err = cerr
-		}
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
+		t, err := os.Open(tarball)
 		if err != nil {
 			return err
 		}
+		defer t.Close()
+		fi, err := t.Stat()
+		if err != nil {
+			return err
+		}
+		return add("linux-"+src.Version+".tar.xz", nil, t, fi.Size())
+	}()
+	if cerr := tw.Close(); err == nil {
+		err = cerr
 	}
-	return nil
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Downloader fetches signature-checked release files (update.Updater).
@@ -87,53 +163,44 @@ type Downloader interface {
 	DownloadVerified(ctx context.Context, tag, file string, w io.Writer) error
 }
 
-// Fetch downloads release tag's VM assets into dir, each checked against the
-// release's signed SHA256SUMS before it is unpacked, then writes vm.json.
+// Fetch downloads release tag's kernel into dir, checked against the
+// release's signed SHA256SUMS before it is unpacked, writes the empty cache
+// image locally and writes vm.json, keeping the images built here.
 func Fetch(ctx context.Context, d Downloader, tag, dir string, log io.Writer) error {
 	if log == nil {
 		log = io.Discard
 	}
-	images := map[string]Image{}
-	for _, rf := range releaseFiles() {
-		name, dst := rf.name, filepath.Join(dir, rf.rel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		fmt.Fprintf(log, "downloading %s\n", name)
-		gz, err := os.CreateTemp(dir, ".download-*")
-		if err != nil {
-			return err
-		}
-		err = func() error {
-			defer os.Remove(gz.Name())
-			defer gz.Close()
-			if err := d.DownloadVerified(ctx, tag, name, gz); err != nil {
-				return err
-			}
-			if _, err := gz.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-			zr, err := gzip.NewReader(gz)
-			if err != nil {
-				return err
-			}
-			return sparseWrite(zr, dst)
-		}()
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		if rf.executor != "" {
-			sum, err := fileHash(dst)
-			if err != nil {
-				return err
-			}
-			images[rf.executor] = Image{File: filepath.Base(dst), SHA256: sum}
-		}
-	}
-	if err := WriteAssets(dir, "release", tag, images); err != nil {
+	dst := filepath.Join(dir, "kernel", "bzImage")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	return pruneImages(dir, images, log)
+	fmt.Fprintf(log, "downloading %s\n", ReleaseKernel)
+	gz, err := os.CreateTemp(dir, ".download-*")
+	if err != nil {
+		return err
+	}
+	err = func() error {
+		defer os.Remove(gz.Name())
+		defer gz.Close()
+		if err := d.DownloadVerified(ctx, tag, ReleaseKernel, gz); err != nil {
+			return err
+		}
+		if _, err := gz.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		zr, err := gzip.NewReader(gz)
+		if err != nil {
+			return err
+		}
+		return sparseWrite(zr, dst)
+	}()
+	if err != nil {
+		return fmt.Errorf("%s: %w", ReleaseKernel, err)
+	}
+	if err := ensureCacheTemplate(dir, 0); err != nil {
+		return err
+	}
+	return WriteAssets(dir, "release", tag, keptImages(dir))
 }
 
 // sparseWrite writes r to dst (via a temporary file), leaving zero blocks as

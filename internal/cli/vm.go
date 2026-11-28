@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -25,22 +26,16 @@ func init() {
 		Usage: "build|status|recipes",
 		Sub: []*Command{
 			{
-				Name: "build", Summary: "build the executor images from their recipes, and the kernel (Docker)",
-				Usage: "-agent PATH [-executor go,node] [-dir DIR] [-keep-kernel]",
+				Name: "build", Summary: "build the executor images from their recipes (a source build also builds the kernel with Docker)",
+				Usage: "[-agent PATH] [-executor go,node] [-dir DIR] [-keep-kernel] [-kernel-only]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
-					agentPath := fs.String("agent", "", "the aoc-agent binary (make vm builds it into bin/vm/aoc-agent)")
+					agentPath := fs.String("agent", "", "the guest agent binary (default: this aoc, on linux/amd64)")
 					execs := fs.String("executor", "", "only these executors, comma-separated (default: all)")
 					dir := fs.String("dir", "", "assets directory (default: the cache dir's vm/)")
 					keepKernel := fs.Bool("keep-kernel", false, "keep the kernel that is there (no Docker needed)")
+					kernelOnly := fs.Bool("kernel-only", false, "build the kernel only, no images (make dist)")
 					return func(args []string) error {
 						a, err := c.App()
-						if err != nil {
-							return err
-						}
-						if *agentPath == "" {
-							return usageErr("-agent is required")
-						}
-						bin, err := os.ReadFile(*agentPath)
 						if err != nil {
 							return err
 						}
@@ -52,14 +47,7 @@ func init() {
 						if *execs != "" {
 							list = strings.Split(*execs, ",")
 						}
-						recipes, notes, err := vmRecipes(c, a, true)
-						if err != nil {
-							return err
-						}
-						for _, n := range notes {
-							fmt.Fprintln(c.Stderr, "note:", n)
-						}
-						if err := vm.Build(c, vm.BuildOptions{Dir: out, Agent: bin, Executors: list, Log: c.Stderr, Version: version.Version, NoKernel: *keepKernel, Recipes: recipes}); err != nil {
+						if err := buildVM(c, a, buildVMOptions{dir: out, agent: *agentPath, executors: list, keepKernel: *keepKernel, kernelOnly: *kernelOnly}); err != nil {
 							return err
 						}
 						c.Printf("VM assets in %s\n", out)
@@ -98,7 +86,7 @@ func init() {
 				},
 			},
 			{
-				Name: "fetch", Summary: "download this release's VM kernel and images (signature-checked)",
+				Name: "fetch", Summary: "download this release's VM kernel (signature-checked)",
 				Usage: "[-tag vX.Y.Z]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					tag := fs.String("tag", "", "release to fetch from (default: this binary's version)")
@@ -121,7 +109,7 @@ func init() {
 						if *dir == "" || *out == "" {
 							return usageErr("want -dir and -out")
 						}
-						return vm.Pack(*dir, *out)
+						return vm.Pack(c, vm.PackOptions{Dir: *dir, Out: *out, Log: c.Stderr})
 					}
 				},
 			},
@@ -283,8 +271,64 @@ func init() {
 	})
 }
 
-// fetchVM downloads a release's VM assets into the cache dir.
+type buildVMOptions struct {
+	dir        string
+	agent      string // agent binary path; "" for this aoc
+	executors  []string
+	keepKernel bool
+	kernelOnly bool
+}
+
+// buildVM builds the executor images from the resolved recipes. A release
+// binary takes its kernel from its release (fetched when missing); a source
+// build makes it with Docker unless keepKernel.
+func buildVM(c *Ctx, a *app.App, o buildVMOptions) error {
+	bin, err := agentBinary(o.agent)
+	if err != nil {
+		return err
+	}
+	if version.Release() && !o.kernelOnly {
+		o.keepKernel = true
+		if _, err := os.Stat(filepath.Join(o.dir, "kernel", "bzImage")); err != nil {
+			if err := fetchVMTo(c, a, "", o.dir); err != nil {
+				return err
+			}
+		}
+	}
+	recipes, notes, err := vmRecipes(c, a, true)
+	if err != nil {
+		return err
+	}
+	for _, n := range notes {
+		fmt.Fprintln(c.Stderr, "note:", n)
+	}
+	return vm.Build(c, vm.BuildOptions{Dir: o.dir, Agent: bin, Executors: o.executors, Log: c.Stderr, Version: version.Version,
+		NoKernel: o.keepKernel, KernelOnly: o.kernelOnly, Recipes: recipes})
+}
+
+// agentBinary reads the guest agent: the given file, or this aoc itself,
+// which runs the agent when it is an image's /aoc/agent (linux/amd64 only:
+// the guests are x86-64 Linux).
+func agentBinary(p string) ([]byte, error) {
+	if p == "" {
+		if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+			return nil, usageErr("-agent is required off linux/amd64 (the guest agent is a linux/amd64 binary)")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		p = exe
+	}
+	return os.ReadFile(p)
+}
+
+// fetchVM downloads a release's VM kernel into the cache dir.
 func fetchVM(c *Ctx, a *app.App, tag string) error {
+	return fetchVMTo(c, a, tag, a.VMAssets())
+}
+
+func fetchVMTo(c *Ctx, a *app.App, tag, dir string) error {
 	if err := vm.Platform(); err != nil {
 		return err
 	}
@@ -298,15 +342,14 @@ func fetchVM(c *Ctx, a *app.App, tag string) error {
 		}
 		tag = u.Current
 	}
-	dir := a.VMAssets()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.Stderr, "fetching VM assets of %s (kernel and executor images, a few hundred MB)\n", tag)
+	fmt.Fprintf(c.Stderr, "fetching the VM kernel of %s\n", tag)
 	if err := vm.Fetch(c, u, tag, dir, c.Stderr); err != nil {
 		return err
 	}
-	c.Printf("VM assets of %s in %s\n", tag, dir)
+	fmt.Fprintf(c.Stderr, "VM kernel of %s in %s; aoc builds the executor images from their recipes (aoc vm build)\n", tag, dir)
 	return nil
 }
 
