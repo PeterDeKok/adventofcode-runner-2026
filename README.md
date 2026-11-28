@@ -691,16 +691,21 @@ VM per input instead of the warm dev VM:
 aoc vm status            # assets, KVM/QEMU, benchmark gate
 aoc vm warm [DAY]        # the daemon boots the dev VM now (it does so 2 minutes before each unlock)
 aoc vm fetch             # release binaries: download this release's kernel + images (signed)
-make vm                  # from source: build them with Docker
+make vm                  # from source: build them (Docker for the kernel only)
 make test-vm             # the VM tests against those assets
 ```
 
 Needs Linux on x86-64 with `/dev/kvm` and `qemu-system-x86_64`. Release
-binaries fetch the assets on the first VM run. A source build makes them
-with Docker, which is needed only on the machine that builds them. The guest
-kernel (pinned Linux LTS, everything built in) and the executor images (plain
-pinned Dockerfiles in `internal/vm/files/`, plus the injected agent) are
-described in `aoc formats`.
+binaries fetch the assets on the first VM run. A source build makes the
+guest kernel (pinned Linux LTS, everything built in) with Docker. aoc builds
+the executor images itself, without Docker or root, from the recipes in
+`internal/vmimage/executors.toml`: it downloads the pinned parts from
+upstream (Debian's slim userland from its registry, the official Go and
+Node tarballs; each checked against its sha256 and kept in the assets'
+`downloads/`), merges them in memory, adds the guest agent and your host's
+CA bundle (`SSL_CERT_FILE`, else the system bundle) and writes a read-only
+ext2 image. The images have no C toolchain and no `make` (Go builds with
+`CGO_ENABLED=0`). Both formats are described in `aoc formats`.
 
 ### Benchmarking your own code
 

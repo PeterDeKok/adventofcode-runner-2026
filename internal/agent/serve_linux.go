@@ -23,7 +23,7 @@ import (
 
 // Options configure Serve.
 type Options struct {
-	// BaseEnv is the image's environment (from its Dockerfile ENV).
+	// BaseEnv is the image's environment (its recipe's env, /aoc/env.json).
 	BaseEnv []string
 	// Cgroup is the cgroup2 directory phases run under ("" disables cgroups
 	// and perf counters, as in tests on the host).

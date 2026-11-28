@@ -11,38 +11,57 @@ import (
 	"sort"
 )
 
-// releaseFiles maps release file names to paths in an assets directory.
-// VM assets exist for linux/amd64 hosts (KVM) only.
-func releaseFiles(dir string) map[string]string {
-	m := map[string]string{
-		"aoc-vm_kernel_amd64.gz":     "kernel/bzImage",
-		"aoc-vm_cache_amd64.ext4.gz": "cache-template.ext4",
+// releaseFile is one VM file of a release.
+type releaseFile struct {
+	name     string // release file name
+	rel      string // where a fetch puts it in the assets directory
+	executor string // the executor whose image it is, "" for the others
+}
+
+// releaseFiles lists a release's VM files. VM assets exist for linux/amd64
+// hosts (KVM) only.
+func releaseFiles() []releaseFile {
+	fs := []releaseFile{
+		{name: "aoc-vm_kernel_amd64.gz", rel: "kernel/bzImage"},
+		{name: "aoc-vm_cache_amd64.ext4.gz", rel: "cache-template.ext4"},
 	}
 	for _, n := range Executors() {
-		m["aoc-vm_"+n+"_amd64.ext4.gz"] = "images/" + n + ".ext4"
+		fs = append(fs, releaseFile{name: "aoc-vm_" + n + "_amd64.ext4.gz", rel: "images/" + n + ".ext4", executor: n})
 	}
-	return m
+	sort.Slice(fs, func(i, j int) bool { return fs[i].name < fs[j].name })
+	return fs
 }
 
 // ReleaseFileNames lists the VM files a release carries.
 func ReleaseFileNames() []string {
 	var out []string
-	for n := range releaseFiles("") {
-		out = append(out, n)
+	for _, f := range releaseFiles() {
+		out = append(out, f.name)
 	}
-	sort.Strings(out)
 	return out
 }
 
 // Pack writes the release files for the assets in dir into out (make dist):
 // gzip without names or times, so equal assets give equal files.
 func Pack(dir, out string) error {
-	for name, rel := range releaseFiles(dir) {
-		in, err := os.Open(filepath.Join(dir, rel))
-		if err != nil {
-			return fmt.Errorf("%s: %w (build the assets first: make vm)", rel, err)
+	a, err := LoadAssets(dir)
+	if err != nil {
+		return fmt.Errorf("%w (build the assets first: make vm)", err)
+	}
+	for _, rf := range releaseFiles() {
+		src := filepath.Join(dir, rf.rel)
+		if rf.executor != "" {
+			p, ok := a.ImagePath(dir, rf.executor)
+			if !ok {
+				return fmt.Errorf("no %s image in %s (build the assets first: make vm)", rf.executor, dir)
+			}
+			src = p
 		}
-		f, err := os.Create(filepath.Join(out, name))
+		in, err := os.Open(src)
+		if err != nil {
+			return fmt.Errorf("%s: %w (build the assets first: make vm)", rf.rel, err)
+		}
+		f, err := os.Create(filepath.Join(out, rf.name))
 		if err != nil {
 			in.Close()
 			return err
@@ -74,9 +93,9 @@ func Fetch(ctx context.Context, d Downloader, tag, dir string, log io.Writer) er
 	if log == nil {
 		log = io.Discard
 	}
-	for _, name := range ReleaseFileNames() {
-		rel := releaseFiles(dir)[name]
-		dst := filepath.Join(dir, rel)
+	images := map[string]Image{}
+	for _, rf := range releaseFiles() {
+		name, dst := rf.name, filepath.Join(dir, rf.rel)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
@@ -103,8 +122,18 @@ func Fetch(ctx context.Context, d Downloader, tag, dir string, log io.Writer) er
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		if rf.executor != "" {
+			sum, err := fileHash(dst)
+			if err != nil {
+				return err
+			}
+			images[rf.executor] = Image{File: filepath.Base(dst), SHA256: sum}
+		}
 	}
-	return WriteAssets(dir, "release", tag)
+	if err := WriteAssets(dir, "release", tag, images); err != nil {
+		return err
+	}
+	return pruneImages(dir, images, log)
 }
 
 // sparseWrite writes r to dst (via a temporary file), leaving zero blocks as

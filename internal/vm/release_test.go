@@ -21,13 +21,15 @@ func fakeAssets(t *testing.T) string {
 		os.WriteFile(filepath.Join(dir, rel), b, 0o644)
 	}
 	write("kernel/bzImage", []byte("kernel"))
+	images := map[string]Image{}
 	for _, n := range Executors() {
-		write("images/"+n+".ext4", bytes.Repeat([]byte(n), 1000))
+		write("images/"+n+"-built.ext2", bytes.Repeat([]byte(n), 1000))
+		images[n] = Image{File: n + "-built.ext2", Recipe: "r", Key: "k"}
 	}
 	cache := make([]byte, 8<<20) // mostly zeros, like the real template
 	copy(cache[1<<20:], "superblock")
 	write("cache-template.ext4", cache)
-	if err := WriteAssets(dir, "local", "v0.0.0"); err != nil {
+	if err := WriteAssets(dir, "local", "v0.0.0", images); err != nil {
 		t.Fatal(err)
 	}
 	return dir

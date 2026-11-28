@@ -61,7 +61,7 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	  rm -rf $$d; \
 	done
 	cp scripts/install.sh $(DIST)/install.sh
-	@echo "VM assets (Docker; linux/amd64)"
+	@echo "VM assets (kernel with Docker, images from their recipes; linux/amd64)"
 	$(MAKE) --no-print-directory vm-agent
 	$(GO) run ./cmd/aoc vm build -agent bin/vm/aoc-agent -dir bin/vm/dist-assets
 	$(GO) run ./cmd/aoc vm pack -dir bin/vm/dist-assets -out $(DIST)
@@ -76,7 +76,7 @@ perf-helper: ## build aoc-perf (instruction counts on hosts that restrict perf) 
 vm-agent: ## build the guest agent (linux/amd64, static) into bin/vm/aoc-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags '-s -w' -o bin/vm/aoc-agent ./cmd/aoc-agent
 
-vm: build vm-agent ## build the VM kernel and executor images with Docker into $(VM_ASSETS)
+vm: build vm-agent ## build the VM kernel (Docker) and the executor images (from their recipes) into $(VM_ASSETS)
 	$(BIN) vm build -agent bin/vm/aoc-agent -dir $(VM_ASSETS)
 
 # One VM test run at a time per machine: they boot guests from the shared

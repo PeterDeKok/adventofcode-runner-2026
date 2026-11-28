@@ -15,6 +15,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vmimage"
 )
 
 func init() {
@@ -23,12 +24,13 @@ func init() {
 		Usage: "build|status",
 		Sub: []*Command{
 			{
-				Name: "build", Summary: "build the kernel and executor images locally (needs Docker)",
-				Usage: "-agent PATH [-executor go,node] [-dir DIR]",
+				Name: "build", Summary: "build the executor images from their recipes, and the kernel (Docker)",
+				Usage: "-agent PATH [-executor go,node] [-dir DIR] [-keep-kernel]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					agentPath := fs.String("agent", "", "the aoc-agent binary (make vm builds it into bin/vm/aoc-agent)")
 					execs := fs.String("executor", "", "only these executors, comma-separated (default: all)")
 					dir := fs.String("dir", "", "assets directory (default: the cache dir's vm/)")
+					keepKernel := fs.Bool("keep-kernel", false, "keep the kernel that is there (no Docker needed)")
 					return func(args []string) error {
 						a, err := c.App()
 						if err != nil {
@@ -49,7 +51,7 @@ func init() {
 						if *execs != "" {
 							list = strings.Split(*execs, ",")
 						}
-						if err := vm.Build(c, vm.BuildOptions{Dir: out, Agent: bin, Executors: list, Log: c.Stderr, Version: version.Version}); err != nil {
+						if err := vm.Build(c, vm.BuildOptions{Dir: out, Agent: bin, Executors: list, Log: c.Stderr, Version: version.Version, NoKernel: *keepKernel}); err != nil {
 							return err
 						}
 						c.Printf("VM assets in %s\n", out)
@@ -196,10 +198,20 @@ func init() {
 							c.Printf("assets:   none in %s (aoc vm build, or a release downloads them on first use)\n", dir)
 						} else {
 							c.Printf("assets:   %s, %s %s, built %s\n", dir, as.Source, as.Version, as.BuiltAt.Local().Format("2006-01-02 15:04"))
+							recipes := vmimage.Builtin()
 							for _, n := range vm.Executors() {
 								state := "missing"
-								if _, ok := as.Images[n]; ok {
-									state = "ready"
+								if im, ok := as.Images[n]; ok {
+									switch {
+									case im.Recipe == "" && as.Source == "release":
+										state = "ready (release image)"
+									case im.Recipe == "":
+										state = "ready (built with Docker by an older aoc; aoc vm build rebuilds it)"
+									case im.Recipe != recipes[n].Hash():
+										state = "built from an older recipe: aoc vm build"
+									default:
+										state = "ready, recipe " + im.Recipe[:12]
+									}
 								}
 								c.Printf("image:    %-6s %s\n", n, state)
 							}
@@ -239,7 +251,7 @@ func fetchVM(c *Ctx, a *app.App, tag string) error {
 	}
 	if tag == "" {
 		if !u.Release {
-			return errors.New("this aoc was built from source: build the VM assets with `make vm` (needs Docker), or pass -tag")
+			return errors.New("this aoc was built from source: build the VM assets with `make vm` (Docker for the kernel), or pass -tag")
 		}
 		tag = u.Current
 	}
@@ -271,7 +283,7 @@ func ensureVM(c *Ctx, a *app.App) error {
 		if err == nil {
 			return fmt.Errorf("the VM images speak agent protocol %d, this aoc %d: rebuild them with `make vm`", as.Protocol, agent.Version)
 		}
-		return errors.New("no VM assets: build them with `make vm` (needs Docker)")
+		return errors.New("no VM assets: build them with `make vm` (Docker for the kernel)")
 	}
 	return fetchVM(c, a, "")
 }

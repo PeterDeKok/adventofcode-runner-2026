@@ -1,13 +1,12 @@
 // Package vm runs solution phases in QEMU/KVM virtual machines: a shared,
-// pinned kernel; one read-only ext4 image per executor, built from a plain
-// Dockerfile with the guest agent injected; a build VM that reaches package
+// pinned kernel; one read-only ext2 image per executor, built by aoc from
+// the executor's recipe with the guest agent injected (internal/vmimage); a build VM that reaches package
 // registries only through the host's allowlisting proxy; and a run VM with no
 // network device at all. Code and input go in through the agent; nothing is
 // shared with the host's filesystem.
 package vm
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -20,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -64,31 +62,53 @@ func Executors() []string {
 	return names
 }
 
-// AssetsSchema is the current vm.json schema.
-const AssetsSchema = 1
+// AssetsSchema is the current vm.json schema. 2: images are records (file,
+// hash, recipe, key) instead of a hash per executor.
+const AssetsSchema = 2
 
 // Assets is vm.json: what is in an assets directory.
 type Assets struct {
-	Schema   int               `json:"schema" doc:"format version"`
-	Source   string            `json:"source" doc:"local (built here with Docker) or release (downloaded, signature-checked)"`
-	Version  string            `json:"version" doc:"aoc version that built or downloaded them"`
-	BuiltAt  time.Time         `json:"built_at" doc:"when"`
-	Protocol int               `json:"protocol" doc:"guest agent protocol version"`
-	Kernel   string            `json:"kernel" doc:"sha256 of kernel/bzImage"`
-	Images   map[string]string `json:"images" doc:"executor name -> sha256 of images/<name>.ext4"`
-	Cache    string            `json:"cache" doc:"sha256 of cache-template.ext4 (empty dependency cache)"`
+	Schema   int              `json:"schema" doc:"format version"`
+	Source   string           `json:"source" doc:"local (built here) or release (downloaded, signature-checked)"`
+	Version  string           `json:"version" doc:"aoc version that built or downloaded them"`
+	BuiltAt  time.Time        `json:"built_at" doc:"when"`
+	Protocol int              `json:"protocol" doc:"guest agent protocol version"`
+	Kernel   string           `json:"kernel" doc:"sha256 of kernel/bzImage"`
+	Images   map[string]Image `json:"images" doc:"executor name -> its image (fields below)"`
+	Cache    string           `json:"cache" doc:"sha256 of cache-template.ext4 (empty dependency cache)"`
+}
+
+// Image is one executor's root filesystem image.
+type Image struct {
+	File   string `json:"file" doc:"the image file under images/"`
+	SHA256 string `json:"sha256" doc:"sha256 of the image file"`
+	Recipe string `json:"recipe,omitempty" doc:"hash of the executor recipe it was built from (empty: a release image)"`
+	Key    string `json:"key,omitempty" doc:"hash of everything it was built from: recipe, guest agent, host CA bundle, builder version"`
+}
+
+// UnmarshalJSON also reads schema 1, where an image was its hash alone.
+func (im *Image) UnmarshalJSON(b []byte) error {
+	var sum string
+	if json.Unmarshal(b, &sum) == nil {
+		*im = Image{SHA256: sum}
+		return nil
+	}
+	type plain Image
+	return json.Unmarshal(b, (*plain)(im))
 }
 
 func init() {
 	formats.Register(formats.Format{
 		Name:     "vm-assets",
-		Path:     "~/.cache/aoc/vm/vm.json (with kernel/bzImage, images/<executor>.ext4, cache-template.ext4, caches/<executor>.ext4)",
+		Path:     "~/.cache/aoc/vm/vm.json (with kernel/bzImage, images/<executor>-<key>.ext2, cache-template.ext4, caches/<executor>.ext4, downloads/)",
 		Encoding: "JSON",
 		Schema:   AssetsSchema,
-		Doc: `The VM executor's kernel and executor images, built locally (aoc vm build, needs Docker)
-or downloaded from the release and checked against its signed SHA256SUMS. caches/ holds the
-build VMs' writable dependency caches (Go modules, npm); everything here can be deleted and
-rebuilt or re-downloaded.`,
+		Doc: `The VM executor's kernel and executor images. aoc vm build makes the images itself from
+the executor recipes (see executor-recipes; downloads/ keeps the verified downloads by sha256)
+and the kernel with Docker; a release download is checked against its signed SHA256SUMS.
+An image is named by its key, so a changed recipe, agent or host CA bundle builds a new one
+and the old one is removed. caches/ holds the build VMs' writable dependency caches (Go
+modules, npm); everything here can be deleted and rebuilt or re-downloaded.`,
 		Example: Assets{},
 	})
 }
@@ -98,15 +118,18 @@ type BuildOptions struct {
 	Dir       string    // assets directory to write
 	Agent     []byte    // the aoc-agent binary (linux/amd64, static)
 	Executors []string  // default: all
-	Docker    string    // docker binary (default "docker")
+	Docker    string    // docker binary (default "docker"), for the kernel
 	Log       io.Writer // progress
 	Version   string
-	CacheMB   int // size of the empty dependency cache image (default 4096)
+	CacheMB   int    // size of the empty dependency cache image (default 4096)
+	Downloads string // download cache (default Dir/downloads)
+	NoKernel  bool   // keep the kernel that is there (no Docker)
 }
 
-// Build runs the image pipeline: kernel, executor images (Dockerfile ->
-// exported filesystem + agent -> read-only ext4) and the empty cache image.
-// Only Docker is needed; nothing runs as root on the host.
+// Build makes the VM assets: the kernel (with Docker), the executor images
+// (built by aoc itself from their recipes: no Docker, no root) and the empty
+// cache image. An image whose key has not changed is kept; images no longer
+// in vm.json are removed.
 func Build(ctx context.Context, o BuildOptions) error {
 	if len(o.Agent) == 0 {
 		return errors.New("no agent binary (build cmd/aoc-agent first: make vm)")
@@ -120,18 +143,80 @@ func Build(ctx context.Context, o BuildOptions) error {
 	if o.CacheMB == 0 {
 		o.CacheMB = 4096
 	}
-	all, err := Manifests()
-	if err != nil {
-		return err
+	if o.Downloads == "" {
+		o.Downloads = filepath.Join(o.Dir, "downloads")
 	}
+	recipes := vmimage.Builtin()
 	if len(o.Executors) == 0 {
 		o.Executors = Executors()
 	}
 	for _, n := range o.Executors {
-		if _, ok := all[n]; !ok {
+		r, ok := recipes[n]
+		if !ok {
 			return fmt.Errorf("unknown executor %q (have %s)", n, strings.Join(Executors(), ", "))
 		}
+		if err := r.CheckVersion(o.Version); err != nil {
+			return err
+		}
 	}
+	caPath, ca, err := vmimage.HostCABundle()
+	if err != nil {
+		return err
+	}
+	for _, d := range []string{"kernel", "images"} {
+		if err := os.MkdirAll(filepath.Join(o.Dir, d), 0o755); err != nil {
+			return err
+		}
+	}
+
+	if o.NoKernel {
+		if _, err := os.Stat(filepath.Join(o.Dir, "kernel", "bzImage")); err != nil {
+			return fmt.Errorf("no kernel to keep: %w", err)
+		}
+	} else if err := buildKernel(ctx, o); err != nil {
+		return err
+	}
+
+	images := map[string]Image{}
+	if old, err := LoadAssets(o.Dir); err == nil {
+		for n, im := range old.Images {
+			if _, err := os.Stat(filepath.Join(o.Dir, "images", im.File)); err == nil {
+				images[n] = im
+			}
+		}
+	}
+	cache := &vmimage.Cache{Dir: o.Downloads, Log: o.Log}
+	fmt.Fprintf(o.Log, "CA bundle: %s\n", caPath)
+	for _, name := range o.Executors {
+		r := recipes[name]
+		key := vmimage.ImageKey(r.Hash(), o.Agent, ca)
+		if im, ok := images[name]; ok && im.Key == key {
+			fmt.Fprintf(o.Log, "image %s: up to date\n", name)
+			continue
+		}
+		fmt.Fprintf(o.Log, "image %s: building from its recipe\n", name)
+		file := name + "-" + key[:16] + ".ext2"
+		if _, err := vmimage.Build(ctx, vmimage.BuildOptions{Cache: cache, Recipe: r, Agent: o.Agent, CA: ca, Out: filepath.Join(o.Dir, "images", file), Log: o.Log}); err != nil {
+			return fmt.Errorf("image %s: %w", name, err)
+		}
+		sum, err := fileHash(filepath.Join(o.Dir, "images", file))
+		if err != nil {
+			return err
+		}
+		images[name] = Image{File: file, SHA256: sum, Recipe: r.Hash(), Key: key}
+	}
+	fmt.Fprintln(o.Log, "cache template: empty ext2")
+	if err := vmimage.WriteEmpty(filepath.Join(o.Dir, "cache-template.ext4"), "aoc-cache", int64(o.CacheMB)<<20); err != nil {
+		return fmt.Errorf("cache template: %w", err)
+	}
+	if err := WriteAssets(o.Dir, "local", o.Version, images); err != nil {
+		return err
+	}
+	return pruneImages(o.Dir, images, o.Log)
+}
+
+// buildKernel builds the pinned guest kernel with Docker.
+func buildKernel(ctx context.Context, o BuildOptions) error {
 	ctxDir, err := os.MkdirTemp("", "aoc-vm-build-")
 	if err != nil {
 		return err
@@ -140,92 +225,49 @@ func Build(ctx context.Context, o BuildOptions) error {
 	if err := os.CopyFS(ctxDir, mustSub(files, "files")); err != nil {
 		return err
 	}
-	for _, d := range []string{"kernel", "images"} {
-		if err := os.MkdirAll(filepath.Join(o.Dir, d), 0o755); err != nil {
-			return err
-		}
-	}
 	d := docker{bin: o.Docker, log: o.Log}
-
-	fmt.Fprintln(o.Log, "kernel: building (pinned Linux LTS; the first build takes a few minutes)")
+	fmt.Fprintln(o.Log, "kernel: building with Docker (pinned Linux LTS; the first build takes a few minutes)")
 	kout := filepath.Join(ctxDir, "kernel-out")
 	if err := d.run(ctx, nil, nil, "build", "-q", "-o", kout, filepath.Join(ctxDir, "kernel")); err != nil {
 		return fmt.Errorf("kernel: %w", err)
 	}
-	if err := copyFile(filepath.Join(kout, "bzImage"), filepath.Join(o.Dir, "kernel", "bzImage")); err != nil {
-		return err
-	}
+	return copyFile(filepath.Join(kout, "bzImage"), filepath.Join(o.Dir, "kernel", "bzImage"))
+}
 
-	packTag := "aoc-vm-pack:" + treeHash(ctxDir, "pack")
-	if err := d.run(ctx, nil, nil, "build", "-q", "-t", packTag, filepath.Join(ctxDir, "pack")); err != nil {
-		return fmt.Errorf("pack image: %w", err)
+// pruneImages removes image files vm.json no longer names. A VM still
+// running from one keeps its open file.
+func pruneImages(dir string, keep map[string]Image, log io.Writer) error {
+	names := map[string]bool{}
+	for _, im := range keep {
+		names[im.File] = true
 	}
-	owner := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	outDir, err := filepath.Abs(o.Dir)
+	ents, err := os.ReadDir(filepath.Join(dir, "images"))
 	if err != nil {
 		return err
 	}
-	pack := func(stdin io.Reader, args ...string) error {
-		a := append([]string{"run", "--rm", "-i", "--network", "none", "-e", "OWNER=" + owner, "-v", outDir + ":/out", packTag}, args...)
-		return d.run(ctx, stdin, nil, a...)
-	}
-
-	for _, name := range o.Executors {
-		fmt.Fprintf(o.Log, "image %s: docker build\n", name)
-		tag := "aoc-vm-" + name + ":" + treeHash(ctxDir, "executors/"+name)
-		if err := d.run(ctx, nil, nil, "build", "-q", "-t", tag, filepath.Join(ctxDir, "executors", name)); err != nil {
-			return fmt.Errorf("image %s: %w", name, err)
+	for _, e := range ents {
+		n := e.Name()
+		if names[n] || e.IsDir() || strings.HasPrefix(n, ".") {
+			continue
 		}
-		var envOut bytes.Buffer
-		if err := d.run(ctx, nil, &envOut, "image", "inspect", "--format", "{{json .Config.Env}}", tag); err != nil {
-			return err
+		if !strings.HasSuffix(n, ".ext2") && !strings.HasSuffix(n, ".ext4") {
+			continue
 		}
-		var cid bytes.Buffer
-		if err := d.run(ctx, nil, &cid, "create", tag); err != nil {
-			return err
-		}
-		id := strings.TrimSpace(cid.String())
-		fmt.Fprintf(o.Log, "image %s: export + agent -> ext4\n", name)
-		err := func() error {
-			defer d.run(context.Background(), nil, nil, "rm", id)
-			pr, pw := io.Pipe()
-			export := exec.CommandContext(ctx, o.Docker, "export", id)
-			exported, err := export.StdoutPipe()
-			if err != nil {
-				return err
-			}
-			export.Stderr = o.Log
-			if err := export.Start(); err != nil {
-				return err
-			}
-			go func() {
-				pw.CloseWithError(inject(exported, pw, o.Agent, envOut.Bytes(), name))
-			}()
-			perr := pack(pr, "rootfs", "images/"+name+".ext4.tmp")
-			pr.CloseWithError(io.ErrClosedPipe)
-			if werr := export.Wait(); werr != nil && perr == nil {
-				perr = werr
-			}
-			return perr
-		}()
-		if err != nil {
-			os.Remove(filepath.Join(o.Dir, "images", name+".ext4.tmp"))
-			return fmt.Errorf("image %s: %w", name, err)
-		}
-		if err := os.Rename(filepath.Join(o.Dir, "images", name+".ext4.tmp"), filepath.Join(o.Dir, "images", name+".ext4")); err != nil {
+		fmt.Fprintf(log, "removing old image %s\n", n)
+		if err := os.Remove(filepath.Join(dir, "images", n)); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintln(o.Log, "cache template: empty ext4")
-	if err := pack(nil, "empty", "cache-template.ext4", fmt.Sprint(o.CacheMB)); err != nil {
-		return fmt.Errorf("cache template: %w", err)
-	}
-	return WriteAssets(o.Dir, "local", o.Version)
+	return nil
 }
 
-// WriteAssets hashes what is in dir and writes vm.json.
-func WriteAssets(dir, source, version string) error {
-	a := Assets{Schema: AssetsSchema, Source: source, Version: version, BuiltAt: time.Now().UTC(), Protocol: agent.Version, Images: map[string]string{}}
+// WriteAssets hashes the kernel and cache template in dir and writes
+// vm.json with the given images.
+func WriteAssets(dir, source, version string, images map[string]Image) error {
+	a := Assets{Schema: AssetsSchema, Source: source, Version: version, BuiltAt: time.Now().UTC(), Protocol: agent.Version, Images: images}
+	if a.Images == nil {
+		a.Images = map[string]Image{}
+	}
 	var err error
 	if a.Kernel, err = fileHash(filepath.Join(dir, "kernel", "bzImage")); err != nil {
 		return err
@@ -233,17 +275,11 @@ func WriteAssets(dir, source, version string) error {
 	if a.Cache, err = fileHash(filepath.Join(dir, "cache-template.ext4")); err != nil {
 		return err
 	}
-	imgs, _ := filepath.Glob(filepath.Join(dir, "images", "*.ext4"))
-	for _, p := range imgs {
-		if a.Images[strings.TrimSuffix(filepath.Base(p), ".ext4")], err = fileHash(p); err != nil {
-			return err
-		}
-	}
 	b, _ := json.MarshalIndent(a, "", "  ")
 	return store.WriteFileAtomic(filepath.Join(dir, "vm.json"), append(b, '\n'))
 }
 
-// LoadAssets reads vm.json.
+// LoadAssets reads vm.json (schema 1 or 2).
 func LoadAssets(dir string) (Assets, error) {
 	var a Assets
 	b, err := os.ReadFile(filepath.Join(dir, "vm.json"))
@@ -253,53 +289,22 @@ func LoadAssets(dir string) (Assets, error) {
 	if err := json.Unmarshal(b, &a); err != nil {
 		return a, err
 	}
+	for n, im := range a.Images {
+		if im.File == "" { // schema 1: images/<executor>.ext4
+			im.File = n + ".ext4"
+			a.Images[n] = im
+		}
+	}
 	return a, store.CheckSchema(filepath.Join(dir, "vm.json"), a.Schema, AssetsSchema)
 }
 
-// inject copies the exported container filesystem, adding the agent at
-// /aoc/agent, the image's environment at /aoc/env.json and the executor
-// name at /aoc/executor.
-func inject(src io.Reader, dst io.Writer, agentBin, envJSON []byte, name string) error {
-	tr := tar.NewReader(src)
-	tw := tar.NewWriter(dst)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if p := path.Clean("/" + h.Name); p == "/aoc" || strings.HasPrefix(p, "/aoc/") {
-			continue
-		}
-		if err := tw.WriteHeader(h); err != nil {
-			return err
-		}
-		if _, err := io.Copy(tw, tr); err != nil {
-			return err
-		}
+// ImagePath is the image file of an executor in an assets directory.
+func (a Assets) ImagePath(dir, name string) (string, bool) {
+	im, ok := a.Images[name]
+	if !ok {
+		return "", false
 	}
-	add := func(name string, mode int64, b []byte) error {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(b)), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0)}); err != nil {
-			return err
-		}
-		_, err := tw.Write(b)
-		return err
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: "aoc/", Mode: 0o755, Typeflag: tar.TypeDir, ModTime: time.Unix(0, 0)}); err != nil {
-		return err
-	}
-	if err := add("aoc/agent", 0o755, agentBin); err != nil {
-		return err
-	}
-	if err := add("aoc/env.json", 0o644, bytes.TrimSpace(envJSON)); err != nil {
-		return err
-	}
-	if err := add("aoc/executor", 0o644, []byte(name+"\n")); err != nil {
-		return err
-	}
-	return tw.Close()
+	return filepath.Join(dir, "images", im.File), true
 }
 
 type docker struct {
@@ -325,21 +330,6 @@ func (d docker) run(ctx context.Context, stdin io.Reader, stdout io.Writer, args
 func lastLine(s string) string {
 	l := strings.Split(strings.TrimSpace(s), "\n")
 	return l[len(l)-1]
-}
-
-// treeHash identifies the embedded build context of one directory, so image
-// tags change when the Dockerfile or its files do.
-func treeHash(root, rel string) string {
-	h := sha256.New()
-	filepath.WalkDir(filepath.Join(root, rel), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			b, _ := os.ReadFile(p)
-			fmt.Fprintf(h, "%s\x00%d\x00", filepath.Base(p), len(b))
-			h.Write(b)
-		}
-		return nil
-	})
-	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 func fileHash(p string) (string, error) {

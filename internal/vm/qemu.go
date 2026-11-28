@@ -75,7 +75,13 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 		o.Boot = 60 * time.Second
 	}
 	kernel := filepath.Join(o.Assets, "kernel", "bzImage")
-	image := filepath.Join(o.Assets, "images", o.Executor+".ext4")
+	var image string
+	if a, err := LoadAssets(o.Assets); err == nil {
+		image, _ = a.ImagePath(o.Assets, o.Executor)
+	}
+	if image == "" {
+		return nil, fmt.Errorf("VM assets have no %s image: run `aoc vm build`, or use a release", o.Executor)
+	}
 	for _, p := range []string{kernel, image} {
 		if _, err := os.Stat(p); err != nil {
 			return nil, fmt.Errorf("VM assets incomplete (%v): run `aoc vm build`, or use a release", err)

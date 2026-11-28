@@ -55,7 +55,7 @@ make dist                        # refuses a dirty tree
 
 `make dist` builds the dashboard, then four static release binaries with
 the dashboard embedded (linux and darwin, each for amd64 and arm64), then the
-VM assets with Docker (kernel and executor images, linux/amd64). It signs
+VM assets (the kernel with Docker, the executor images from their recipes; linux/amd64). It signs
 `SHA256SUMS` with the key whose public half is `RELEASE_KEY` (default
 `~/.config/aoc-release/release.pub`; the private key in your SSH agent)
 and writes everything to `bin/dist/`:

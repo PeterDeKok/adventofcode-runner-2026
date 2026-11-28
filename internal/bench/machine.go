@@ -37,7 +37,7 @@ func (m VMMachine) Version(name string) string {
 	if err != nil {
 		return ""
 	}
-	return short(a.Kernel) + "/" + short(a.Images[name])
+	return short(a.Kernel) + "/" + short(a.Images[name].SHA256)
 }
 
 // Gate is the benchmark gate for the run VM size.
