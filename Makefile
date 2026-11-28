@@ -52,7 +52,7 @@ dist: web ## build signed release archives + SHA256SUMS(.sig) + install.sh into 
 	@test -r "$(RELEASE_KEY)" || { echo "no release public key at $(RELEASE_KEY) (RELEASE_KEY=…; the private key stays in your SSH agent; see RELEASING.md)"; exit 1; }
 	@rm -rf $(DIST) && mkdir -p $(DIST)
 	@for p in $(PLATFORMS); do \
-	  os=$${p%/*}; arch=$${p#*/}; d=$(DIST)/aoc_$${os}_$${arch}; \
+	  os=$$(dirname $$p); arch=$$(basename $$p); d=$(DIST)/aoc_$${os}_$${arch}; \
 	  echo "build $$os/$$arch"; mkdir -p $$d; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags '$(DIST_LDFLAGS)' -o $$d/aoc ./cmd/aoc || exit 1; \
 	  cp README.md LICENSE THIRD-PARTY-NOTICES.md $$d/; files="aoc README.md LICENSE THIRD-PARTY-NOTICES.md"; \
