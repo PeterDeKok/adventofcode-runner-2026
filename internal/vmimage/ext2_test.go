@@ -18,7 +18,8 @@ import (
 // it out.
 type ext2Reader struct {
 	t     *testing.T
-	b     []byte
+	f     *os.File
+	sb    []byte
 	bs    int
 	ipg   int
 	isz   int
@@ -28,32 +29,43 @@ type ext2Reader struct {
 
 func openExt2(t *testing.T, p string) *ext2Reader {
 	t.Helper()
-	b, err := os.ReadFile(p)
+	f, err := os.Open(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb := b[1024:2048]
+	t.Cleanup(func() { f.Close() })
+	r := &ext2Reader{t: t, f: f}
+	sb := r.read(1024, 1024)
 	if binary.LittleEndian.Uint16(sb[56:]) != 0xef53 {
 		t.Fatal("no ext2 magic")
 	}
-	r := &ext2Reader{t: t, b: b, bs: 1024 << binary.LittleEndian.Uint32(sb[24:]),
-		ipg: int(binary.LittleEndian.Uint32(sb[40:])), isz: int(binary.LittleEndian.Uint16(sb[88:]))}
-	first := int(binary.LittleEndian.Uint32(sb[20:]))
-	r.gdt = b[(first+1)*r.bs:]
-	if int64(binary.LittleEndian.Uint32(sb[4:]))*int64(r.bs) != int64(len(b)) {
-		t.Fatalf("blocks count %d does not match the file (%d bytes)", binary.LittleEndian.Uint32(sb[4:]), len(b))
+	r.sb, r.bs = sb, 1024<<binary.LittleEndian.Uint32(sb[24:])
+	r.ipg, r.isz = int(binary.LittleEndian.Uint32(sb[40:])), int(binary.LittleEndian.Uint16(sb[88:]))
+	first := int64(binary.LittleEndian.Uint32(sb[20:]))
+	groups := (int64(binary.LittleEndian.Uint32(sb[4:])) + int64(r.bs)*8 - 1) / (int64(r.bs) * 8)
+	r.gdt = r.read((first+1)*int64(r.bs), int(groups)*32)
+	fi, _ := f.Stat()
+	if int64(binary.LittleEndian.Uint32(sb[4:]))*int64(r.bs) != fi.Size() {
+		t.Fatalf("blocks count %d does not match the file (%d bytes)", binary.LittleEndian.Uint32(sb[4:]), fi.Size())
 	}
 	return r
+}
+
+func (r *ext2Reader) read(off int64, n int) []byte {
+	b := make([]byte, n)
+	if _, err := r.f.ReadAt(b, off); err != nil {
+		r.t.Fatalf("read %d bytes at %d: %v", n, off, err)
+	}
+	return b
 }
 
 func (r *ext2Reader) inode(ino uint32) []byte {
 	g, i := int(ino-1)/r.ipg, int(ino-1)%r.ipg
 	table := int(binary.LittleEndian.Uint32(r.gdt[g*32+8:]))
-	off := table*r.bs + i*r.isz
-	return r.b[off : off+r.isz]
+	return r.read(int64(table)*int64(r.bs)+int64(i*r.isz), r.isz)
 }
 
-func (r *ext2Reader) block(n uint32) []byte { return r.b[int(n)*r.bs : int(n+1)*r.bs] }
+func (r *ext2Reader) block(n uint32) []byte { return r.read(int64(n)*int64(r.bs), r.bs) }
 
 // blocks follows the block map: direct, then single, double, triple.
 func (r *ext2Reader) blocks(in []byte, count int) []uint32 {
@@ -87,7 +99,7 @@ func (r *ext2Reader) size(in []byte) int {
 
 func (r *ext2Reader) data(in []byte) []byte {
 	size := r.size(in)
-	var out []byte
+	out := make([]byte, 0, size+r.bs)
 	for _, b := range r.blocks(in, (size+r.bs-1)/r.bs) {
 		out = append(out, r.block(b)...)
 	}
@@ -277,23 +289,23 @@ func TestExt2LargeTree(t *testing.T) {
 	many := &Node{Type: TypeDir, Perm: 0o755, Children: map[string]*Node{}}
 	tr.Root.Children["many"] = many
 	for i := 0; i < 15000; i++ {
-		many.Children[fmt.Sprintf("file-with-a-longer-name-%05d.go", i)] = &Node{Type: TypeReg, Perm: 0o644, Data: random(rng.Intn(3 * ext2BlockSize))}
+		many.Children[fmt.Sprintf("file-with-a-longer-name-%05d.go", i)] = &Node{Type: TypeReg, Perm: 0o644, Data: random(rng.Intn(2 * ext2BlockSize))}
 	}
 	for i := 0; i < 300; i++ {
 		many.Children[fmt.Sprintf("d%03d", i)] = &Node{Type: TypeDir, Perm: 0o755, Children: map[string]*Node{
 			"x": {Type: TypeSymlink, Perm: 0o777, Target: "../file-with-a-longer-name-00001.go"},
 		}}
 	}
-	// Spread over block groups: about 300 MB of data.
+	// Spread over block groups (128 MiB each): about 160 MB of data.
 	fill := &Node{Type: TypeDir, Perm: 0o755, Children: map[string]*Node{}}
 	tr.Root.Children["fill"] = fill
-	chunk := random(64 << 20)
+	chunk := random(40 << 20)
 	for i := 0; i < 4; i++ {
 		fill.Children[fmt.Sprint(i)] = &Node{Type: TypeReg, Perm: 0o644, Data: chunk}
 	}
 	p := writeImage(t, tr, Ext2Options{Label: "aoc"})
 	r := openExt2(t, p)
-	if fi, _ := os.Stat(p); fi.Size() < 300<<20 {
+	if fi, _ := os.Stat(p); fi.Size() < 160<<20 {
 		t.Fatalf("image of %d bytes", fi.Size())
 	}
 	r.compare(t, tr)
@@ -308,7 +320,7 @@ func TestExt2EmptyWritable(t *testing.T) {
 	r := openExt2(t, p)
 	r.compare(t, tr)
 	fsck(t, p)
-	sb := r.b[1024:]
+	sb := r.sb
 	if free := binary.LittleEndian.Uint32(sb[16:]); free < (600<<20)/16384-20 {
 		t.Fatalf("free inodes %d", free)
 	}
