@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
@@ -51,6 +52,7 @@ type Answers struct {
 	Kind     string  `toml:"kind" json:"kind" doc:"input | sample"`
 	Personal bool    `toml:"personal,omitempty" json:"personal,omitempty" doc:"true for the user's own input, fetched by the gateway"`
 	Owner    string  `toml:"owner,omitempty" json:"owner,omitempty" doc:"optional free-form label for who the input belongs to"`
+	Label    string  `toml:"label,omitempty" json:"label,omitempty" doc:"optional free-form name for the input itself, shown in the dashboard (set there or by hand)"`
 	P1       *Answer `toml:"p1,omitempty" json:"p1,omitempty" doc:"part 1 answer, if known"`
 	P2       *Answer `toml:"p2,omitempty" json:"p2,omitempty" doc:"part 2 answer, if known"`
 }
@@ -395,6 +397,31 @@ func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {
 			v = cur.Value
 		}
 		a.SetPart(part, &Answer{Value: v, Provenance: Confirmed, At: now.UTC().Format(time.RFC3339)})
+		return nil
+	})
+}
+
+// MaxName bounds a label or owner.
+const MaxName = 80
+
+// SetNames sets an entry's label and owner (empty clears one). Both are
+// one-line free text; samples and inputs alike can carry them.
+func (s Store) SetNames(e Entry, label, owner string) error {
+	label, owner = strings.TrimSpace(label), strings.TrimSpace(owner)
+	for _, f := range []struct{ what, v string }{{"label", label}, {"owner", owner}} {
+		if strings.ContainsAny(f.v, "\r\n") {
+			return fmt.Errorf("the %s must be one line", f.what)
+		}
+		if utf8.RuneCountInString(f.v) > MaxName {
+			return fmt.Errorf("the %s is longer than %d characters", f.what, MaxName)
+		}
+	}
+	return s.Update(e, func(a *Answers, exists bool) error {
+		if !exists {
+			// A hand-placed input without answers.toml: what load assumes.
+			a.Kind = KindInput
+		}
+		a.Label, a.Owner = label, owner
 		return nil
 	})
 }
