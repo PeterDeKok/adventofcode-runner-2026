@@ -202,9 +202,14 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"base": base, "files": list})
 }
 
+// maxDataFile: lib/draw keeps a frames file under its 32 MiB budget
+// (thinning), plus the end line Close writes. The draw tab's DRAW_MAX
+// (web/src/viz.ts) is the same.
+const maxDataFile = 33 << 20
+
 // handleRunFile returns one of a run's AOC_OUT files as text, for the
-// dashboard to draw data from (points, frames). Text only, at most 16 MiB;
-// pages and images load from the files origin instead.
+// dashboard to draw data from (points, frames). Text only, at most
+// maxDataFile; pages and images load from the files origin instead.
 func (s *Server) handleRunFile(w http.ResponseWriter, r *http.Request) {
 	year := s.year(r)
 	day, err := strconv.Atoi(r.PathValue("day"))
@@ -225,8 +230,8 @@ func (s *Server) handleRunFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 	st, err := root.Lstat(filepath.FromSlash(name))
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 16<<20 {
-		apiError(w, http.StatusNotFound, errors.New("no such file (or over 16 MiB)"))
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxDataFile {
+		apiError(w, http.StatusNotFound, errors.New("no such file (or over 33 MiB)"))
 		return
 	}
 	b, err := root.ReadFile(filepath.FromSlash(name))
