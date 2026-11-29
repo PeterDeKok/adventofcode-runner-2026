@@ -1,9 +1,11 @@
 // The shared viewport's React side (viewport.ts has the maths): a box
 // that measures itself and zooms and pans its content. Fit by default,
 // following the box and the content; wheel zooms around the pointer, drag
-// pans, and with the box focused + - zoom, 0 fits and 1 is 1:1.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { actualView, clampView, fitView, panBy, wheelFactor, zoomAt, type Size, type View } from "./viewport";
+// pans, and with the box focused + - zoom, 0 fits and 1 is 1:1 (keys and
+// buttons around the middle of the content in sight). Used by
+// every grid-like view: pixels, heat, draw text frames, the replay screen.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { actualView, clampView, fitView, panBy, PIXELS, shapeChanged, wheelFactor, zoomAt, zoomKey, type Cells, type Size, type View } from "./viewport";
 
 export interface Viewport {
   /** The box: put it on the element that holds the content (it gets the listeners). */
@@ -15,22 +17,46 @@ export interface Viewport {
   zoom: (factor: number) => void;
 }
 
-export function useViewport(content: Size): Viewport {
+/** Where a view starts, and goes back to when the content's shape changes a lot: fit, or 1:1 at the top left. */
+export type Start = "fit" | "actual";
+
+const atTopLeft: View = { scale: 1, x: 0, y: 0, fit: false };
+
+/**
+ * content: in cells; g: how big a cell is (memoise it). The view survives
+ * new content of about the same shape (playing frames); it starts over
+ * when the shape changes a lot (viewport.ts shapeChanged).
+ */
+export function useViewport(content: Size, g: Cells = PIXELS, start: Start = "fit"): Viewport {
   const ref = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState<Size>({ w: 0, h: 0 });
-  const [free, setFree] = useState<View | null>(null); // null: fit
-  const view = useMemo(() => (free ? clampView(free, content, box) : fitView(content, box)), [free, content, box]);
+  const initial = start === "actual" ? atTopLeft : null;
+  const [free, setFree] = useState<View | null>(initial); // null: fit
+  const view = useMemo(() => (free ? clampView(free, content, box, g) : fitView(content, box, g)), [free, content, box, g]);
   // The handlers below are attached once; they read the latest sizes here.
-  const live = useRef({ content, box });
-  live.current = { content, box };
+  const live = useRef({ content, box, g });
+  live.current = { content, box, g };
+  // The content's shape when the view was last set.
+  const shape = useRef(content);
+  const startRef = useRef(initial);
+  startRef.current = initial;
+  useLayoutEffect(() => {
+    if (!shapeChanged(shape.current, content)) return;
+    shape.current = content;
+    setFree(startRef.current);
+  }, [content]);
   // From the current view (the fit one when fitting), inside a state update.
-  const update = (f: (v: View, content: Size, box: Size) => View) =>
+  const update = (f: (v: View, content: Size, box: Size, g: Cells) => View) =>
     setFree((v) => {
-      const { content, box } = live.current;
-      return f(v ? clampView(v, content, box) : fitView(content, box), content, box);
+      const { content, box, g } = live.current;
+      shape.current = content;
+      return f(v ? clampView(v, content, box, g) : fitView(content, box, g), content, box, g);
     });
   const updateRef = useRef(update);
   updateRef.current = update;
+  const fit = () => { shape.current = live.current.content; setFree(null); };
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
 
   useEffect(() => {
     const el = ref.current;
@@ -47,7 +73,7 @@ export function useViewport(content: Size): Viewport {
       e.preventDefault(); // zoom, not scroll the page
       const [x, y] = at(e);
       const f = wheelFactor(e.deltaY, e.deltaMode);
-      updateRef.current((v, c, b) => zoomAt(v, f, x, y, c, b));
+      updateRef.current((v, c, b, g) => zoomAt(v, f, x, y, c, b, g));
     };
     let drag: { id: number; x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => {
@@ -61,7 +87,7 @@ export function useViewport(content: Size): Viewport {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX;
       drag.y = e.clientY;
-      if (dx || dy) updateRef.current((v, c, b) => panBy(v, dx, dy, c, b));
+      if (dx || dy) updateRef.current((v, c, b, g) => panBy(v, dx, dy, c, b, g));
     };
     const onUp = (e: PointerEvent) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -71,9 +97,9 @@ export function useViewport(content: Size): Viewport {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
-      if (k === "+" || k === "=") updateRef.current((v, c, b) => zoomAt(v, 1.25, b.w / 2, b.h / 2, c, b));
-      else if (k === "-" || k === "_") updateRef.current((v, c, b) => zoomAt(v, 0.8, b.w / 2, b.h / 2, c, b));
-      else if (k === "0") setFree(null);
+      if (k === "+" || k === "=") updateRef.current((v, c, b, g) => zoomKey(v, 1.25, c, b, g));
+      else if (k === "-" || k === "_") updateRef.current((v, c, b, g) => zoomKey(v, 0.8, c, b, g));
+      else if (k === "0") fitRef.current();
       else if (k === "1") updateRef.current(actualView);
       else return;
       // Handled here: not a dashboard shortcut too.
@@ -98,9 +124,28 @@ export function useViewport(content: Size): Viewport {
   }, []);
 
   return {
-    ref, box, view,
-    fit: () => setFree(null),
+    ref, box, view, fit,
     actual: () => update(actualView),
-    zoom: (f) => update((v, c, b) => zoomAt(v, f, b.w / 2, b.h / 2, c, b)),
+    zoom: (f) => update((v, c, b, g) => zoomKey(v, f, c, b, g)),
   };
+}
+
+/**
+ * The buttons every zoomable view shows, with the keys in their titles.
+ * what: the content ("drawing", "screen"); oneToOne: what 1:1 means; scale:
+ * the current scale, as the view words it. onFit/onActual: also told when
+ * the buttons are used (the replay remembers the choice).
+ */
+export function ZoomBar(props: { vp: Viewport; what: string; oneToOne: string; scale: string; onFit?: () => void; onActual?: () => void; children?: ReactNode }) {
+  const { vp } = props;
+  return (
+    <div className="tabs">
+      <button className={"link-btn" + (vp.view.fit ? " on" : "")} onClick={() => { vp.fit(); props.onFit?.(); }} title={`fit the ${props.what} (key 0)`}>[fit]</button>
+      <button className="link-btn" onClick={() => { vp.actual(); props.onActual?.(); }} title={`${props.oneToOne} (key 1)`}>[1:1]</button>
+      <button className="link-btn" onClick={() => vp.zoom(1.25)} title="zoom in (key +)">[+]</button>
+      <button className="link-btn" onClick={() => vp.zoom(0.8)} title="zoom out (key -)">[-]</button>
+      {props.children}
+      <span className="muted">{props.scale} · wheel zooms, drag pans</span>
+    </div>
+  );
 }

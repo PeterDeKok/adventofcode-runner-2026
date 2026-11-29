@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPos, defaultPace, fitScale, frameAt, frameIndexes, splitFrames, step, termSize } from "./replay";
+import { clampPos, defaultPace, frameAt, frameIndexes, splitFrames, step, termSize } from "./replay";
 
 describe("replay pacing", () => {
   const at = [0, 10, 20, 30, 40, 50]; // ns apart: real time is instant
@@ -68,14 +68,5 @@ describe("frame counter", () => {
     expect(frameAt(frames, 5, 11)).toEqual({ frame: 1, of: 3, drawing: false }); // frame 1 complete
     expect(frameAt(frames, 9, 11)).toEqual({ frame: 3, of: 3, drawing: true });
     expect(frameAt(frames, 11, 11)).toEqual({ frame: 3, of: 3, drawing: false }); // the end
-  });
-});
-
-describe("fit zoom", () => {
-  it("shrinks to the tighter side and never enlarges", () => {
-    expect(fitScale(8000, 8000, 800, 400)).toBe(0.05);
-    expect(fitScale(8000, 1000, 800, 400)).toBe(0.1);
-    expect(fitScale(400, 300, 800, 600)).toBe(1);
-    expect(fitScale(0, 300, 800, 600)).toBe(1);
   });
 });

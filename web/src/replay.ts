@@ -104,12 +104,3 @@ export function frameAt(frames: number[], pos: number, n: number): { frame: numb
   const drawing = frame > 0 && pos < n && !frames.includes(pos);
   return { frame, of: frames.length, drawing };
 }
-
-/**
- * The scale that fits a screen of natural size w×h into a box maxW wide and
- * maxH tall, never enlarging it.
- */
-export function fitScale(w: number, h: number, maxW: number, maxH: number): number {
-  if (w <= 0 || h <= 0 || maxW <= 0 || maxH <= 0) return 1;
-  return Math.min(1, maxW / w, maxH / h);
-}

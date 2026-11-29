@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { coloured, drawCandidates, drawings, parseData, styleRow, ticks, type Drawing, type Frames, type Points } from "./viz";
-import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
+import { drawCandidates, drawings, parseData, ticks, type Drawing, type Frames, type Points } from "./viz";
+import { fileNotes, frameCounter, FrameModel } from "./framemodel";
 import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
 import { PixelView } from "./pixelview";
 import { HeatView } from "./heatview";
-import { css } from "./output";
+import { frameGrid } from "./textgrid";
+import { TextView } from "./textview";
 
 // Categorical order, validated for the dark surface (dataviz reference
 // palette, dark steps): identity follows the series, never its rank.
@@ -226,10 +227,7 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
     return () => clearTimeout(t);
   }, [playing, i, fps, count]);
   const f = useMemo(() => model.frame(i), [model, i]);
-  // Frames without colour render exactly as before; with it, every frame
-  // gets the widest row's width (escapes take no room), so playing does not
-  // make the box jump.
-  const anyColour = useMemo(() => props.data.frames.some(coloured), [props.data]);
+  const grid = useMemo(() => frameGrid(f), [f]);
   const notes = useMemo(() => fileNotes(props.data), [props.data]);
   return (
     <div className="replay">
@@ -254,24 +252,9 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
         <HeatView data={data} frame={f} content={content} />
       ) : mode === "pixels" ? (
         <PixelView frame={f} index={index} content={content} />
-      ) : anyColour ? (
-        <ColouredFrame frame={f} width={data.width} />
       ) : (
-        <pre className="snippet replay-screen">{f.rows.map(rowText).join("\n")}</pre>
+        <TextView grid={grid} content={content} what="drawing" />
       )}
     </div>
-  );
-}
-
-/** A frame with its ANSI colours and palette applied, row by row. */
-function ColouredFrame(props: { frame: Shown; width: number }) {
-  return (
-    <pre className="snippet replay-screen" style={{ minWidth: `${props.width}ch` }}>
-      {props.frame.rows.map((row, r) => (
-        <div key={r}>
-          {row.cp.length === 0 ? "\u00a0" : styleRow(row.raw ?? rowText(row), props.frame.palette).map((x, i) => <span key={i} style={css(x.style)}>{x.text}</span>)}
-        </div>
-      ))}
-    </pre>
   );
 }

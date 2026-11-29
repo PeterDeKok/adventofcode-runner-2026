@@ -6,7 +6,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import type { Style } from "./ansi";
 import type { Row, Shown } from "./framemodel";
 import { autoColours, autoShape, charLooks, contrast, countChars, escLook, levelFor, parseRgb, type CharIndex, type Look } from "./pixels";
-import { useViewport } from "./zoompan";
+import { useViewport, ZoomBar } from "./zoompan";
 import { visibleCells, type Size, type View } from "./viewport";
 import type { Glyph } from "./viz";
 
@@ -17,7 +17,7 @@ const resolved = new Map<string, [number, number, number, number] | null>();
 let probe: CanvasRenderingContext2D | null = null;
 
 /** A CSS colour as [r, g, b, a]: hex and rgb() parsed, names and hsl() by the browser; null when it does not know it. */
-function resolve(css: string): [number, number, number, number] | null {
+export function resolve(css: string): [number, number, number, number] | null {
   const hit = resolved.get(css);
   if (hit !== undefined) return hit;
   let out = parseRgb(css);
@@ -257,13 +257,7 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
   const height = vp.box.w > 0 ? Math.round(Math.min(window.innerHeight * 0.7, Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   return (
     <div className="pixel-view">
-      <div className="tabs">
-        <button className={"link-btn" + (vp.view.fit ? " on" : "")} onClick={vp.fit} title="fit the drawing (key 0)">[fit]</button>
-        <button className="link-btn" onClick={vp.actual} title="one pixel per cell (key 1)">[1:1]</button>
-        <button className="link-btn" onClick={() => vp.zoom(1.25)} title="zoom in (key +)">[+]</button>
-        <button className="link-btn" onClick={() => vp.zoom(0.8)} title="zoom out (key -)">[-]</button>
-        <span className="muted">{scaleLabel(vp.view.scale)} per cell · wheel zooms, drag pans</span>
-      </div>
+      <ZoomBar vp={vp} what="drawing" oneToOne="one pixel per cell" scale={`${scaleLabel(vp.view.scale)} per cell`} />
       <div ref={vp.ref} className="pixel-box" style={{ height }} tabIndex={0}
         aria-label="pixel view: wheel or + and - zoom, drag pans, 0 fits, 1 is one pixel per cell">
         <canvas ref={canvas} />

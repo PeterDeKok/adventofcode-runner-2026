@@ -11,7 +11,7 @@ import { contrast } from "./pixels";
 import { scaleLabel, scratchImage } from "./pixelview";
 import { visibleCells, type Size, type View } from "./viewport";
 import type { Frames } from "./viz";
-import { useViewport } from "./zoompan";
+import { useViewport, ZoomBar } from "./zoompan";
 
 // Once per file: the stats survive the view being closed and opened again.
 const scanned = new WeakMap<Frames, RunStats>();
@@ -172,13 +172,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size }) {
   const scanning = !fixed && !perFrame && !scan.stats;
   return (
     <div className="pixel-view">
-      <div className="tabs">
-        <button className={"link-btn" + (vp.view.fit ? " on" : "")} onClick={vp.fit} title="fit the drawing (key 0)">[fit]</button>
-        <button className="link-btn" onClick={vp.actual} title="one pixel per cell (key 1)">[1:1]</button>
-        <button className="link-btn" onClick={() => vp.zoom(1.25)} title="zoom in (key +)">[+]</button>
-        <button className="link-btn" onClick={() => vp.zoom(0.8)} title="zoom out (key -)">[-]</button>
-        <span className="muted">{scaleLabel(vp.view.scale)} per cell · wheel zooms, drag pans</span>
-      </div>
+      <ZoomBar vp={vp} what="drawing" oneToOne="one pixel per cell" scale={`${scaleLabel(vp.view.scale)} per cell`} />
       <div className="tabs">
         <button className={"link-btn" + (perFrame && !fixed ? " on" : "")} disabled={fixed} onClick={() => setPerFrame(!perFrame)}
           title={fixed ? "the file fixes the range (min and max in its heat line)" : "scale each frame by its own values, not the whole run's"}>[per frame]</button>
