@@ -162,7 +162,7 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
     for (const [l, q] of strokes) { ctx.strokeStyle = l.css!; ctx.stroke(q); }
     return;
   }
-  // Big cells: the character on its colour (a glyph in its place when the palette names one).
+  // Big cells: the character on its colour; a glyph the palette names is drawn in its colour instead.
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const size = Math.floor(S * 0.72);
@@ -185,18 +185,20 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
         ctx.fillText(ch, x + ww / 2, y + hh / 2);
         continue;
       }
-      ctx.fillStyle = l.css;
-      ctx.fillRect(x, y, ww, hh);
-      const ink = contrast(l.rgb);
       if (l.glyph) {
+        // A glyph in its colour on the background, as at the shape level: on
+        // its colour, a block would be all ink and hide the colour.
         const f = new Path2D(), s = new Path2D();
         glyphPath(l.glyph, f, s, x, y, ww, hh);
-        ctx.fillStyle = ink;
-        ctx.strokeStyle = ink;
+        ctx.fillStyle = l.css;
+        ctx.strokeStyle = l.css;
         ctx.fill(f);
         ctx.stroke(s);
         continue;
       }
+      ctx.fillStyle = l.css;
+      ctx.fillRect(x, y, ww, hh);
+      const ink = contrast(l.rgb);
       if (ch === " " || ch === "█") continue;
       ctx.font = `${l.bold ? 700 : 400} ${size}px "Source Code Pro", ui-monospace, monospace`;
       ctx.fillStyle = ink;
