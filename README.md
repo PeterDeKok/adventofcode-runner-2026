@@ -363,7 +363,7 @@ test  = 'go test -tags "{tags}" ./lib/...'   # what aoc test shared runs; {tags}
   (`-carry-shared yes|no`). Only files git keeps there are copied, and
   never over a file that exists.
 - Managed setup asks for it (`-shared lib|<path>|none`; `none` writes
-  nothing) and lets the allow-list `.gitignore` keep its source files.
+  nothing) and lets the allow-list `.gitignore` keep its source files and Markdown (a `lib/README.md`).
   Assisted and byo repos add the table by hand.
 - Without the table nothing layout-specific happens.
 

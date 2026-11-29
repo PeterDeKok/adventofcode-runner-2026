@@ -277,6 +277,9 @@ func gitignore(lang, layout string) string {
 			b.WriteString("!/internal/\n")
 		}
 		fmt.Fprintf(&b, "%s/**\n!%s/**/\n!%s/**/%s\n", dir, dir, dir, ext)
+		if dir == "/internal" {
+			b.WriteString("!/internal/**/*.md\n") // shared code's docs, as AllowShared allows them
+		}
 	}
 	b.WriteString(`
 # Belt and braces, wherever they appear.

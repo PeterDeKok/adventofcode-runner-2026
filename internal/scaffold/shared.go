@@ -114,11 +114,13 @@ func tomlString(s string) string {
 	return strconv.Quote(s)
 }
 
-// AllowShared makes sure git keeps the shared code's source files: a repo
-// whose .gitignore is an allow-list (aoc's own) would otherwise leave a
-// new lib/ out of commits, the code hash and the watcher. It appends
-// rules for each path git ignores now, and reports the paths it allowed.
-// Outside git there is nothing to do.
+// AllowShared makes sure git keeps the shared code's source files and its
+// Markdown (a lib/README.md): a repo whose .gitignore is an allow-list
+// (aoc's own) would otherwise leave a new lib/ out of commits, the code
+// hash and the watcher. It appends rules for each path git ignores now,
+// and reports the paths it allowed. A path whose source files are kept
+// but whose Markdown is not (allowed before Markdown was) gets only the
+// Markdown rule. Outside git there is nothing to do.
 func AllowShared(repo, lang string, paths []string) ([]string, error) {
 	if _, err := exec.LookPath("git"); err != nil || exec.Command("git", "-C", repo, "rev-parse", "--git-dir").Run() != nil {
 		return nil, nil
@@ -127,15 +129,22 @@ func AllowShared(repo, lang string, paths []string) ([]string, error) {
 	if lang == "node" {
 		ext = "*.ts"
 	}
+	ignored := func(p, ext string) bool {
+		probe := p + "/probe" + strings.TrimPrefix(ext, "*")
+		return exec.Command("git", "-C", repo, "check-ignore", "-q", "--", probe).Run() == nil
+	}
 	var rules strings.Builder
 	var allowed []string
 	for _, p := range paths {
-		probe := p + "/probe" + strings.TrimPrefix(ext, "*")
-		if exec.Command("git", "-C", repo, "check-ignore", "-q", "--", probe).Run() != nil {
+		dir := "/" + strings.Trim(path.Clean(p), "/")
+		switch {
+		case ignored(p, ext):
+			fmt.Fprintf(&rules, "!%s/\n%s/**\n!%s/**/\n!%s/**/%s\n!%s/**/*.md\n", dir, dir, dir, dir, ext, dir)
+		case ignored(p, "*.md"):
+			fmt.Fprintf(&rules, "!%s/**/*.md\n", dir)
+		default:
 			continue // kept already
 		}
-		dir := "/" + strings.Trim(path.Clean(p), "/")
-		fmt.Fprintf(&rules, "!%s/\n%s/**\n!%s/**/\n!%s/**/%s\n", dir, dir, dir, dir, ext)
 		allowed = append(allowed, p)
 	}
 	if len(allowed) == 0 {

@@ -80,8 +80,50 @@ func TestAllowShared(t *testing.T) {
 	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/grid/grid.go").Run() == nil {
 		t.Fatal("lib/grid/grid.go still ignored")
 	}
+	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/README.md").Run() == nil {
+		t.Fatal("lib/README.md still ignored")
+	}
+	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/grid/NOTES.md").Run() == nil {
+		t.Fatal("lib/grid/NOTES.md still ignored")
+	}
+	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "internal/README.md").Run() == nil {
+		t.Fatal("internal/README.md ignored by the template")
+	}
 	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/input.txt").Run() != nil {
 		t.Fatal("non-source files in lib/ must stay ignored")
+	}
+	if got, err := AllowShared(o.Repo, "go", []string{"lib"}); err != nil || got != nil {
+		t.Fatalf("allowed again: %v %v", got, err)
+	}
+}
+
+// A repo whose lib/ was allowed before Markdown was gets only the Markdown
+// rule; its source rules are not repeated.
+func TestAllowSharedMarkdownMigration(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	o := opts(t, "go")
+	InitRepo(o)
+	git(t, o.Repo, "init", "-q")
+	gi := filepath.Join(o.Repo, ".gitignore")
+	b, _ := os.ReadFile(gi)
+	old := "\n# Shared code ([shared] in aoc.toml): source files only, added by aoc.\n!/lib/\n/lib/**\n!/lib/**/\n!/lib/**/*.go\n"
+	os.WriteFile(gi, append(b, old...), 0o644)
+	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/README.md").Run() != nil {
+		t.Fatal("expected the old rules to ignore lib/README.md")
+	}
+	got, err := AllowShared(o.Repo, "go", []string{"lib"})
+	if err != nil || !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	after, _ := os.ReadFile(gi)
+	added := strings.TrimPrefix(string(after), string(b)+old)
+	if !strings.HasSuffix(added, "\n!/lib/**/*.md\n") || strings.Count(string(after), "!/lib/**/*.go") != 1 {
+		t.Fatalf("appended %q", added)
+	}
+	if exec.Command("git", "-C", o.Repo, "check-ignore", "-q", "lib/README.md").Run() == nil {
+		t.Fatal("lib/README.md still ignored")
 	}
 }
 
