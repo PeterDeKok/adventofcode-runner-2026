@@ -5,7 +5,8 @@ import { Api, type YearOverview, type BenchView, type CommandResult, type DayVie
 import { CommandBar, CommandRef } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
-import { RUNS_PAGE, limitFor, nextAnswer, watchToast } from "./watchfold";
+import { RUNS_PAGE, nextAnswer, watchToast } from "./watchfold";
+import { TOP, pick, resolveSel, type RunSel } from "./runsel";
 import { runAgainLine } from "./determinism";
 import { cachedText } from "./benchstatus";
 import { loadMode, modeFlag, nextMode, saveMode, type ModeChoice } from "./runmode";
@@ -108,7 +109,7 @@ export function App(props: { token: string }) {
   const [view, setView] = useState<DayView | null>(null);
   const [part, setPart] = useState<number | null>(null);
   const [solution, setSolution] = useState("main");
-  const [sel, setSel] = useState(0);
+  const [sel, setSel] = useState<RunSel>(TOP); // the run list's cursor, kept by run id (runsel.ts)
   const [runLimit, setRunLimit] = useState(RUNS_PAGE); // the run list shows a page at a time
   const [details, setDetails] = useState(false);
   // The input drawer: the entry it shows (null: closed).
@@ -274,7 +275,7 @@ export function App(props: { token: string }) {
   useEffect(() => {
     if (day === null) return;
     void loadDay(day);
-    setSel(0);
+    setSel(TOP);
     setRunLimit(RUNS_PAGE);
     setDetails(false);
     setDrawer(null);
@@ -442,7 +443,16 @@ export function App(props: { token: string }) {
     }
     lastWatch.current = { day: view.day, last };
   }, [view]);
-  const mainRuns = view ? view.runs.length : 0;
+  // The selection and open details in the current run list, by run id: runs
+  // arriving above move neither. State follows what this resolves to (the
+  // run id once picked or opened, a closed run that is gone, a grown page).
+  const runSel = resolveSel(view?.runs ?? [], sel, details, runLimit);
+  useEffect(() => {
+    if (!view) return;
+    if (runSel.id !== sel.id || runSel.index !== sel.index) setSel({ id: runSel.id, index: runSel.index });
+    if (runSel.open !== details) setDetails(runSel.open);
+    if (runSel.limit !== runLimit) setRunLimit(runSel.limit);
+  }, [view, sel, details, runLimit, runSel.id, runSel.index, runSel.open, runSel.limit]);
 
   const running = state?.running ?? null;
   const cancel = useCallback(async () => {
@@ -520,7 +530,7 @@ export function App(props: { token: string }) {
       if (cmd === null) setToast(toastFor(res));
       await loadState();
       if (day !== null) await loadDay(day);
-      setSel(0);
+      setSel(TOP);
       return res;
     } catch (e) {
       setLast({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e), args: [line], took_ns: 0, changed: false });
@@ -768,12 +778,11 @@ export function App(props: { token: string }) {
         }
         case "select": {
           // j past the last shown run brings in the next page, so the keys never hit a wall.
-          const i = Math.max(0, Math.min(mainRuns - 1, sel + action.delta));
-          setSel(i);
-          setRunLimit((l) => limitFor(i, l));
+          // The page limit follows from the new selection (runSel).
+          setSel(pick(view?.runs ?? [], runSel.index + action.delta));
           break;
         }
-        case "details": setDetails((x) => !x); break;
+        case "details": setSel(pick(view?.runs ?? [], runSel.index)); setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
         case "escape": if (drawer !== null && tab === "mine") { setDrawer(null); break; } setHelp(false); setDetails(false); setToast(null); break;
@@ -788,7 +797,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, mainRuns, sel, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -843,8 +852,9 @@ export function App(props: { token: string }) {
                       catch (e) { return String(e instanceof Error ? e.message : e); }
                     }}
                     onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} />
-                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={sel} open={details} onSelect={(i) => { setSel(i); setRunLimit((l) => limitFor(i, l)); setDetails(i === sel ? !details : true); }}
-                    limit={runLimit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
+                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={runSel.row} open={runSel.open}
+                    onSelect={(id) => { setSel(pick(view.runs, view.runs.findIndex((r) => r.id === id))); setDetails(id === runSel.row ? !runSel.open : true); }}
+                    limit={runSel.limit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
                     loadOutput={loadOutput} api={api} day={view.day}
                     watch={view.watch} part={curPart} solution={curSol}
                     onWatch={view.code ? () => void toggleWatch() : undefined}

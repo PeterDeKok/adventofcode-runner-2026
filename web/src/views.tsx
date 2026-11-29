@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { Api, BenchVersion, Chunk, CommitStatus, DayTile, DayView, Part, Preview, Problem, Ready, Run, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
@@ -246,10 +246,10 @@ function verdictClass(v?: string): string {
 }
 
 /** The runs table's columns for one run (the main list and the watch section). */
-function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () => void }) {
+function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () => void; rowRef?: Ref<HTMLTableRowElement> }) {
   const { r } = props;
   return (
-    <tr className={props.sel ? "selected" : undefined} onClick={props.onClick}>
+    <tr ref={props.rowRef} data-run={props.rowRef ? r.id : undefined} className={props.sel ? "selected" : undefined} onClick={props.onClick}>
       <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{r.printed?.cut_at_ns !== undefined && <span className="vmark cut" title={r.output_note}>cut</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
       <td>{clock(r.at)}</td>
       {props.solutions && <td>{r.solution ?? "main"}</td>}
@@ -305,14 +305,37 @@ function WatchHead(props: { watch?: WatchStatus; part: number; solution: string;
   );
 }
 
+/**
+ * Keeps the open run's row (id) where it is on screen when runs arrive
+ * above it. Browser scroll anchoring mostly does this already, but not
+ * everywhere (not at the top of the page, for one); where it held, the row
+ * did not move and this does nothing. Only a row that was on screen.
+ */
+function useKeepOnScreen(id: string | null) {
+  const ref = useRef<HTMLTableRowElement>(null);
+  const before = useRef<{ id: string; top: number } | null>(null);
+  // Rendering comes before the DOM changes: where the row is now.
+  const el = ref.current;
+  before.current = id !== null && el?.dataset.run === id ? { id, top: el.getBoundingClientRect().top } : null;
+  useLayoutEffect(() => {
+    const b = before.current, now = ref.current;
+    if (!b || now?.dataset.run !== b.id || b.top < 0 || b.top > window.innerHeight) return;
+    const moved = Math.round(now.getBoundingClientRect().top - b.top);
+    if (moved !== 0) window.scrollBy(0, moved);
+  });
+  return ref;
+}
+
 export function Runs(props: {
-  runs: Run[]; selected: number; open: boolean; onSelect: (i: number) => void; solutions?: boolean;
+  runs: Run[]; selected: string | null; open: boolean; onSelect: (id: string) => void; solutions?: boolean;
   loadOutput?: (id: string) => Promise<Chunk[]>;
   api?: Api; day?: number;
   watch?: WatchStatus; part?: number; solution?: string; onWatch?: () => void; onSamplesOnly?: () => void;
   mode?: ModeChoice; onMode?: () => void; // the run mode switch
   limit?: number; onMore?: () => void; // a page at a time: the newest `limit` runs
 }) {
+  // selected: the selected run's id, and open whether its details are (runsel.ts).
+  const openRow = useKeepOnScreen(props.open ? props.selected : null);
   const cols = props.solutions ? 11 : 10;
   // Every run, newest first, a page at a time; the newest input runs are
   // pinned above so their result never scrolls away among samples and
@@ -372,7 +395,7 @@ export function Runs(props: {
           <table className="runs">
             <tbody>
               {pinned.map((r) => (
-                <RunRow key={"p-" + r.id} r={r} sel={false} solutions={props.solutions} onClick={() => props.onSelect(main.indexOf(r))} />
+                <RunRow key={"p-" + r.id} r={r} sel={false} solutions={props.solutions} onClick={() => props.onSelect(r.id)} />
               ))}
             </tbody>
           </table>
@@ -383,10 +406,10 @@ export function Runs(props: {
           <table className="runs">
             {head}
             <tbody>
-              {shown.map((r, i) => {
-                const sel = i === props.selected;
+              {shown.map((r) => {
+                const sel = r.id === props.selected;
                 return [
-                  <RunRow key={r.id} r={r} sel={sel} solutions={props.solutions} onClick={() => props.onSelect(i)} />,
+                  <RunRow key={r.id} r={r} sel={sel} solutions={props.solutions} onClick={() => props.onSelect(r.id)} rowRef={sel && props.open ? openRow : undefined} />,
                   sel && props.open && details(r),
                 ];
               })}
