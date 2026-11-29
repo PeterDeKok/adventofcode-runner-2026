@@ -340,8 +340,11 @@ export function styleRow(row: string, palette?: Palette): { text: string; style:
   return out;
 }
 
-/** A drawing: a frames file among a run's files, parsed. */
-export interface Drawing { name: string; data: Frames }
+/**
+ * A drawing: a data file among a run's files, parsed: a frames file (a
+ * player) or a points file (a chart).
+ */
+export type Drawing = { name: string; data: Frames } | { name: string; data: Points };
 
 // Data files bigger than this are not loaded for the draw tab (the files
 // list can still draw them on request): a browser tab parses them whole.
@@ -353,14 +356,69 @@ export function drawCandidates(files: { name: string; size: number }[]): string[
   return files.filter((f) => /\.(jsonl|ndjson)$/i.test(f.name) && f.size <= DRAW_MAX).map((f) => f.name).sort();
 }
 
-/** Of the loaded data files, the frames files: one player each. Points files are charts, not drawings. */
+/**
+ * Of the loaded data files, the ones to draw: the frames files first (one
+ * player each), then the points files (one chart each), each group in the
+ * order given. Files in neither shape, or with nothing in them, are left out.
+ */
 export function drawings(texts: { name: string; text: string }[]): Drawing[] {
-  const out: Drawing[] = [];
+  const frames: Drawing[] = [];
+  const charts: Drawing[] = [];
   for (const t of texts) {
     const d = parseData(t.text);
-    if (d?.kind === "frames" && d.frames.length > 0) out.push({ name: t.name, data: d });
+    if (d?.kind === "frames" && d.frames.length > 0) frames.push({ name: t.name, data: d });
+    else if (d?.kind === "points" && d.series.some((s) => s.points.length > 0)) charts.push({ name: t.name, data: d });
+  }
+  return [...frames, ...charts];
+}
+
+/** A series' points sorted by x, with the bounds of x and y (loops: no spread, so no stack limit on big files). */
+export function sortedSeries(points: [number, number][]): { pts: [number, number][]; x0: number; x1: number; y0: number; y1: number } {
+  const pts = [...points].sort((a, b) => a[0] - b[0]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return { pts, x0, x1, y0, y1 };
+}
+
+/**
+ * Points sorted by x, thinned for a line drawn `buckets` columns wide:
+ * per column the first, lowest, highest and last point, in x order, so
+ * the line keeps every peak and dip it would show at full detail. Short
+ * series come back as they are.
+ */
+export function thinLine(pts: [number, number][], x0: number, x1: number, buckets: number): [number, number][] {
+  if (pts.length <= buckets * 4 || buckets < 1) return pts;
+  const out: [number, number][] = [];
+  const span = x1 - x0 || 1;
+  let i = 0;
+  while (i < pts.length) {
+    const b = Math.min(buckets - 1, Math.floor(((pts[i][0] - x0) / span) * buckets));
+    let j = i, lo = i, hi = i;
+    while (j < pts.length && Math.min(buckets - 1, Math.floor(((pts[j][0] - x0) / span) * buckets)) === b) {
+      if (pts[j][1] < pts[lo][1]) lo = j;
+      if (pts[j][1] > pts[hi][1]) hi = j;
+      j++;
+    }
+    for (const k of [...new Set([i, lo, hi, j - 1])].sort((a, c) => a - c)) out.push(pts[k]);
+    i = j;
   }
   return out;
+}
+
+/** Of points sorted by x (at least one), the one whose x is nearest to x (binary search). */
+export function nearestX(pts: [number, number][], x: number): [number, number] {
+  let lo = 0, hi = pts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid][0] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && Math.abs(pts[lo - 1][0] - x) <= Math.abs(pts[lo][0] - x) ? pts[lo - 1] : pts[lo];
 }
 
 /** Nice axis bounds and ticks for a range. */

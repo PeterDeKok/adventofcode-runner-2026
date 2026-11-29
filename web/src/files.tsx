@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Api } from "./api";
-import { drawCandidates, drawings, parseData, ticks, type Drawing, type Frames, type Points } from "./viz";
+import { drawCandidates, drawings, nearestX, parseData, sortedSeries, thinLine, ticks, type Drawing, type Frames, type Points } from "./viz";
 import { fileNotes, frameCounter, FrameModel } from "./framemodel";
 import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
 import { PixelView } from "./pixelview";
@@ -44,16 +44,33 @@ export function useDrawings(api: Api | undefined, day: number | undefined, id: s
   return got && got.length > 0 ? got : null;
 }
 
-/** The draw tab: one player per frames file, named. */
+/**
+ * The draw tab: one player per frames file, then one chart per points
+ * file (the same chart as the files list's [draw]), each under its name.
+ */
 export function DrawPanel(props: { drawings: Drawing[] }): ReactNode {
   return (
     <div className="draw-panel">
-      {props.drawings.map((d) => (
-        <div key={d.name} className="drawing">
-          <div className="muted"><code>{d.name}</code> · {d.data.frames.length} frame{d.data.frames.length === 1 ? "" : "s"}{d.data.skipped > 0 ? ` · ${d.data.skipped} line(s) skipped` : ""}</div>
-          <FramesPlayer data={d.data} name={d.name} />
-        </div>
-      ))}
+      {props.drawings.map((d) => {
+        const skipped = d.data.skipped > 0 ? ` · ${d.data.skipped} line(s) skipped` : "";
+        if (d.data.kind === "points") {
+          const n = d.data.series.reduce((a, s) => a + s.points.length, 0);
+          const k = d.data.series.length;
+          return (
+            <div key={d.name} className="drawing chart-drawing">
+              <div className="muted"><code>{d.name}</code> · chart · {n} point{n === 1 ? "" : "s"}{k > 1 ? ` · ${k} series` : ""}{skipped}</div>
+              <PointsChart data={d.data} />
+            </div>
+          );
+        }
+        const frames = d.data.frames.length;
+        return (
+          <div key={d.name} className="drawing">
+            <div className="muted"><code>{d.name}</code> · {frames} frame{frames === 1 ? "" : "s"}{skipped}</div>
+            <FramesPlayer data={d.data} name={d.name} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -133,24 +150,59 @@ function DataView(props: { api: Api; day: number; id: string; name: string }) {
   );
 }
 
-/** One line per series, shared axes; hover shows the values at an x. */
+/**
+ * One line per series, shared axes; hover shows the values at an x. Big
+ * series stay quick: sorted and thinned to the chart's width once per
+ * file (thinLine keeps every peak), hover finds its points by binary
+ * search, and only the hover marks redraw as the mouse moves.
+ */
 export function PointsChart(props: { data: Points }) {
-  const series = props.data.series.slice(0, SERIES.length);
-  const all = series.flatMap((s) => s.points);
+  const W = 760, H = 280, L = 56, T = 12, B = 28;
   const [hover, setHover] = useState<number | null>(null);
-  const W = 760, H = 280, L = 56, R = series.length > 1 && series.length <= 4 ? 90 : 16, T = 12, B = 28;
-  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const xt = ticks(Math.min(...xs), Math.max(...xs)), yt = ticks(Math.min(0, ...ys), Math.max(...ys));
-  const x0 = Math.min(xt[0], ...xs), x1 = Math.max(xt[xt.length - 1], ...xs);
-  const y0 = Math.min(yt[0], ...ys), y1 = Math.max(yt[yt.length - 1], ...ys);
-  const sx = (v: number) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R);
-  const sy = (v: number) => H - B - ((v - y0) / (y1 - y0 || 1)) * (H - T - B);
-  const fmt = (v: number) => (Math.abs(v) >= 1e6 ? v.toExponential(2) : String(Number(v.toPrecision(6))));
-  const atX = hover === null ? [] : series.map((s) => {
-    let best = s.points[0];
-    for (const p of s.points) if (Math.abs(p[0] - hover) < Math.abs(best[0] - hover)) best = p;
-    return best;
-  });
+  const g = useMemo(() => {
+    const series = props.data.series.slice(0, SERIES.length).filter((s) => s.points.length > 0).map((s) => ({ name: s.name, ...sortedSeries(s.points) }));
+    const R = series.length > 1 && series.length <= 4 ? 90 : 16;
+    let minX = Infinity, maxX = -Infinity, minY = 0, maxY = -Infinity;
+    for (const s of series) {
+      minX = Math.min(minX, s.x0); maxX = Math.max(maxX, s.x1);
+      minY = Math.min(minY, s.y0); maxY = Math.max(maxY, s.y1);
+    }
+    const xt = ticks(minX, maxX), yt = ticks(minY, maxY);
+    const x0 = Math.min(xt[0], minX), x1 = Math.max(xt[xt.length - 1], maxX);
+    const y0 = Math.min(yt[0], minY), y1 = Math.max(yt[yt.length - 1], maxY);
+    const sx = (v: number) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R);
+    const sy = (v: number) => H - B - ((v - y0) / (y1 - y0 || 1)) * (H - T - B);
+    const fmt = (v: number) => (Math.abs(v) >= 1e6 ? v.toExponential(2) : String(Number(v.toPrecision(6))));
+    const lines = (
+      <>
+        {yt.map((v) => (
+          <g key={"y" + v}>
+            <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
+            <text x={L - 6} y={sy(v) + 4} textAnchor="end" className="axis">{fmt(v)}</text>
+          </g>
+        ))}
+        {xt.map((v) => <text key={"x" + v} x={sx(v)} y={H - 8} textAnchor="middle" className="axis">{fmt(v)}</text>)}
+        {series.map((s, i) => {
+          const last = s.pts[s.pts.length - 1];
+          const shown = thinLine(s.pts, x0, x1, Math.ceil(W - L - R));
+          return (
+            <g key={s.name}>
+              <polyline fill="none" stroke={SERIES[i]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"
+                points={shown.map((p) => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ")} />
+              {s.pts.length === 1 && <circle cx={sx(s.pts[0][0])} cy={sy(s.pts[0][1])} r={4} fill={SERIES[i]} />}
+              {series.length > 1 && series.length <= 4 && (
+                <text x={sx(last[0]) + 6} y={sy(last[1]) + 4} className="label">{s.name || "(unnamed)"}</text>
+              )}
+            </g>
+          );
+        })}
+      </>
+    );
+    return { series, R, x0, x1, sx, sy, fmt, lines };
+  }, [props.data]);
+  const { series, R, x0, x1, sx, sy, fmt } = g;
+  if (series.length === 0) return <div className="chart muted">no points to draw</div>;
+  const atX = hover === null ? [] : series.map((s) => nearestX(s.pts, hover));
   return (
     <div className="chart">
       {series.length > 1 && (
@@ -166,27 +218,7 @@ export function PointsChart(props: { data: Points }) {
           setHover(x0 + ((px - L) / (W - L - R)) * (x1 - x0));
         }}
         onMouseLeave={() => setHover(null)}>
-        {yt.map((v) => (
-          <g key={"y" + v}>
-            <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
-            <text x={L - 6} y={sy(v) + 4} textAnchor="end" className="axis">{fmt(v)}</text>
-          </g>
-        ))}
-        {xt.map((v) => <text key={"x" + v} x={sx(v)} y={H - 8} textAnchor="middle" className="axis">{fmt(v)}</text>)}
-        {series.map((s, i) => {
-          const pts = [...s.points].sort((a, b) => a[0] - b[0]);
-          const last = pts[pts.length - 1];
-          return (
-            <g key={s.name}>
-              <polyline fill="none" stroke={SERIES[i]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"
-                points={pts.map((p) => `${sx(p[0])},${sy(p[1])}`).join(" ")} />
-              {pts.length === 1 && <circle cx={sx(pts[0][0])} cy={sy(pts[0][1])} r={4} fill={SERIES[i]} />}
-              {series.length > 1 && series.length <= 4 && last && (
-                <text x={sx(last[0]) + 6} y={sy(last[1]) + 4} className="label">{s.name || "(unnamed)"}</text>
-              )}
-            </g>
-          );
-        })}
+        {g.lines}
         {hover !== null && atX.length > 0 && (
           <g>
             <line x1={sx(atX[0][0])} x2={sx(atX[0][0])} y1={T} y2={H - B} className="crosshair" />

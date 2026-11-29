@@ -482,7 +482,8 @@ yours, and aoc keeps it:
   dashboard show images inline, HTML pages in a sandboxed frame or a new
   tab, and JSON-lines data drawn:
   - `{"x": 3, "y": 17, "series": "queue"}` per line: a line chart, one line
-    per series;
+    per series (lib/draw's `Chart`); hovering shows the values at an x.
+    Big charts are thinned to the chart's width, keeping every peak and dip;
   - `{"frame": ["#..", ".#."], "label": "step 3"}` per line: frames to play.
     Rows may hold ANSI colour codes (SGR: the 16 colours, 256 colours, RGB,
     bold, dim), which the player renders; widths ignore them. A palette
@@ -516,9 +517,11 @@ yours, and aoc keeps it:
     zero. The legend shows the gradient with its ends; hovering shows the
     cell's row and column (from 0) and its exact value.
 
-  A run that wrote frames files opens its details on a **draw** tab, first
-  among the tabs: one player per frames file (the output, logs and replay
-  are where they were).
+  A run that wrote frames files or charts opens its details on a **draw**
+  tab, first among the tabs: one player per frames file, then one chart per
+  points file, each under its file name (the output, logs and replay are
+  where they were). `[draw]` next to a data file in the files list draws
+  that one file on its own, as before.
 - **Never for benchmarks:** benchmark runs are neither streamed nor
   recorded, and get no `$AOC_OUT`.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coloured, drawCandidates, drawings, paletteEntry, paletteStyle, parseData, rowWidth, styleRow, ticks } from "./viz";
+import { coloured, drawCandidates, drawings, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks } from "./viz";
 import { color256 } from "./ansi";
 
 describe("parseData", () => {
@@ -45,14 +45,56 @@ describe("drawings", () => {
       { name: "b.jsonl", size: 10 }, { name: "a.ndjson", size: 10 }, { name: "pic.png", size: 10 }, { name: "huge.jsonl", size: 64 << 20 }, { name: "thinned.jsonl", size: 32 << 20 },
     ])).toEqual(["a.ndjson", "b.jsonl", "thinned.jsonl"]);
   });
-  it("keeps frames files, one drawing each; points files are charts", () => {
-    const got = drawings([
-      { name: "grid.jsonl", text: '{"frame":["#."]}\n{"frame":[".#"]}\n' },
-      { name: "queue.jsonl", text: '{"x":1,"y":2}\n' },
-      { name: "log.jsonl", text: '{"level":"info"}\n' },
-      { name: "path.jsonl", text: '{"frame":["@"],"label":"step 1"}\n' },
+  const frameA = { name: "grid.jsonl", text: '{"frame":["#."]}\n{"frame":[".#"]}\n' };
+  const frameB = { name: "path.jsonl", text: '{"frame":["@"],"label":"step 1"}\n' };
+  const chartA = { name: "queue.jsonl", text: '{"x":1,"y":2}\n{"x":2,"y":3,"series":"b"}\n' };
+  const chartB = { name: "cost.jsonl", text: '{"x":1,"y":5}\n' };
+  const other = { name: "log.jsonl", text: '{"level":"info"}\n' };
+  const empty = { name: "empty.jsonl", text: "" };
+  const shape = (got: ReturnType<typeof drawings>) => got.map((d) => [d.name, d.data.kind]);
+  it("frames only: one player each, in the order given", () => {
+    expect(shape(drawings([frameA, other, frameB]))).toEqual([["grid.jsonl", "frames"], ["path.jsonl", "frames"]]);
+  });
+  it("charts only: one chart each, so the run still gets a draw tab", () => {
+    const got = drawings([other, chartA, chartB]);
+    expect(shape(got)).toEqual([["queue.jsonl", "points"], ["cost.jsonl", "points"]]);
+    const q = got[0].data;
+    expect(q.kind === "points" && q.series.map((s) => [s.name, s.points.length])).toEqual([["", 1], ["b", 1]]);
+  });
+  it("mixed: frames players first, then charts", () => {
+    expect(shape(drawings([chartA, frameA, other, chartB, frameB]))).toEqual([
+      ["grid.jsonl", "frames"], ["path.jsonl", "frames"], ["queue.jsonl", "points"], ["cost.jsonl", "points"],
     ]);
-    expect(got.map((d) => [d.name, d.data.frames.length])).toEqual([["grid.jsonl", 2], ["path.jsonl", 1]]);
+  });
+  it("none: no data in a known shape, or no files", () => {
+    expect(drawings([other, empty])).toEqual([]);
+    expect(drawings([])).toEqual([]);
+  });
+});
+
+describe("big charts", () => {
+  it("sorts a series and finds its bounds without spreading it (no stack limit)", () => {
+    const pts: [number, number][] = [];
+    for (let i = 300000; i > 0; i--) pts.push([i, i % 7 === 0 ? -i : i]);
+    const s = sortedSeries(pts);
+    expect([s.pts[0][0], s.pts[s.pts.length - 1][0], s.x0, s.x1, s.y0, s.y1]).toEqual([1, 300000, 1, 300000, -299999, 300000]);
+  });
+  it("thins to first, lowest, highest and last per column, keeping peaks; short series as they are", () => {
+    const short: [number, number][] = [[0, 1], [1, 2]];
+    expect(thinLine(short, 0, 1, 10)).toBe(short);
+    const pts: [number, number][] = [];
+    for (let i = 0; i < 10000; i++) pts.push([i, i === 4321 ? 1e6 : i === 8765 ? -1e6 : i % 10]);
+    const got = thinLine(pts, 0, 9999, 100);
+    expect(got.length).toBeLessThanOrEqual(400);
+    expect(got[0]).toEqual([0, 0]);
+    expect(got[got.length - 1]).toEqual([9999, 9]);
+    expect(got).toContainEqual([4321, 1e6]);
+    expect(got).toContainEqual([8765, -1e6]);
+    expect(got.every((p, i) => i === 0 || p[0] > got[i - 1][0])).toBe(true);
+  });
+  it("finds the nearest x by binary search, the lower one on a tie", () => {
+    const pts: [number, number][] = [[0, 10], [2, 20], [5, 50]];
+    expect([-3, 0, 0.9, 1, 1.1, 3.4, 3.6, 9].map((x) => nearestX(pts, x)[1])).toEqual([10, 10, 10, 10, 20, 20, 50, 50]);
   });
 });
 

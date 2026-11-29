@@ -7,6 +7,7 @@ import { screenGrid } from "./textgrid";
 import { TextView } from "./textview";
 import type { Start } from "./zoompan";
 import { cutNote, hiddenNote, tail } from "./outtail";
+import { runTab, type Tab } from "./runtab";
 
 /** A style as inline CSS (undefined: plain). */
 export function css(s: Style): CSSProperties | undefined {
@@ -30,24 +31,24 @@ export function AnsiText(props: { text: string; className?: string }) {
   );
 }
 
-type Tab = "draw" | "all" | "err" | "out" | "logs" | "replay";
 
 const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /warn/.test(l) ? "warn" : /debug|trace/.test(l) ? "muted" : "");
 
 /**
  * What a run printed: everything, one stream, or the structured log lines;
- * with draw (the run's frames files), a draw tab first, open by default.
+ * with draw (the run's drawings: frames files and charts), a draw tab
+ * first, open by default (runTab).
  */
 export function RunOutput(props: { id: string; load: (id: string) => Promise<Chunk[]>; draw?: ReactNode }) {
   const [chunks, setChunks] = useState<Chunk[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTabState] = useState<Tab>(props.draw ? "draw" : "all");
+  const hasDraw = !!props.draw;
+  const [tab, setTabState] = useState<Tab>(() => runTab("all", hasDraw, false));
   // The drawings load after the output: open on them when they arrive,
   // unless a tab was picked meanwhile.
   const picked = useRef(false);
   const setTab = (t: Tab) => { picked.current = true; setTabState(t); };
-  const hasDraw = !!props.draw;
-  useEffect(() => { if (hasDraw && !picked.current) setTabState("draw"); }, [hasDraw]);
+  useEffect(() => { setTabState((t) => runTab(t, hasDraw, picked.current)); }, [hasDraw]);
   const [level, setLevel] = useState("");
   const { id, load } = props;
   useEffect(() => {

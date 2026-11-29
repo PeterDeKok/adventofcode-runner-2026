@@ -274,7 +274,8 @@ function ModeSwitch(props: { mode?: ModeChoice; onMode?: () => void }) {
 
 /**
  * A run's output and drawings: the output's tabs, with a draw tab first
- * when the run wrote frames files (one player per file), open by default.
+ * when the run wrote frames files or charts (frames players, then charts),
+ * open by default.
  */
 function RunViews(props: { r: Run; api?: Api; day?: number; loadOutput?: (id: string) => Promise<Chunk[]> }) {
   const { r } = props;
