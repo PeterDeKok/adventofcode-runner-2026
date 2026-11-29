@@ -75,7 +75,7 @@ function glyphPath(g: Glyph, p: Path2D, lines: Path2D, x: number, y: number, w: 
 
 // One image and its canvas, reused while the visible size stays the same.
 let scratch: { canvas: HTMLCanvasElement; img: ImageData; buf: Uint32Array } | null = null;
-function scratchImage(w: number, h: number) {
+export function scratchImage(w: number, h: number) {
   if (!scratch || scratch.img.width !== w || scratch.img.height !== h) {
     const canvas = scratch?.canvas ?? document.createElement("canvas");
     canvas.width = w;
@@ -208,7 +208,7 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
 }
 
 /** A scale as pixels per cell, as short as reads well. */
-function scaleLabel(s: number): string {
+export function scaleLabel(s: number): string {
   return `${s >= 10 ? Math.round(s) : s >= 1 ? s.toFixed(1) : s.toFixed(2)} px`;
 }
 

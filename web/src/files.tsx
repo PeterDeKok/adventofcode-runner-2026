@@ -4,6 +4,7 @@ import { coloured, drawCandidates, drawings, parseData, styleRow, ticks, type Dr
 import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
 import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
 import { PixelView } from "./pixelview";
+import { HeatView } from "./heatview";
 import { css } from "./output";
 
 // Categorical order, validated for the dark surface (dataviz reference
@@ -204,7 +205,8 @@ export function PointsChart(props: { data: Points }) {
 /**
  * Frames (rows of text) played as an animation, rebuilt from the file's
  * compact lines as they are shown; as text, or as pixels (automatically
- * for big drawings; the choice is remembered per drawing name).
+ * for big drawings; the choice is remembered per drawing name). A heat
+ * file is numbers, not text: always the heat view, no text view.
  */
 export function FramesPlayer(props: { data: Frames; name?: string }) {
   const { data, name } = props;
@@ -238,15 +240,19 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
         <select aria-label="frames per second" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
           {[2, 5, 10, 20, 50].map((v) => <option key={v} value={v}>{v}/s</option>)}
         </select>
-        <button className={"link-btn" + (mode === "text" ? " on" : "")} onClick={() => setMode("text")} title="the frame as text">[text]</button>
-        <button className={"link-btn" + (mode === "pixels" ? " on" : "")} onClick={() => setMode("pixels")} title="one cell per character, coloured">[pixels]</button>
+        {!data.heat && <>
+          <button className={"link-btn" + (mode === "text" ? " on" : "")} onClick={() => setMode("text")} title="the frame as text">[text]</button>
+          <button className={"link-btn" + (mode === "pixels" ? " on" : "")} onClick={() => setMode("pixels")} title="one cell per character, coloured">[pixels]</button>
+        </>}
         <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${f.label}` : ""}</span>
       </div>
       {notes.thinned && <div className="muted">{notes.thinned}</div>}
       {notes.open && <div className="warn">{notes.open}</div>}
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
-      {mode === "pixels" ? (
+      {data.heat ? (
+        <HeatView data={data} frame={f} content={content} />
+      ) : mode === "pixels" ? (
         <PixelView frame={f} index={index} content={content} />
       ) : anyColour ? (
         <ColouredFrame frame={f} width={data.width} />

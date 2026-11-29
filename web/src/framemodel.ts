@@ -8,6 +8,7 @@
 // and shares the rest, so a frame handed out stays valid (React may hold
 // it) and a renderer can skip rows that are the same object as before.
 import { parseAnsi, type Style } from "./ansi";
+import type { HeatHeader } from "./heat";
 import { type DeltaEntry, type Frame, type Frames, type Glyph, type Palette, type Segment } from "./viz";
 
 /** One row of a frame. */
@@ -35,6 +36,9 @@ export interface Shown {
   width: number;
   /** Whether any row has escapes. */
   painted: boolean;
+  /** Heat files: the header in force and the cell encoding (rows are the encoded characters; heat.ts decodes them). */
+  heat?: HeatHeader;
+  enc?: string;
 }
 
 const empty = new Uint32Array(0);
@@ -205,7 +209,9 @@ export class FrameModel {
     }
     const prevN = i > 0 ? this.frames[i - 1].n : 0;
     const gap = f.n !== undefined && prevN !== undefined ? Math.max(0, f.n - prevN - 1) : 0;
-    return { index: i, n: f.n, gap, label: f.label, palette: f.palette, glyphs: f.glyphs, rows, width, painted };
+    const out: Shown = { index: i, n: f.n, gap, label: f.label, palette: f.palette, glyphs: f.glyphs, rows, width, painted };
+    if (f.heat) { out.heat = f.heat; out.enc = f.enc; }
+    return out;
   }
 }
 

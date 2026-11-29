@@ -17,9 +17,21 @@
 // drew, written or not: gaps are frames thinning dropped. Deltas stay
 // compact here; framemodel.ts rebuilds a frame when it is shown.
 //
+// Heat frames (lib/draw's heat writer; format v1, README "Heat frames"): a
+// file whose first line is a header {"heat": {"scale": "gyr"|"gray", "min"?,
+// "max"?, "zero": "clear"|"scale"}} holds numbers instead of text. Every
+// whole frame names its encoding, "enc": "u<k>" (unsigned), "z<k>" (signed,
+// zigzag) or "f6" (float32 bits); a cell is k base64 digits (A-Z a-z 0-9 - _,
+// big-endian), so a row of c cells is c*k characters. Deltas are as above,
+// in characters (they may start mid-cell), under the enc of the last whole
+// frame. A later header replaces the first for the frames after it; palette
+// lines are ignored. heat.ts decodes the cells when a frame is shown, so
+// here they stay strings; width counts cells, not characters.
+//
 // Lines that do not fit are skipped; a file is the kind its first fitting
-// line says.
+// line says (a heat file: its first line).
 import { color256, parseAnsi, type Style } from "./ansi";
+import { parseEnc, parseHeatHeader, type HeatHeader } from "./heat";
 
 /** A palette: the style per character (a single code point). */
 export type Palette = Record<string, Style>;
@@ -37,6 +49,8 @@ export type DeltaEntry = [number, number, ...Segment[]];
 export interface Frame {
   label?: string; n?: number; rows?: string[]; delta?: DeltaEntry[]; h?: number;
   palette?: Palette; glyphs?: Record<string, Glyph>;
+  /** Heat files: the header in force, and the cell encoding (a delta's: its whole frame's). */
+  heat?: HeatHeader; enc?: string;
 }
 /** The end line Close writes: frames drawn, written, dropped (thinned). */
 export interface End { frames: number; written: number; dropped: number }
@@ -47,8 +61,10 @@ export interface Frames {
   end?: End;
   /** Characters in any frame, in order of first appearance (escapes not counted). */
   chars: string[];
-  /** The largest frame: most rows, widest row (code points, escapes take no room). */
+  /** The largest frame: most rows, widest row (code points, escapes take no room; heat: cells). */
   width: number; height: number;
+  /** A heat file: rows hold encoded numbers (heat.ts), shown in the pixel view only. */
+  heat?: true;
 }
 
 // The 16 ANSI colour names, as the terminal views draw them (ansi.ts).
@@ -184,22 +200,65 @@ export function parseData(text: string): Points | Frames | null {
   const chars = new CharSet();
   let width = 0, height = 0;
   let h = -1; // rows of the frame before (-1: none yet, so a delta has nothing to change)
+  // Heat files: the header in force and the last whole frame's encoding.
+  let heat: HeatHeader | null = null;
+  let enc: { s: string; k: number } | null = null;
+  let first = true;
   const push = (f: Frame, n: number | undefined) => {
     if (n !== undefined) f.n = n;
-    if (pal.palette) f.palette = pal.palette;
-    if (pal.glyphs) f.glyphs = pal.glyphs;
+    if (heat) {
+      f.heat = heat;
+      f.enc = enc!.s;
+    } else {
+      if (pal.palette) f.palette = pal.palette;
+      if (pal.glyphs) f.glyphs = pal.glyphs;
+    }
     frames.push(f);
   };
   for (const line of text.split("\n")) {
     const t = line.trim();
     if (!t) continue;
     let o: unknown;
-    try { o = JSON.parse(t); } catch { skipped++; continue; }
-    if (!o || typeof o !== "object" || Array.isArray(o)) { skipped++; continue; }
+    try { o = JSON.parse(t); } catch { skipped++; first = false; continue; }
+    if (!o || typeof o !== "object" || Array.isArray(o)) { skipped++; first = false; continue; }
     const r = o as Record<string, unknown>;
     const n = isInt(r.n) ? r.n : undefined;
     const label = typeof r.label === "string" ? r.label : undefined;
-    if ("palette" in r && !("frame" in r)) {
+    const header = "heat" in r && !("frame" in r) ? parseHeatHeader(r.heat) : null;
+    if (first) {
+      first = false;
+      if (header) { heat = header; continue; }
+    }
+    if (heat) {
+      // A heat file: headers, whole frames with an enc, deltas, the end line.
+      if (header) { heat = header; continue; }
+      if ("palette" in r && !("frame" in r)) continue; // ignored, not skipped
+      const e = typeof r.enc === "string" ? parseEnc(r.enc) : null;
+      if (Array.isArray(r.frame) && r.frame.every((x) => typeof x === "string") && e) {
+        kind = "frames";
+        enc = { s: r.enc as string, k: e.k };
+        const rows = r.frame as string[];
+        push({ label, rows }, n);
+        h = rows.length;
+        height = Math.max(height, h);
+        for (const row of rows) width = Math.max(width, Math.floor(row.length / e.k));
+      } else if (enc && isInt(r.h) && r.h >= 0 && parseDelta(r.delta, r.h)) {
+        const delta = r.delta as DeltaEntry[];
+        push({ label, delta, h: r.h }, n);
+        h = r.h;
+        height = Math.max(height, h);
+        for (const d of delta) width = Math.max(width, Math.floor((Math.max(d[1], 0) + entryLen(d)) / enc.k));
+      } else if (r.end && typeof r.end === "object" && !Array.isArray(r.end)) {
+        const x = r.end as Record<string, unknown>;
+        end = isInt(x.frames) && isInt(x.written) && isInt(x.dropped) ? { frames: x.frames, written: x.written, dropped: x.dropped } : { frames: 0, written: 0, dropped: 0 };
+      } else {
+        skipped++;
+      }
+      continue;
+    }
+    if (header) {
+      skipped++; // a heat header after the first line: this is not a heat file
+    } else if ("palette" in r && !("frame" in r)) {
       pal = parsePaletteLine(r.palette); // {} (or nothing usable) ends the colouring
     } else if (r.end && typeof r.end === "object" && !Array.isArray(r.end)) {
       const e = r.end as Record<string, unknown>;
@@ -241,6 +300,7 @@ export function parseData(text: string): Points | Frames | null {
   if (kind === "frames") {
     const out: Frames = { kind, frames, skipped, chars: chars.list, width, height };
     if (end) out.end = end;
+    if (heat) out.heat = true;
     return out;
   }
   return null;

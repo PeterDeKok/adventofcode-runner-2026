@@ -491,6 +491,30 @@ yours, and aoc keeps it:
     ends it): values are the 16 ANSI names (`red`, `bright_red`), CSS colour
     names or hex, or `dim`/`bold`. A row's own ANSI codes win over the
     palette for their cells. Frames without either look as they always did.
+  - **Heat frames:** numbers instead of text, one per cell (lib/draw's heat
+    writer). The file's first line is a header,
+    `{"heat": {"scale": "gyr", "min": 0, "max": 50, "zero": "clear"}}`:
+    `scale` is `gyr` (green → yellow → red, the default) or `gray` (black →
+    white), not flipped in the light theme; `min` and `max` (both or
+    neither) fix the range, values outside it clamped to the ends; `zero`
+    is `clear` (the default: a 0 cell is not drawn) or `scale`. A later
+    header applies to the frames after it; palette lines are ignored. Every
+    whole frame names its encoding, `{"frame": [...], "n": 7, "enc": "u2"}`:
+    a cell is k digits of base 64 (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`;
+    `A` = 0, big-endian), so a row of c cells is c·k characters (rows may
+    differ in length; an empty row is `""`). `u<k>` is an unsigned integer
+    (k 1 to 11), `z<k>` a signed one, zigzagged (0, -1, 1, -2 … as 0, 1,
+    2, 3 …), `f6` a float32's bits. Delta lines count characters, may start
+    mid-cell, and use the last whole frame's `enc`. Integers past ±2^53
+    are rounded; NaN and ±Inf are not drawn.
+
+    A heat file always opens in the pixel view (there is no text view):
+    every cell is a colour, and its value is written on it when it is big
+    enough. Without `min`/`max` the range is the whole run's (clear zeros,
+    NaN and Inf left out); `[per frame]` scales each frame on its own,
+    `[log]` maps log(1 + v - min), and `[zero: …]` overrides the header's
+    zero. The legend shows the gradient with its ends; hovering shows the
+    cell's row and column (from 0) and its exact value.
 
   A run that wrote frames files opens its details on a **draw** tab, first
   among the tabs: one player per frames file (the output, logs and replay
