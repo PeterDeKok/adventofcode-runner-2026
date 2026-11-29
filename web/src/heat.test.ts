@@ -133,6 +133,25 @@ describe("parseData: heat files", () => {
     expect(p[2]).toEqual([r0, [4, 5, 6, 7], [9]]);
     expect(p[3]).toEqual([r0, [4, 5, 6, 7], [], []]);
   });
+  it("reads lib/draw's own example: u1 to u2 between whole frames, a delta mid-cell", () => {
+    const text = [
+      '{"heat":{"scale":"gyr","min":0,"max":100,"zero":"clear"}}',
+      '{"frame":["AAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAA"],"n":1,"enc":"u1","label":"start"}',
+      '{"delta":[[1,4,[5,"C"]]],"h":4,"n":2,"label":"turn on"}',
+      '{"frame":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAACACACACACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABG"],"n":3,"enc":"u2","label":"70"}',
+      '{"delta":[[1,9,"D"]],"h":4,"n":4,"label":"one up"}',
+      '{"end":{"frames":4,"written":4,"dropped":0}}',
+    ].join("\n");
+    const d = parseData(text) as Frames;
+    expect(d.skipped).toBe(0);
+    expect(d.width).toBe(24);
+    const p = played(d);
+    const lit = [0, 0, 0, 0, 2, 2, 2, 2, 2, ...Array(15).fill(0)];
+    expect(p[1][1]).toEqual(lit);
+    expect(p[2][1]).toEqual(lit);
+    expect(p[2][3][23]).toBe(70);
+    expect(p[3][1]).toEqual([0, 0, 0, 0, 3, 2, 2, 2, 2, ...Array(15).fill(0)]);
+  });
   it("a later header replaces the first for the frames after it", () => {
     const d = heatFile([{ heat: { scale: "gray" } }, { frame: ["B"], enc: "u1" }, { heat: { min: 0, max: 9 } }, { delta: [[0, 0, "C"]], h: 1 }]);
     expect(d.frames[0].heat).toEqual({ scale: "gray", zero: "clear" });
@@ -185,7 +204,8 @@ describe("range", () => {
     expect(norm(10, r, true, "clear")).toBe(1);
     expect(norm(3, r, true, "clear")).toBeCloseTo(Math.log(4) / Math.log(11));
     expect(norm(-5, { lo: -10, hi: 0, fixed: false }, true, "clear")).toBeCloseTo(Math.log(6) / Math.log(11));
-    expect(norm(7, { lo: 7, hi: 7, fixed: false }, false, "clear")).toBe(0.5);
+    expect(norm(7, { lo: 7, hi: 7, fixed: false }, false, "clear")).toBe(1);
+    expect(norm(7, { lo: 7, hi: 7, fixed: false }, true, "clear")).toBe(1);
   });
 });
 

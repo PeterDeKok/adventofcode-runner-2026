@@ -191,12 +191,13 @@ export function pickRange(o: { header?: HeatHeader; zero: ZeroMode; perFrame: bo
 /**
  * A value's place on the scale, 0..1: clamped to the range; log maps
  * log(1 + v - lo). NaN for what is not drawn (NaN, ±Inf, a clear 0). A
- * range of one value puts everything in the middle.
+ * range of one value puts everything at the top: a grid of 0s and 1s with
+ * clear zeros reads as lit cells on the background (red, or white on gray).
  */
 export function norm(v: number, r: Range, log: boolean, zero: ZeroMode): number {
   if (!Number.isFinite(v) || (v === 0 && zero === "clear")) return NaN;
   const span = r.hi - r.lo;
-  if (!(span > 0)) return 0.5;
+  if (!(span > 0)) return 1;
   const x = Math.min(span, Math.max(0, v - r.lo));
   return log ? Math.log1p(x) / Math.log1p(span) : x / span;
 }
