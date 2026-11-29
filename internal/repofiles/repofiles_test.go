@@ -28,6 +28,7 @@ func repo(t *testing.T) string {
 	write(t, dir, "go.mod", "module x\n")
 	write(t, dir, "README.md", "# stats\n")
 	write(t, dir, "lib/grid.go", "package lib\n")
+	write(t, dir, "lib/README.md", "# grid helpers\n")
 	write(t, dir, "d03/main.go", "package main\n")
 	write(t, dir, "d03/aoc.toml", "[solution.fast]\n")
 	write(t, dir, "d03/fast/main.go", "package main\n")
@@ -42,7 +43,7 @@ func TestListWithoutGitIsEveryFileButGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"README.md", "aoc.toml", "d03/aoc.toml", "d03/fast/main.go", "d03/main.go", "d04/main.go", "go.mod", "lib/grid.go"}
+	want := []string{"README.md", "aoc.toml", "d03/aoc.toml", "d03/fast/main.go", "d03/main.go", "d04/main.go", "go.mod", "lib/README.md", "lib/grid.go"}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("%q", files)
 	}
@@ -112,7 +113,7 @@ func TestListLeavesIgnoredFilesOut(t *testing.T) {
 	}
 }
 
-// A day's code is everything but other days and top-level Markdown; its
+// A day's code is everything but other days and Markdown at any depth; its
 // hash moves with the day's files and shared code only.
 func TestDayHashScope(t *testing.T) {
 	dir := repo(t)
@@ -134,6 +135,16 @@ func TestDayHashScope(t *testing.T) {
 	write(t, dir, "README.md", "# stats, rewritten\n")
 	if DayHash(dir, 3) != h {
 		t.Fatal("another day or the README changed day 3's hash")
+	}
+	write(t, dir, "lib/README.md", "# grid helpers, documented\n")
+	write(t, dir, "lib/sub/NOTES.MD", "new docs\n")
+	write(t, dir, "d03/notes.md", "day notes\n")
+	if DayHash(dir, 3) != h {
+		t.Fatal("Markdown in lib/ or the day changed day 3's hash")
+	}
+	if TemplateDayHash(c, 3, map[string][]byte{"d03/main.go": []byte("package main\n"), "d03/README.md": []byte("x")}) !=
+		TemplateDayHash(c, 3, map[string][]byte{"d03/main.go": []byte("package main\n")}) {
+		t.Fatal("Markdown in the template changed its hash")
 	}
 	for _, f := range []string{"d03/fast/main.go", "lib/grid.go", "go.mod"} {
 		write(t, dir, f, "changed\n")

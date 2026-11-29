@@ -70,17 +70,18 @@ func List(dir string) ([]string, error) {
 const MaxDays = 25
 
 // DayScope keeps the files one day's runs depend on: everything except other
-// days' directories and the repo's top-level Markdown (the README, whose
-// stats table aoc rewrites after benchmarks and submits). Shared code and the
-// module files stay in, because a change there changes what the day's
-// solutions do. It is the one definition of "this day's code": the hash runs
-// record, and what the watcher looks at (WatchSkip).
+// days' directories and Markdown at any depth (Doc: the README, whose stats
+// table aoc rewrites after benchmarks and submits, and docs such as a
+// lib/README.md). Shared code and the module files stay in, because a change
+// there changes what the day's solutions do. It is the one definition of
+// "this day's code": the hash runs record, the dashboard's "other code" and
+// "changed since" marks, and what the watcher looks at (WatchSkip).
 func DayScope(c *contract.Contract, day int, files []string) []string {
 	dirs := DayDirs(c, day)
 	other := otherDays(c, day, dirs)
 	var out []string
 	for _, f := range files {
-		if !strings.Contains(f, "/") && strings.EqualFold(path.Ext(f), ".md") {
+		if Doc(f) {
 			continue
 		}
 		if under(f, other) && !under(f, dirs) {
@@ -90,6 +91,10 @@ func DayScope(c *contract.Contract, day int, files []string) []string {
 	}
 	return out
 }
+
+// Doc reports whether f (slash-separated) is documentation, which no run
+// depends on: a Markdown file, at any depth.
+func Doc(f string) bool { return strings.EqualFold(path.Ext(f), ".md") }
 
 // DayDirs are the day's own directories, relative and slash-separated: its
 // directory, then its solutions' that are not inside it.
@@ -304,5 +309,11 @@ func TemplateDayHash(c *contract.Contract, day int, files map[string][]byte) str
 			rest = append(rest, f)
 		}
 	}
-	return HashOverlay(c.Dir, rest, files)
+	tmpl := map[string][]byte{}
+	for f, b := range files {
+		if !Doc(f) {
+			tmpl[f] = b
+		}
+	}
+	return HashOverlay(c.Dir, rest, tmpl)
 }

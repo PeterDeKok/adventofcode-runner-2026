@@ -79,7 +79,7 @@ type Record struct {
 	Dirty    bool   `json:"dirty,omitempty" doc:"the working tree had uncommitted changes"`
 	// Code tells runs of the same code apart from runs of code that changed
 	// since, whether committed or not (the submit card's "current code").
-	Code string `json:"code,omitempty" doc:"hash of the day's code the run saw: the files a VM gets, without other days' directories and top-level Markdown (absent: older runs)"`
+	Code string `json:"code,omitempty" doc:"hash of the day's code the run saw: the files a VM gets, without other days' directories and Markdown files at any depth (absent: older runs)"`
 	// Variant is the run mode (contract.ModeFor). Named so because Mode
 	// was taken by where the run happened.
 	Variant string `json:"variant,omitempty" doc:"run mode: speed | debug | draw (AOC_MODE, {tags}); absent: older runs, which count as speed"`

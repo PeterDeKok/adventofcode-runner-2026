@@ -547,7 +547,7 @@ debug and drawing code costs nothing when it is not wanted:
 its runs section's `[watch: off]` toggle) runs the part's samples, then your input
 when they pass, every time you save the day's code. The day's code is what
 its hash covers (below): every file of the repo except other days'
-directories and the top-level Markdown, so shared code (helpers, the
+directories and Markdown files (any `*.md`, at any depth), so shared code (helpers, the
 module files, `aoc.toml`) counts wherever it lives. Ignored build output
 and hidden directories are not watched.
 
@@ -898,7 +898,7 @@ committed when the branch has its `solution(dDD:pN)` or `solution(dDD)`
 commit, and *changed since* when `git status` lists a file of the day's
 code: the files the runs' code hash covers (the day's and its solutions'
 directories, the shared code, `aoc.toml`, `go.mod` and the other
-repo-level files except the top-level Markdown; other days' directories
+repo-level files, without Markdown at any depth; other days' directories
 never). That is HEAD's version, so a later `fix` or `perf` commit counts as
 committed. `aoc status` has a `COMMIT` column (when the repo is a git
 repository), a mark per solved or committed part: `✓` committed, `~`
