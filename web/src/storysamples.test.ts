@@ -83,6 +83,18 @@ describe("samples written inline", () => {
     expect(m.byBlock[5].map((s) => s.id)).toEqual(["d"]);
     expect(m.answerAt).toEqual({ 8: "c/2" });
   });
+  it("an earlier plain mention of the same text does not take the example's badge", () => {
+    // Invented: a paragraph "moves are `+` and `-`", then an item "`+` gives `1`".
+    const toks: Token[] = [
+      { kind: "code", article: 0, text: "+", group: 0 },
+      { kind: "code", article: 0, text: "-", group: 0 },
+      { kind: "code", article: 0, text: "+", group: 1 },
+      { kind: "code", article: 0, text: "1", group: 1 },
+    ];
+    const m = mapStory(toks, [sample({ input: "+\n", expected: "1" })]);
+    expect(Object.keys(m.byBlock)).toEqual(["2"]);
+    expect(m.answerAt).toEqual({ 3: "a/1" });
+  });
   it("a sample of several lines is never inline", () => {
     const m = mapStory(inline, [sample({ input: "++\n+--\n", expected: "2" })]);
     expect(m.order).toEqual([]);

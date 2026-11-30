@@ -75,14 +75,25 @@ function placeInline(tokens: Token[], s: Sample, byBlock: Record<number, Sample[
   const want = blockText(s.input);
   if (want.indexOf("\n") !== want.length - 1) return; // inline examples are one line
   const art = s.part - 1;
-  const at = tokens.findIndex((t) => t.kind === "code" && t.article === art && blockText(t.text) === want);
-  if (at < 0) return;
+  // The same text may appear earlier as a plain mention (invented: "moves are
+  // `+` and `-`" above "`+` gives `1`"): the example is the first one whose
+  // own item or paragraph also holds its answer, else the first one.
+  const found: { at: number; ans: number }[] = [];
+  tokens.forEach((t, i) => { if (t.kind === "code" && t.article === art && blockText(t.text) === want) found.push({ at: i, ans: answerIn(i) }); });
+  if (found.length === 0) return;
+  const { at, ans } = found.find((f) => f.ans >= 0) ?? found[0];
   (byBlock[at] ??= []).push(s);
   placed.push({ at, s });
-  const g = tokens[at].group;
-  for (let i = at + 1; i < tokens.length && tokens[i].article === art && tokens[i].group === g; i++) {
-    const t = tokens[i];
-    if (t.kind !== "block" && t.text.trim() === s.expected.trim() && !(i in answerAt)) { answerAt[i] = sampleKey(s); break; }
+  if (ans >= 0) answerAt[ans] = sampleKey(s);
+
+  // The first code or emphasized answer equal to the sample's after code i, in its group.
+  function answerIn(i: number): number {
+    const g = tokens[i].group;
+    for (let j = i + 1; j < tokens.length && tokens[j].article === art && tokens[j].group === g; j++) {
+      const t = tokens[j];
+      if (t.kind !== "block" && t.text.trim() === s.expected.trim() && !(j in answerAt)) return j;
+    }
+    return -1;
   }
 }
 
