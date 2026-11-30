@@ -378,6 +378,70 @@ func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, no
 	return out, nil
 }
 
+// SuggestNew records scraped samples as suggestions only where they are new:
+// for re-reading pages fetched before the parser learnt to see them (aoc
+// samples suggest). A sample whose content the day already has, as a sample
+// or an input in whatever state (suggested, confirmed, rejected, added by
+// hand), is left alone, so nothing there changes or comes back; as in
+// Suggest, a part that already has a confirmed sample gets none. It only
+// creates entries, each with unconfirmed suggestions (NewSamples says which).
+func (s Store) SuggestNew(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
+	fresh, err := s.NewSamples(year, day, samples)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, sm := range fresh {
+		e, err := s.Add(year, day, []byte(sm.Input), Answers{Kind: KindSample})
+		if err != nil {
+			return out, err
+		}
+		err = s.Update(e, func(a *Answers, _ bool) error {
+			if a.Kind == KindSample && a.Part(sm.Part) == nil {
+				a.SetPart(sm.Part, &Answer{Value: sm.Answer, Provenance: Suggested, At: now.UTC().Format(time.RFC3339), Source: source})
+			}
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+		if e, err = s.load(year, day, e.ID); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// NewSamples is what SuggestNew would add: the samples with an answer whose
+// content the day does not have yet, for parts without a confirmed sample.
+// It writes nothing.
+func (s Store) NewSamples(year, day int, samples []puzzle.Sample) ([]puzzle.Sample, error) {
+	all, errs := s.List(year, day)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err // an unreadable entry might be one of these
+	}
+	have := map[string]bool{}
+	confirmedParts := map[int]bool{}
+	for _, e := range all {
+		have[e.ID] = true
+		if e.Answers.Kind != KindSample {
+			continue
+		}
+		for p := 1; p <= 2; p++ {
+			if a := e.Answers.Part(p); a != nil && a.Provenance == Confirmed {
+				confirmedParts[p] = true
+			}
+		}
+	}
+	var out []puzzle.Sample
+	for _, sm := range samples {
+		if sm.Answer != "" && !confirmedParts[sm.Part] && !have[ID([]byte(sm.Input))] {
+			out = append(out, sm)
+		}
+	}
+	return out, nil
+}
+
 // Confirm confirms a sample's expected answer for a part; value overrides the
 // suggestion when non-empty.
 func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {

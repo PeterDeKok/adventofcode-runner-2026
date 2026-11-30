@@ -193,6 +193,20 @@ func init() {
 				},
 			},
 			{
+				Name: "suggest", Summary: "suggest samples again from cached stories (only adds new ones; never changes one you have)",
+				Usage: "[-year Y] [-day D]",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day (default: every day with a cached story)")
+					dry := fs.Bool("dry-run", false, "list what would be added; change nothing")
+					return func(args []string) error {
+						if len(args) != 0 {
+							return usageErr("no arguments; pick a day with -day")
+						}
+						return suggestAgain(c, *day, *dry)
+					}
+				},
+			},
+			{
 				Name: "show", Summary: "print a sample's input",
 				Usage: "[-year Y] -day D ID",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
@@ -378,6 +392,75 @@ func sampleAction(c *Ctx, flagDay int, args []string, fn func(sampleCtx) error) 
 		return fmt.Errorf("%s is not a sample", e.Short())
 	}
 	return fn(sampleCtx{store: a.Inputs, e: e, now: a.Clock.Now()})
+}
+
+// suggestAgain reads cached stories again for samples the parser has learnt
+// to see since they were fetched (older puzzles' inline examples, say). It
+// requests nothing and only adds: Store.SuggestNew leaves every sample the
+// day has as it is, confirmed, suggested, rejected or added by hand.
+func suggestAgain(c *Ctx, day int, dry bool) error {
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	if day < 0 || day > 25 {
+		return usageErr("-day must be 1-25")
+	}
+	a, err := c.App()
+	if err != nil {
+		return err
+	}
+	days := []int{day}
+	if day == 0 {
+		days = nil
+		for d := 1; d <= 25; d++ {
+			days = append(days, d)
+		}
+	}
+	total := 0
+	for _, d := range days {
+		page, ok, err := a.Cache().Cached("puzzle", year, d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if day != 0 {
+				return fmt.Errorf("day %d not fetched yet", d)
+			}
+			continue
+		}
+		samples := puzzle.Parse(page.BodyBytes).Samples()
+		n := 0
+		if dry {
+			fresh, err := a.Inputs.NewSamples(year, d, samples)
+			if err != nil {
+				return fmt.Errorf("day %d: %w", d, err)
+			}
+			for _, sm := range fresh {
+				preview := []rune(strings.ReplaceAll(strings.TrimSpace(sm.Input), "\n", "⏎"))
+				if len(preview) > 40 {
+					preview = append(preview[:40], '…')
+				}
+				c.Printf("day %d part %d: %s → %s\n", d, sm.Part, string(preview), sm.Answer)
+			}
+			n = len(fresh)
+		} else {
+			got, err := a.Inputs.SuggestNew(year, d, samples, page.Body, a.Clock.Now())
+			if err != nil {
+				return fmt.Errorf("day %d: %w", d, err)
+			}
+			if n = len(got); n > 0 {
+				c.Printf("day %d: %d new sample suggestion%s\n", d, n, plural(n))
+			}
+		}
+		total += n
+	}
+	if dry {
+		c.Printf("%d sample suggestion%s for %d would be added (nothing changed)\n", total, plural(total), year)
+		return nil
+	}
+	c.Printf("%d new sample suggestion%s for %d (confirm them with: aoc samples DAY)\n", total, plural(total), year)
+	return nil
 }
 
 func listSamples(c *Ctx, flagDay int, args []string) error {

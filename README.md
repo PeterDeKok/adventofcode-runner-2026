@@ -216,6 +216,7 @@ aoc story 3              # print the story from the local cache
 aoc samples 3            # list scraped sample suggestions
 aoc samples confirm -day 3 ID [-part P -answer X]   # -answer also corrects a confirmed or added sample
 aoc samples reject -day 3 -part P ID                 # drop a part's answer: the sample no longer runs for it
+aoc samples suggest [-day 3] [-dry-run]   # after an upgrade: read cached stories again; only adds suggestions for content the day lacks
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
 aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
