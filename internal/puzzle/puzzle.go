@@ -81,6 +81,12 @@ type Sample struct {
 // Measured on 2024-2025 real pages against 56 hand-curated samples
 // (TestRealSampleSuggestions in internal/inputs): 44 found, 8 suggestions
 // matching none; the single-example rule before it found 36 with 14.
+//
+// Each part's examples written inline (Inline) follow its block examples,
+// unless a block already gave a sample with the same input. On 2015 pages
+// against 39 hand-confirmed samples (days 1-6) that finds 32, and 2 more
+// that are right but were not added by hand; the 7 missed are lists
+// combined by hand or answers the text only describes.
 func (p Page) Samples() []Sample {
 	var out []Sample
 	var earlier []string // every block so far, both parts
@@ -129,6 +135,189 @@ func (p Page) Samples() []Sample {
 			first = segs[0].Input
 		}
 		out = append(out, segs...)
+		for _, s := range Inline(part, a) {
+			if !hasSample(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// hasSample reports whether out already has a sample of s's part and input.
+func hasSample(out []Sample, s Sample) bool {
+	for _, o := range out {
+		if o.Part == s.Part && o.Input == s.Input {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	ulRe   = regexp.MustCompile(`(?s)<ul>(.*?)</ul>`)
+	liRe   = regexp.MustCompile(`(?s)<li>(.*?)</li>`)
+	codeRe = regexp.MustCompile(`(?s)<code[^>]*>(.*?)</code>`)
+	// A lead before an item's first code: none, a short noun phrase ("A
+	// lamp with size"), or a condition ("If your street is").
+	nounLeadRe = regexp.MustCompile(`^(?i)(a|an|the)\b[^.,;:()]{0,40}$`)
+	ifLeadRe   = regexp.MustCompile(`^(?i)if\b[^.,;:()]{0,40}\bis$`)
+	connectRe  = regexp.MustCompile(`^(?i),?\s*(and|or)?$`)
+	// A verb saying what an input results in, after its code(s).
+	cueVerbRe = regexp.MustCompile(`^(?i)((both|all|also|now|then|each|still)\s+)*` +
+		`(results?|gives?|becomes?|produces?|delivers?|requires?|causes?|yields?|would|returns?)\b`)
+	totalRe   = regexp.MustCompile(`(?i)\b(a|the) total of$|\bthe answer is$`)
+	intRe     = regexp.MustCompile(`^-?\d+$`)
+	verdictRe = regexp.MustCompile(`^is ([a-zA-Z]+)\b`)
+	howManyRe = regexp.MustCompile(`(?i)\bhow many \w+ (?:are|is) ([a-z]+)\b`)
+)
+
+// Inline suggests samples a part's text writes inline rather than in a
+// block: the items of a list introduced as examples (the paragraph right
+// before it mentions "example"), each naming one or more inputs in code and
+// what they result in, as older puzzles do (invented: "`++` and `+-+` both
+// result in `2` lamps"). It is conservative, since a wrong suggestion costs more than
+// a missing one; an item counts only when it reads
+//
+//   - [lead] `in` [and `in`…] [both|also|now…] <verb> … `N`: the verb is one of
+//     results in, gives, becomes, produces, delivers, requires, causes,
+//     yields, would, returns; the answer is the integer after "a total of" or
+//     "the answer is", else the only integer code after the inputs;
+//   - If … is `in`, … `N`: a condition, then the only integer code after it
+//     (or the one after "the answer is");
+//   - `in` is <word> because…, in a list of only such items, when the part
+//     asks "How many … are <word>": 1 for <word>, 0 for the list's one other
+//     word (say bright and dim).
+//
+// The lead is nothing, a short phrase starting a/an/the, or the condition.
+// Inputs get a final newline, like a block's.
+func Inline(part int, article string) []Sample {
+	var out []Sample
+	asked := ""
+	if m := howManyRe.FindStringSubmatch(Text(article)); m != nil {
+		asked = strings.ToLower(m[1])
+	}
+	for _, ul := range ulRe.FindAllStringSubmatchIndex(article, -1) {
+		before := strings.TrimRight(article[:ul[0]], " \t\n")
+		p := strings.LastIndex(before, "<p>")
+		if p < 0 || !strings.HasSuffix(before, "</p>") || !exampleRe.MatchString(Text(before[p:])) {
+			continue
+		}
+		var verdicts []Sample
+		allVerdicts := true
+		for _, li := range liRe.FindAllStringSubmatch(article[ul[2]:ul[3]], -1) {
+			out = append(out, itemSamples(part, li[1])...)
+			if v, ok := verdict(li[1]); ok {
+				verdicts = append(verdicts, Sample{Part: part, Input: v[0], Answer: v[1]})
+			} else {
+				allVerdicts = false
+			}
+		}
+		if allVerdicts && asked != "" {
+			out = append(out, verdictSamples(verdicts, asked)...)
+		}
+	}
+	return out
+}
+
+// itemSamples reads one list item as "inputs, verb, answer" (see Inline).
+func itemSamples(part int, li string) []Sample {
+	codes := codeRe.FindAllStringSubmatchIndex(li, -1)
+	if len(codes) < 2 {
+		return nil
+	}
+	// texts[i] is the text before codes[i]; texts[len] the text after the last.
+	texts := make([]string, len(codes)+1)
+	prev := 0
+	for i, c := range codes {
+		texts[i] = strings.TrimSpace(Text(li[prev:c[0]]))
+		prev = c[1]
+	}
+	texts[len(codes)] = strings.TrimSpace(Text(li[prev:]))
+	lead := texts[0]
+	cond := ifLeadRe.MatchString(lead)
+	if lead != "" && !cond && !nounLeadRe.MatchString(lead) {
+		return nil
+	}
+	n := 1 // inputs: the first code and those joined to it by "and", "or", ","
+	for !cond && n < len(codes) && connectRe.MatchString(texts[n]) {
+		n++
+	}
+	if n == len(codes) {
+		return nil
+	}
+	after := texts[n]
+	if cond {
+		if !strings.HasPrefix(after, ",") {
+			return nil
+		}
+	} else if !cueVerbRe.MatchString(after) {
+		return nil
+	}
+	answer, ints := "", 0
+	for i := n; i < len(codes); i++ {
+		v := strings.TrimSpace(Text(li[codes[i][2]:codes[i][3]]))
+		if !intRe.MatchString(v) {
+			continue
+		}
+		if totalRe.MatchString(texts[i]) {
+			answer, ints = v, 1
+			break
+		}
+		if ints++; ints == 1 {
+			answer = v
+		}
+	}
+	if ints != 1 {
+		return nil
+	}
+	var out []Sample
+	for i := 0; i < n; i++ {
+		in := Text(li[codes[i][2]:codes[i][3]])
+		if strings.TrimSpace(in) == "" || strings.Contains(in, "\n") {
+			return nil
+		}
+		out = append(out, Sample{Part: part, Input: in + "\n", Answer: answer})
+	}
+	return out
+}
+
+// verdict reads "`in` is <word> because…" as (input, word).
+func verdict(li string) ([2]string, bool) {
+	c := codeRe.FindStringSubmatchIndex(li)
+	if c == nil || strings.TrimSpace(li[:c[0]]) != "" {
+		return [2]string{}, false
+	}
+	rest := strings.TrimSpace(Text(li[c[1]:]))
+	m := verdictRe.FindStringSubmatch(rest)
+	if m == nil || !strings.HasPrefix(rest[len(m[0]):], " because") {
+		return [2]string{}, false
+	}
+	in := Text(li[c[2]:c[3]])
+	if strings.TrimSpace(in) == "" || strings.Contains(in, "\n") {
+		return [2]string{}, false
+	}
+	return [2]string{in + "\n", strings.ToLower(m[1])}, true
+}
+
+// verdictSamples turns "is bright"/"is dim" items into counts for a part
+// that asks how many are bright: the list's words must be the asked one and at
+// most one other.
+func verdictSamples(vs []Sample, asked string) []Sample {
+	words := map[string]bool{}
+	for _, v := range vs {
+		words[v.Answer] = true
+	}
+	if !words[asked] || len(words) > 2 {
+		return nil
+	}
+	out := make([]Sample, 0, len(vs))
+	for _, v := range vs {
+		a := "0"
+		if v.Answer == asked {
+			a = "1"
+		}
+		out = append(out, Sample{Part: v.Part, Input: v.Input, Answer: a})
 	}
 	return out
 }
