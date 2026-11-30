@@ -88,7 +88,8 @@ describe("solving a part", () => {
   });
   it("5: the cooldown counts down", () => {
     const m = solveStrip(input({ now: T }, { parts: [part(1, { default_answer: "4817", from_run: 9, from_run_id: "r9", preview: pv({ cooldown_until: new Date(T + 42_000).toISOString() }) }), part(2)] }));
-    const c = m.next[m.next.length - 1];
+    const c = m.next[3]; // right after the answer and its source: the reason must fit
+    expect(texts(m.next)).toBe("4817 from run #9 · cooldown 0:42, submit refused · samples 3/3");
     expect(c).toMatchObject({ text: "cooldown 0:42, submit refused", short: "wait 0:42", tone: "warn" });
     expect(m.button.disabled).toBe(false); // the command refuses; the strip only says so
   });

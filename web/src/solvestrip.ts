@@ -281,8 +281,10 @@ export function solveStrip(i: StripInput): StripModel {
   const stale = fromRun && !!p?.stale;
   const samples = samplesItem(ratio);
   if (cool > 0) {
-    next.push({ text: "·", tone: "muted" }, ...samples, { text: "·", tone: "muted" },
-      { text: `cooldown ${mmss(cool)}, submit refused`, short: `wait ${mmss(cool)}`, tone: "warn", title: "AoC's wrong-answer wait: submitting now is refused" });
+    // Why not now comes first: the line may not fit, the reason must.
+    next.push({ text: "·", tone: "muted" },
+      { text: `cooldown ${mmss(cool)}, submit refused`, short: `wait ${mmss(cool)}`, tone: "warn", title: "AoC's wrong-answer wait: submitting now is refused" },
+      { text: "·", tone: "muted" }, ...samples);
   } else if (pv?.refusal) {
     const known = wrong.find((w) => w.answer === answer);
     next.push({ text: "·", tone: "muted" }, known

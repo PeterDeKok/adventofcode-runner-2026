@@ -828,7 +828,7 @@ export function App(props: { token: string }) {
       }
       if (!action) return;
       if (action.kind === "gonext") { e.preventDefault(); goNext(); return; }
-      if (action.kind === "tab") { if (tab === "mine") { e.preventDefault(); setDayTab(stepTab(dayTab, action.delta)); } return; }
+      if (action.kind === "tab") { if (tab === "mine" && !ovOpen) { e.preventDefault(); setDayTab(stepTab(dayTab, action.delta)); } return; }
       if (action.kind === "skipcode") {
         const t = skipTarget(state?.early_code, tab);
         if (t) { e.preventDefault(); void skipCode(t.day, t.year); }
@@ -886,9 +886,9 @@ export function App(props: { token: string }) {
           setSel(pick(view?.runs ?? [], runSel.index + action.delta));
           break;
         }
-        case "newest": setDayTab("runs"); setSel(pick(view?.runs ?? [], 0)); break;
+        case "newest": if (ovOpen) break; setDayTab("runs"); setSel(pick(view?.runs ?? [], 0)); break;
         case "details": if (dayTab !== "runs") { setDayTab("runs"); break; } setSel(pick(view?.runs ?? [], runSel.index)); setDetails((x) => !x); break;
-        case "help": if (tab === "mine") setDayTab(dayTab === "keys" ? keysFrom.current : "keys"); else setHelp((x) => !x); break;
+        case "help": if (tab === "mine" && !ovOpen) setDayTab(dayTab === "keys" ? keysFrom.current : "keys"); else setHelp((x) => !x); break;
         case "command": setCmd(""); break;
         case "escape":
           if (submitOpen) { setSubmitOpen(false); break; }

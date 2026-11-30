@@ -111,7 +111,7 @@ export function SolveStrip(props: {
             )}
           {m.marker && <span className="marker"><ItemView it={m.marker} onAction={act} /></span>}
         </div>
-        <div className="seg next">
+        <div className="seg next" title={m.next.map((it) => it.text).join(" ")}>
           <span className="lbl">next</span>
           {m.next.map((it, i) => <ItemView key={i} it={it} onAction={act} />)}
         </div>
