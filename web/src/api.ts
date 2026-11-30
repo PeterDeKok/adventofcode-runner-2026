@@ -204,6 +204,8 @@ export interface YearOverview {
   solves: Solve[]; rank_why?: string; // solve times per star; why there is no leaderboard rank
   // Commits per day from git (null: no git repo); solved parts without a solution commit; the repo has no commits.
   commits: CommitStatus[] | null; uncommitted: number; unborn?: boolean;
+  // Per day (index day-1): the main solution's executor ("" no code), and its recorded runs.
+  langs: string[]; runs: number[];
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {

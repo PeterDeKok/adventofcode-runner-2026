@@ -62,6 +62,11 @@ type yearOverview struct {
 	Commits     []commit.DayStatus `json:"commits"`
 	Uncommitted int                `json:"uncommitted"`
 	Unborn      bool               `json:"unborn,omitempty"`
+	// Per day (index day-1): the executor of the day's main solution, part
+	// 1 ("" when the day has no code or declares none), and how many runs
+	// the day has recorded, any solution.
+	Langs []string `json:"langs"`
+	Runs  []int    `json:"runs"`
 }
 
 func box(ns []int64) *boxStats {
@@ -93,6 +98,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	a := s.App
 	v := yearOverview{Year: year, Days: a.Calendar.DaysIn(year), Times: []partTime{}, Untimed: []partTime{}}
 	v.StarsMax = 2 * v.Days
+	v.Langs, v.Runs = make([]string, v.Days), make([]int, v.Days)
 	subs, _, _ := a.Submissions.Read(year)
 	var p1, p2, all []int64
 	if days, unborn, err := a.CommitStatus(ctx, year); err == nil {
@@ -104,6 +110,12 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 			local = bench.History(rs, 50)
 		}
 		recs, _, _ := a.Runs.Read(year, d)
+		v.Runs[d-1] = len(recs)
+		if c, code := s.dayCode(year, d); c != nil && code {
+			if set, err := c.Settings(d, 1, contract.Main); err == nil {
+				v.Langs[d-1] = set.Executor
+			}
+		}
 		for p := 1; p <= 2; p++ {
 			_, solved := a.Inputs.Solved(year, d, p)
 			if _, ok := submissions.AcceptedAt(subs, d, p); !ok && !solved {

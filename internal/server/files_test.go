@@ -128,6 +128,26 @@ func TestYearOverview(t *testing.T) {
 		len(v.Untimed) != 1 || v.Untimed[0].Day != 2 || v.Part1 == nil || v.Part1.N != 1 || v.Part2 != nil || v.Slowest == nil {
 		t.Fatalf("overview: %+v", v)
 	}
+	recs, _, _ := a.Runs.Read(2026, 1)
+	if len(v.Runs) != v.Days || len(recs) == 0 || v.Runs[0] != len(recs) || v.Runs[1] != 0 || len(v.Langs) != v.Days {
+		t.Fatalf("runs per day: %+v", v.Runs)
+	}
+}
+
+// The year overview names each day's language: the executor of its main
+// solution, only where the day has code.
+func TestYearOverviewLangs(t *testing.T) {
+	r := newRig(t, calendar.Unlock(2026, 3).Add(time.Minute))
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 1\"\n\n[day.02]\nexecutor = \"node\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(repo, "d01"), 0o755)
+	os.MkdirAll(filepath.Join(repo, "d02"), 0o755)
+	r.s.App.Config.Profile.Repo = repo
+	var v yearOverview
+	r.api("GET", "/api/year", nil, &v)
+	if len(v.Langs) != v.Days || v.Langs[0] != "go" || v.Langs[1] != "node" || v.Langs[2] != "" {
+		t.Fatalf("langs: %q", v.Langs)
+	}
 }
 
 // The day view says what the unlock watcher is doing: waiting until unlock
