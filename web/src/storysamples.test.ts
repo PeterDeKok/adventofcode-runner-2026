@@ -48,6 +48,50 @@ describe("samples in the story", () => {
   });
 });
 
+// Invented inline examples: a list item "`++` and `+-+` both result in `2` lamps.", another "`+--` gives `-1`.".
+const inline: Token[] = [
+  { kind: "block", article: 0, text: "++\n" },
+  { kind: "em", article: 0, text: "5", group: 0 },
+  { kind: "code", article: 0, text: "++", group: 1 },
+  { kind: "code", article: 0, text: "+-+", group: 1 },
+  { kind: "code", article: 0, text: "2", group: 1 },
+  { kind: "code", article: 0, text: "+--", group: 2 },
+  { kind: "code", article: 0, text: "-1", group: 2 },
+  { kind: "code", article: 1, text: "+--", group: 3 },
+  { kind: "em", article: 1, text: "7", group: 3 },
+];
+
+describe("samples written inline", () => {
+  it("a block with the sample's text still wins, as before", () => {
+    const m = mapStory(inline, [sample({ input: "++\n", expected: "5" })]);
+    expect(Object.keys(m.byBlock)).toEqual(["0"]);
+    expect(m.answerAt).toEqual({ 1: "a/1" });
+  });
+  it("finds the inline code and its answer in the same item", () => {
+    const a = sample({ id: "a", input: "+-+\n", expected: "2" });
+    const b = sample({ id: "b", input: "+--\n", expected: "-1" });
+    const m = mapStory(inline, [b, a]);
+    expect(Object.keys(m.byBlock).sort()).toEqual(["3", "5"]);
+    expect(m.answerAt).toEqual({ 4: "a/1", 6: "b/1" });
+    expect(m.order).toEqual(["a/1", "b/1"]);
+  });
+  it("looks in the sample's part, and not past its item for the answer", () => {
+    const p2 = sample({ id: "c", part: 2, input: "+--\n", expected: "7" });
+    const far = sample({ id: "d", input: "+--\n", expected: "2" });
+    const m = mapStory(inline, [p2, far]);
+    expect(m.byBlock[7].map((s) => s.id)).toEqual(["c"]);
+    expect(m.byBlock[5].map((s) => s.id)).toEqual(["d"]);
+    expect(m.answerAt).toEqual({ 8: "c/2" });
+  });
+  it("a sample of several lines is never inline", () => {
+    const m = mapStory(inline, [sample({ input: "++\n+--\n", expected: "2" })]);
+    expect(m.order).toEqual([]);
+  });
+  it("use as sample skips inline code, as it skipped other text", () => {
+    expect(answerAfter(inline, 0)).toBe("5");
+  });
+});
+
 describe("the badge", () => {
   it("unconfirmed: waits for confirm, says how the latest run went", () => {
     expect(badge(sample({}), [], "c1")).toMatchObject({ tone: "unconfirmed", head: "sample 1 · p1 → 14", note: "unconfirmed" });

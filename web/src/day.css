@@ -120,6 +120,10 @@ table.runs.rt td, table.runs.rt th { white-space: nowrap; overflow: hidden; text
 .story pre:has(+ .sample-slot) { margin-bottom: 0; }
 .sample-slot { margin: 0 0 12px; font-size: 13px; }
 .sample-badges { display: flex; flex-direction: column; gap: 0; }
+/* An inline example's badges, at the end of its list item: an empty span until it has some. */
+.sample-slot.inline { margin: 0; }
+.sample-slot.inline:not(:empty) { display: block; margin: 4px 0 6px; }
+.sample-slot.inline .sample-badges { border-top: 1px solid var(--line); }
 .sample-badge { border: 1px solid var(--line); border-top: none; padding: 4px 16px; background: var(--deep); color: var(--muted); }
 .sample-badge .head { color: var(--text); }
 .sample-badge.unconfirmed { border-left: 2px solid var(--amber); }

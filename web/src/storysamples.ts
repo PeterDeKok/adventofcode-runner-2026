@@ -7,8 +7,13 @@
 // page order, and the day's samples and runs.
 import type { Run, Sample } from "./api";
 
-/** The story in page order: example blocks (<pre>) and emphasized answers (<code><em>), per article (part - 1). */
-export type Token = { kind: "block" | "em"; article: number; text: string };
+/**
+ * The story in page order: example blocks (<pre>), emphasized answers
+ * (<code><em>) and other inline code, per article (part - 1). Inline code
+ * carries its group: the list item or paragraph it is in, so an inline
+ * sample's answer is looked for in its own sentence.
+ */
+export type Token = { kind: "block" | "em" | "code"; article: number; text: string; group?: number };
 
 /** A sample's part, as one key: its entry and part. */
 export const sampleKey = (s: Pick<Sample, "id" | "part">) => `${s.id}/${s.part}`;
@@ -32,6 +37,12 @@ export interface StoryMap {
  * expected answer: the first emphasized answer equal to it after the block
  * in the sample's part, or from the start of that part's article when the
  * block is in an earlier part (part 2 often reuses part 1's example).
+ *
+ * A one-line sample no block has may be an example written inline (older
+ * puzzles; invented: "`++` results in `2` lamps"): then it is the first inline code
+ * with its text in the sample's part, and its expected answer the first code
+ * or emphasized answer equal to it after that, in the same list item or
+ * paragraph.
  */
 export function mapStory(tokens: Token[], samples: Sample[]): StoryMap {
   const byBlock: Record<number, Sample[]> = {};
@@ -40,7 +51,10 @@ export function mapStory(tokens: Token[], samples: Sample[]): StoryMap {
   for (const s of samples) {
     const want = blockText(s.input);
     const at = tokens.findIndex((t) => t.kind === "block" && blockText(t.text) === want);
-    if (at < 0) continue;
+    if (at < 0) {
+      placeInline(tokens, s, byBlock, answerAt, placed);
+      continue;
+    }
     (byBlock[at] ??= []).push(s);
     placed.push({ at, s });
     const art = s.part - 1;
@@ -54,6 +68,22 @@ export function mapStory(tokens: Token[], samples: Sample[]): StoryMap {
   for (const k of Object.keys(byBlock)) byBlock[Number(k)].sort((a, b) => a.part - b.part);
   placed.sort((a, b) => a.at - b.at || a.s.part - b.s.part);
   return { byBlock, answerAt, order: placed.map((p) => sampleKey(p.s)) };
+}
+
+/** mapStory for a sample no block has: its inline code, and its answer in the same group. */
+function placeInline(tokens: Token[], s: Sample, byBlock: Record<number, Sample[]>, answerAt: Record<number, string>, placed: { at: number; s: Sample }[]) {
+  const want = blockText(s.input);
+  if (want.indexOf("\n") !== want.length - 1) return; // inline examples are one line
+  const art = s.part - 1;
+  const at = tokens.findIndex((t) => t.kind === "code" && t.article === art && blockText(t.text) === want);
+  if (at < 0) return;
+  (byBlock[at] ??= []).push(s);
+  placed.push({ at, s });
+  const g = tokens[at].group;
+  for (let i = at + 1; i < tokens.length && tokens[i].article === art && tokens[i].group === g; i++) {
+    const t = tokens[i];
+    if (t.kind !== "block" && t.text.trim() === s.expected.trim() && !(i in answerAt)) { answerAt[i] = sampleKey(s); break; }
+  }
 }
 
 /**
