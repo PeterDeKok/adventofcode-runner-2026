@@ -8,8 +8,10 @@
 // different). A fake keeps the original's shape: digits stay digits, letters
 // letters of the same case, the length is the same, punctuation and spaces
 // stay. Timings are scaled by one factor per kind, picked once per page load,
-// so totals and medians stay coherent. Pure, so it can be tested; App.tsx
-// keeps the switch and wraps the Api with publicApi.
+// so totals and medians stay coherent. The puzzle's story is copyrighted, so
+// it is faked too (maskStory): its words become filler, its examples and
+// numbers get the same fakes as the samples taken from them. Pure, so it can
+// be tested; App.tsx keeps the switch and wraps the Api with publicApi.
 import type {
   Api, BenchStatus, BenchVersion, BenchView, BoxStats, Chunk, CommandResult, CommitPlan, Completion, DayView, InputAnswer,
   InputDetail, InputEntry, Part, PartTime, Preview, Problem, Run, SettingsPage, Star, State, Submission, TeamView,
@@ -77,6 +79,30 @@ const ESC = /\x1b(?:\[[0-9;?]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 const SYMBOL = /[!-/:-@[-`{-~]/;
 const DIGIT = "0123456789", LOWER = "abcdefghijklmnopqrstuvwxyz", UPPER = LOWER.toUpperCase();
 const pick = (r: () => number, s: string) => s[Math.floor(r() * s.length)];
+
+// Filler for the story's prose: neutral words by length, so a paragraph keeps
+// its length and rhythm but none of its words or letters.
+const FILLER = (
+  "a e o ad at et eu ex id in ut sed sit non est qui vel nec cum hic amet enim quis nisi sunt ipsa esse illo eius nemo odio " +
+  "lorem ipsum dolor culpa magna nulla minim irure velit fugit sequi dolore labore tempor veniam cillum fugiat aliqua " +
+  "mollit beatae nostrud ullamco laboris commodo aliquip officia laborum eiusmod numquam tempora pariatur deserunt " +
+  "voluptas proident incidunt quisquam adipisci consequat excepteur cupidatat veritatis inventore explicabo accusamus " +
+  "incididunt laudantium voluptatem doloremque architecto consectetur dignissimos repellendus exercitation " +
+  "perspiciatis voluptatibus consequuntur reprehenderit exercitationem"
+).split(" ");
+const BY_LEN: string[][] = [];
+for (const w of FILLER) (BY_LEN[w.length] ??= []).push(w);
+/** The filler words of length n, else of the nearest length there are. */
+function fillerOf(n: number): string[] {
+  for (let d = 0; ; d++) {
+    const w = BY_LEN[n - d] ?? BY_LEN[n + d];
+    if (w) return w;
+  }
+}
+// What the story's prose keeps as written: AoC's own frame, not the puzzle.
+const KEEP = /(--- Part Two ---|Your puzzle answer was)/;
+const DAY_TITLE = /^(\s*--- Day \d+: )(.*?)( ---\s*)$/s;
+const WORD = /[\p{L}\p{N}]+/gu; // "it's": two words, the apostrophe stays
 
 /** The unlock of a day: 05:00 UTC on 1 to 25 December. */
 const unlockMs = (year: number, day: number) => Date.UTC(year, 11, day, 5);
@@ -158,6 +184,62 @@ export class Faker {
       const t = p.s.replace(/[A-Za-z0-9]+/g, (x) => this.token(x));
       return r ? t.replace(/[!-/:-@[-`{-~]/g, () => vocab[Math.floor(r() * vocab.length)]) : t;
     }).join("");
+  }
+
+  /**
+   * The story's prose (not reversible): every word replaced by a filler word
+   * of about its length, picked by a hash of the text and its place in it,
+   * with the case pattern kept; numbers (and words with digits) get their
+   * token fake, so a value in the prose matches the same value elsewhere.
+   * Spaces, punctuation and sentence breaks stay. AoC's frame stays: the
+   * "--- Day 3: " of a title, "--- Part Two ---", "Your puzzle answer was".
+   */
+  prose(s: string): string {
+    if (!s) return s;
+    const t = DAY_TITLE.exec(s);
+    if (t) return t[1] + this.prose(t[2]) + t[3];
+    return s.split(KEEP).map((part, i) => (i % 2 === 1 ? part : this.words(part))).join("");
+  }
+
+  private words(s: string): string {
+    if (!/[\p{L}\p{N}]/u.test(s)) return s;
+    const r = rng(hash("\u0002" + s, this.seed));
+    return s.replace(WORD, (w) => {
+      if (/\d/.test(w)) return w.replace(/[A-Za-z0-9]+/g, (x) => this.token(x));
+      const n = [...w].length;
+      const opts = fillerOf(n);
+      const out = opts[Math.floor(r() * opts.length)];
+      if (n > 1 && w === w.toUpperCase() && w !== w.toLowerCase()) return out.toUpperCase();
+      if (w[0] !== w[0].toLowerCase()) return out[0].toUpperCase() + out.slice(1);
+      return out;
+    });
+  }
+
+  /** A puzzle's title: filler like the prose, remembered so free text (a commit message) shows the same fake. */
+  title(s: string): string {
+    if (!s) return s;
+    const fake = this.prose(s);
+    this.remember(s, fake);
+    return fake;
+  }
+
+  /**
+   * A line that reports a sample's result ("sample ab12 part 1: correct (14)",
+   * "... wrong (got "12", want "14")", the watcher's "sample ab12: got 12,
+   * want 14"): the answers faked like the samples', the rest scrubbed.
+   */
+  verdicts(s: string): string;
+  verdicts(s: string | undefined): string | undefined;
+  verdicts(s: string | undefined): string | undefined {
+    if (!s) return s;
+    const ans = (v: string) => (v === "" ? v : this.answer(v));
+    // A value: quoted (aoc run's %q, may hold commas) or bare (the watcher's).
+    const val = (q: string | undefined, b: string | undefined) => (q !== undefined ? `"${ans(q)}"` : ans(b ?? ""));
+    const out = s
+      .replace(/\bgot (?:"([^"]*)"|([^,)]*)), want (?:"([^"]*)"|([^,)\s]*))/g,
+        (_m, qa?: string, a?: string, qb?: string, b?: string) => `got ${val(qa, a)}, want ${val(qb, b)}`)
+      .replace(/(^\s*(?:\x1b\[[0-9;]*m)*sample \S+ part \d+: correct \()([^)]*)(\))/, (_m, a: string, v: string, b: string) => a + ans(v) + b);
+    return this.scrub(out);
   }
 
   /** An answer (or anything answer-like): its fake, remembered for scrub. */
@@ -285,18 +367,20 @@ export class Faker {
 
   /**
    * A command's output: what the program printed (the lines under aoc run's
-   * "── your input · part 1 ──" until its result line) faked as private text,
-   * the rest scrubbed.
+   * "── your input · part 1 ──" or "── sample ab12 · part 1 ──" until its
+   * result line) faked as private text, a sample's result line with its
+   * answers faked like the sample's, the rest scrubbed.
    */
   output(s: string): string {
     if (!s) return s;
     let inside = false;
     return s.split("\n").map((l) => {
       const bare = l.replace(ESC, "");
-      // A sample's section is the story's example: scrubbed only, like the sample.
-      if (/^── .* ─+\s*$/.test(bare)) { inside = !/^── sample /.test(bare); return l; }
+      // A sample's section is faked like your input's (the sample is faked like the story's block it came from).
+      if (/^── .* ─+\s*$/.test(bare)) { inside = true; return l; }
       if (inside && /^(?:day \d+ part \d+:|sample \S+ part \d+:|build \(|── )/.test(bare)) inside = false;
-      return inside ? this.text(l) : this.scrub(l);
+      if (inside) return this.text(l);
+      return /^\s*sample \S+ part \d+:/.test(bare) ? this.verdicts(l) : this.scrub(l);
     }).join("\n");
   }
 
@@ -356,19 +440,21 @@ function star(f: Faker, s: Star, year: number, day: number): Star {
   return { ...s, at: f.moment(s.at, year, day), official_s: f.secs(s.official_s), yours_s: f.secs(s.yours_s) };
 }
 
-/** A run: on your input (or another person's) its answer and expectation are faked; a sample's are the story's and stay. */
+/**
+ * A run: its answer and expectation faked, on your input, another person's
+ * or a sample (whose values come from the story, faked the same way there).
+ */
 export function maskRun(f: Faker, r: Run): Run {
-  const priv = r.input_kind === "input";
   const m = r.metrics;
   return {
     ...r,
     at: f.moment(r.at, r.year, r.day),
-    label: priv && !r.personal ? f.text(r.label) : r.label,
-    answer: priv ? f.answer(r.answer) : r.answer,
-    expected: priv ? f.answer(r.expected) : r.expected,
+    label: r.input_kind === "input" && !r.personal ? f.text(r.label) : r.label,
+    answer: f.answer(r.answer),
+    expected: f.answer(r.expected),
     reason: f.scrub(r.reason),
     repo: f.path(r.repo),
-    differs: r.differs && (priv ? differs(f, r.differs) : r.differs),
+    differs: r.differs && differs(f, r.differs),
     metrics: {
       ...m, wall_ns: f.ns(m.wall_ns), user_ns: f.ns(m.user_ns), sys_ns: f.ns(m.sys_ns), self_ns: f.ns(m.self_ns), build_ns: f.ns(m.build_ns),
       peak_rss: f.res(m.peak_rss), instructions: f.res(m.instructions),
@@ -411,9 +497,9 @@ function part(f: Faker, p: Part, year: number, day: number): Part {
 
 const inputAnswer = (f: Faker, a: InputAnswer | undefined): InputAnswer | undefined => a && { ...a, value: f.answer(a.value) };
 
-/** A stored input: a person's input has its answers, label and owner faked; a sample is the story's. */
+/** A stored input: a person's input has its answers, label and owner faked; a sample its answers (its label is "sample n"). */
 export function maskEntry<T extends InputEntry>(f: Faker, e: T): T {
-  if (e.kind !== "input") return e;
+  if (e.kind !== "input") return { ...e, p1: inputAnswer(f, e.p1), p2: inputAnswer(f, e.p2) };
   return { ...e, label: e.personal ? e.label : f.text(e.label ?? "") || e.label, owner: f.name(e.owner), p1: inputAnswer(f, e.p1), p2: inputAnswer(f, e.p2) };
 }
 
@@ -432,14 +518,79 @@ function watch(f: Faker, w: WatchStatus): WatchStatus {
   const l = w.last;
   return {
     ...w, repo: f.path(w.repo), how: f.scrub(w.how),
-    last: l && { ...l, error: f.scrub(l.error), sample_note: f.scrub(l.sample_note), input: l.input && { ...l.input, answer: f.answer(l.input.answer), reason: f.scrub(l.input.reason), wall_ns: f.ns(l.input.wall_ns) } },
+    last: l && { ...l, error: f.scrub(l.error), sample_note: f.verdicts(l.sample_note), input: l.input && { ...l.input, answer: f.answer(l.input.answer), reason: f.scrub(l.input.reason), wall_ns: f.ns(l.input.wall_ns) } },
   };
 }
 
-/** The story: the same for everyone, so it stays; only your own answers in it ("Your puzzle answer was …") are faked. */
+/**
+ * The story (copyrighted, so faked as well), kept as HTML so the layout is
+ * the real one: the words of the prose become filler (Faker.prose, also a
+ * span's hover title), and each example block (<pre>) and inline <code> is
+ * faked as a whole like any private text, so a block equals the faked
+ * sample taken from it and an emphasized answer equals the faked expected
+ * answer ("gives <code><em>14</em></code>" and its sample's badge agree).
+ * Tags stay as they are; the text is entity-decoded to be faked and encoded
+ * again. The server sanitizes the story to a small tag allowlist
+ * (internal/puzzle SanitizeHTML), so a tag never contains ">".
+ */
 export function maskStory(f: Faker, html: string): string {
-  return html.replace(/(Your puzzle answer was\s*<code>)([^<]*)(<\/code>)/g, (_m, a: string, v: string, b: string) => a + f.answer(v) + b);
+  const pieces = html.split(/(<[^>]*>)/);
+  const out: string[] = [];
+  let depth = 0; // inside <pre> / <code>
+  let group: { i: number; text: string }[] = []; // the text pieces of the outermost <pre> or <code>
+  const flush = () => {
+    const fake = f.text(group.map((g) => g.text).join(""));
+    let at = 0;
+    for (const g of group) {
+      out[g.i] = encodeText(fake.slice(at, at + g.text.length));
+      at += g.text.length;
+    }
+    group = [];
+  };
+  for (const p of pieces) {
+    const tag = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/.exec(p);
+    if (tag) {
+      const code = /^(?:pre|code)$/i.test(tag[2]);
+      if (code && tag[1] === "/") {
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) flush();
+      } else if (code) depth++;
+      out.push(p.replace(/(\s(?:title|alt)=")([^"]*)(")/gi, (_m, a: string, v: string, b: string) => a + encodeAttr(f.prose(decodeText(v))) + b));
+      continue;
+    }
+    if (depth > 0) {
+      group.push({ i: out.length, text: decodeText(p) });
+      out.push(p);
+      continue;
+    }
+    out.push(p && encodeText(f.prose(decodeText(p))));
+  }
+  if (group.length > 0) flush(); // an unclosed block: still faked
+  return out.join("");
 }
+
+// The story's text as characters and back. An entity not decoded here
+// stands for one private-use character while faked (no faker touches
+// those), so it comes back as it was.
+const NAMED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: "\u00a0" };
+const opaque: string[] = [];
+function decodeText(s: string): string {
+  return s.replace(/&(#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e: string) => {
+    if (e[0] === "#") {
+      const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    }
+    if (e in NAMED) return NAMED[e];
+    let i = opaque.indexOf(m);
+    if (i < 0) { i = opaque.length; opaque.push(m); }
+    return i < 0x1900 ? String.fromCharCode(0xe000 + i) : m;
+  });
+}
+function encodeText(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\u00a0/g, "&nbsp;")
+    .replace(/[\ue000-\uf8ff]/g, (c) => opaque[c.charCodeAt(0) - 0xe000] ?? c);
+}
+const encodeAttr = (s: string) => encodeText(s).replace(/"/g, "&quot;");
 
 export function maskDay(f: Faker, v: DayView): DayView {
   f.root(v.repo, v.year);
@@ -450,8 +601,10 @@ export function maskDay(f: Faker, v: DayView): DayView {
   return {
     ...v,
     parts, runs,
+    title: f.title(v.title),
     articles: v.articles.map((a) => maskStory(f, a)),
-    samples: v.samples.map((s) => ({ ...s, last: s.last && maskRun(f, s.last) })),
+    // The samples are the story's examples: faked the same way, so the story still shows where each came from.
+    samples: v.samples.map((s) => ({ ...s, input: f.text(s.input), expected: f.answer(s.expected), last: s.last && maskRun(f, s.last) })),
     inputs: v.inputs.map((e) => maskEntry(f, e)),
     submissions: v.submissions.map((s) => submission(f, s)),
     benchmarks: (v.benchmarks ?? []).map((b) => bench(f, b, y, d)),
@@ -465,11 +618,10 @@ export function maskDay(f: Faker, v: DayView): DayView {
   };
 }
 
-/** An entry in the drawer: a person's input text faked line by line; a sample's (the story's example) kept. */
+/** An entry in the drawer: its text faked line by line (a sample's like the story's block it came from). */
 export function maskInput(f: Faker, d: InputDetail): InputDetail {
   const e = maskEntry(f, d);
   const out = { ...e, path: f.path(d.path) };
-  if (d.kind !== "input") return out;
   const st = d.stats;
   return {
     ...out,
@@ -483,9 +635,9 @@ export function maskInput(f: Faker, d: InputDetail): InputDetail {
   };
 }
 
-/** What a run printed: faked as private text; a sample run's (the story's example) only scrubbed. */
-export function maskChunks(f: Faker, cs: Chunk[], sample = false): Chunk[] {
-  return cs.map((c) => ({ ...c, at_ns: f.ns(c.at_ns), data: c.stream === "cut" || sample ? f.scrub(c.data) : f.text(c.data) }));
+/** What a run printed (on your input or a sample): faked as private text; the runner's own cut note scrubbed. */
+export function maskChunks(f: Faker, cs: Chunk[]): Chunk[] {
+  return cs.map((c) => ({ ...c, at_ns: f.ns(c.at_ns), data: c.stream === "cut" ? f.scrub(c.data) : f.text(c.data) }));
 }
 
 export function maskTeam(f: Faker, t: TeamView): TeamView {
@@ -546,45 +698,51 @@ export function maskResult(f: Faker, r: CommandResult): CommandResult {
   return { ...r, stdout: f.output(r.stdout), stderr: f.output(r.stderr), args: r.args.map((a) => f.scrub(a)) };
 }
 
-const BLOCKED: Record<string, string> = { submit: "submit", commit: "commit" };
+const BLOCKED: Record<string, string> = { submit: "submit", commit: "commit", story: "print the story (the story tab shows it faked)" };
+const SAMPLE_SENDS: Record<string, string> = { add: "add a sample", confirm: "confirm a sample", reject: "drop a sample's answer" };
 
-/** A command line that would send a shown (faked) value back: why it is refused in public mode; null: it may run. */
+/**
+ * A command line refused in public mode, and why (null: it may run): one
+ * that would send a shown (faked) value back (submit, commit, changing a
+ * sample), or one that prints the story or a sample as written.
+ */
 export function blockedLine(line: string): string | null {
-  const w = line.trim().replace(/^aoc\s+/, "").split(/\s+/)[0] ?? "";
+  const ws = line.trim().replace(/^aoc\s+/, "").split(/\s+/);
+  const w = ws[0] ?? "";
+  if (w === "samples") {
+    const sub = ws.slice(1).find((x) => !x.startsWith("-")) ?? "";
+    return OFF_TO(SAMPLE_SENDS[sub] ?? "show the samples here (the story and inputs tabs show them faked)");
+  }
   return w in BLOCKED ? OFF_TO(BLOCKED[w]) : null;
 }
 
 /**
  * The Api in public mode: every answer faked on the way in, and every call
- * that would send a shown value back refused (submit, commit, naming an
- * input, saving settings, a benchmark for chosen members, the preview of a
- * typed answer).
+ * that would send a shown value back refused (submit, commit, adding,
+ * confirming or dropping a sample, naming an input, saving settings, a
+ * benchmark for chosen members, the preview of a typed answer).
  */
 export function publicApi(api: Api, f: Faker): Api {
   const o = Object.create(api) as Api;
   const refuse = (what: string) => Promise.reject(new Error(OFF_TO(what)));
-  const samples = new Set<string>(); // ids of the story's samples, and of runs on them: their text is the story's
   o.state = () => api.state().then((s) => maskState(f, s));
   o.yearOverview = () => api.yearOverview().then((v) => maskOverview(f, v));
-  o.day = (d) => api.day(d).then((v) => {
-    for (const e of v.inputs) if (e.kind === "sample") samples.add(e.id);
-    for (const r of v.runs) if (r.input_kind === "sample") samples.add(r.id);
-    return maskDay(f, v);
-  });
+  o.day = (d) => api.day(d).then((v) => maskDay(f, v));
   o.preview = () => refuse("check a typed answer");
   o.commitPlan = (d, x) => api.commitPlan(d, x).then((p) => maskCommitPlan(f, p));
   o.catchUpPlan = (x) => api.catchUpPlan(x).then((p) => maskCommitPlan(f, p));
   o.runFiles = (d, id) => api.runFiles(d, id).then((l) => ({ ...l, dir: f.path(l.dir) }));
   // Text files faked; data files (draw frames, points) are parsed first and faked or covered where they are shown.
-  o.runFile = (d, id, name) => api.runFile(d, id, name).then((t) => (/\.(jsonl|ndjson)$/i.test(name) ? t : samples.has(id) ? f.scrub(t) : f.text(t)));
-  o.runOutput = (d, id) => api.runOutput(d, id).then((c) => maskChunks(f, c, samples.has(id)));
+  o.runFile = (d, id, name) => api.runFile(d, id, name).then((t) => (/\.(jsonl|ndjson)$/i.test(name) ? t : f.text(t)));
+  o.runOutput = (d, id) => api.runOutput(d, id).then((c) => maskChunks(f, c));
   o.command = (line, h) => {
     const why = blockedLine(line);
     return why ? Promise.reject(new Error(why)) : api.command(line, h);
   };
   o.input = (d, id, from, n, stats) => api.input(d, id, from, n, stats).then((x) => maskInput(f, x));
-  o.inputRaw = (d, id) => api.inputRaw(d, id).then((t) => (samples.has(id) ? t : f.text(t)));
+  o.inputRaw = (d, id) => api.inputRaw(d, id).then((t) => f.text(t));
   o.inputNames = () => refuse("name an input");
+  o.addSample = () => refuse("add a sample");
   o.team = () => api.team().then((t) => maskTeam(f, t));
   o.teamSync = () => api.teamSync().then((t) => maskTeam(f, t));
   o.bench = () => api.bench().then((b) => maskBench(f, b));
