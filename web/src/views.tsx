@@ -15,6 +15,8 @@ import { StoryText, type StorySamples } from "./storyview";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
+import { OFF_TO } from "./publicmode";
+import { usePublic } from "./publicview";
 
 /** The gateway's rate limiting, refreshed while shown. */
 export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> } }) {
@@ -474,6 +476,7 @@ export function SubmitCard(props: {
   const warnings = cur && !cur.refusal ? cur.warnings ?? [] : [];
   const hints = cur && !cur.refusal ? cur.hints ?? [] : [];
   const btn = submitButton(props.pvKey, props.preview, props.acked);
+  const pub = !!usePublic();
   return (
     <section className="card">
       <div className="title"><span>-- submit part {part.part} --</span><kbd>s</kbd></div>
@@ -482,8 +485,9 @@ export function SubmitCard(props: {
         : props.answer.trim() !== "" && part.default_answer !== undefined && props.answer !== part.default_answer ? " (as typed)" : ""}</label>
       <form className="field" onSubmit={(e) => { e.preventDefault(); props.onSubmit(); }}>
         <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} autoFocus={props.autoFocus} />
-        <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={props.busy || props.answer.trim() === ""}>{btn.label}</button>
+        <button className={btn.ack && !pub ? "primary warn-btn" : "primary"} disabled={props.busy || props.answer.trim() === "" || pub} title={pub ? OFF_TO("submit") : undefined}>{pub ? "submit" : btn.label}</button>
       </form>
+      {pub && <div className="warn">{OFF_TO("submit")}: the answer shown is a fake</div>}
       {warnings.length > 0 && (
         <ul className="submit-warnings" role="status" aria-label="warnings">
           {warnings.map((w) => <li key={w.code} className="warn">⚠ {w.text}</li>)}

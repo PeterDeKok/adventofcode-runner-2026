@@ -7,7 +7,8 @@ export type DashAction =
   | { kind: "goto"; year?: number; day?: number; part?: number }
   | { kind: "view"; tab: "mine" | "team" | "settings" }
   | { kind: "solution"; name: string }
-  | { kind: "overview" } | { kind: "keys" } | { kind: "unlock" };
+  | { kind: "overview" } | { kind: "keys" } | { kind: "unlock" }
+  | { kind: "public"; on?: boolean }; // public mode (13); no on: switch it
 
 export interface DashCtx {
   years: YearRef[]; // the years the dashboard knows, with their day counts
@@ -25,6 +26,7 @@ export const dashCommands: Completion[] = [
   { text: "overview ", help: "dashboard: show or hide the year overview" },
   { text: "keys ", help: "dashboard: the keyboard shortcuts" },
   { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)" },
+  { text: "public ", help: "dashboard: public mode on or off: fakes for answers, input, timings, names (for screenshots; this browser)" },
 ];
 
 const words = (line: string) => line.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -84,6 +86,10 @@ export function parseDash(line: string, ctx: DashCtx): DashAction | { error: str
     case "overview": return rest.length ? null : { kind: "overview" };
     case "keys": return rest.length ? null : { kind: "keys" };
     case "unlock": return rest.length ? null : { kind: "unlock" };
+    case "public":
+      if (rest.length === 0) return { kind: "public" };
+      if (rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) return { kind: "public", on: rest[0] === "on" };
+      return { error: "public on or public off" };
   }
   return null;
 }
@@ -122,6 +128,7 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   }
   if (ws[0] === "view" && ws.length === 1) for (const t of ["mine", "team", "settings"]) offer(t);
   if (ws[0] === "solution" && ws.length === 1) for (const s of ctx.solutions) offer(s);
+  if (ws[0] === "public" && ws.length === 1) { offer("on", "fakes for private data"); offer("off", "everything as it is"); }
   return out;
 }
 

@@ -9,6 +9,8 @@ import {
   pickerOrder, rareLine, sampleFact, sectionsLine, shapeLine, thousands,
 } from "./inputsmodel";
 import { editAction, editHint } from "./sampleedit";
+import { OFF_TO } from "./publicmode";
+import { usePublic } from "./publicview";
 
 /** Lines per stretch of the snapshot ([more] loads the next). */
 const STRETCH = 50;
@@ -236,6 +238,7 @@ export function InputDrawer(props: {
 /** Label and owner, editable inline (answers.toml). */
 function Names(props: { entry: InputEntry; save: (label: string, owner: string) => Promise<string | null> }) {
   const { entry } = props;
+  const pub = !!usePublic(); // the names shown are fakes: editing them would save a fake
   const [ed, setEd] = useState<{ label: string; owner: string; saving: boolean; err: string | null } | null>(null);
   const save = async () => {
     if (!ed || ed.saving) return;
@@ -252,7 +255,8 @@ function Names(props: { entry: InputEntry; save: (label: string, owner: string) 
       <div className="line drawer-names">
         <span><span className="muted">label</span> {entry.label || <span className="muted">–</span>}</span>
         <span><span className="muted">owner</span> {entry.owner || <span className="muted">–</span>}</span>
-        <button className="link-btn" onClick={() => setEd({ label: entry.label ?? "", owner: entry.owner ?? "", saving: false, err: null })}>[edit]</button>
+        <button className="link-btn" disabled={pub} title={pub ? OFF_TO("name an input") : undefined}
+          onClick={() => setEd({ label: entry.label ?? "", owner: entry.owner ?? "", saving: false, err: null })}>[edit]</button>
       </div>
     );
   }

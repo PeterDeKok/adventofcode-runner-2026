@@ -8,6 +8,8 @@ import { PixelView } from "./pixelview";
 import { HeatView } from "./heatview";
 import { frameGrid } from "./textgrid";
 import { TextView } from "./textview";
+import { gridMasker } from "./publicmode";
+import { Covered, usePublic } from "./publicview";
 
 // Categorical order, validated for the dark surface (dataviz reference
 // palette, dark steps): identity follows the series, never its rank.
@@ -56,12 +58,13 @@ export function FileTab(props: { api: Api; day: number; id: string; name: string
     return () => { live = false; };
   }, [api, day, id, name, view, big]);
   const data = useMemo(() => (view === "data" && text !== null ? parseData(text) : null), [text, view]);
+  const pub = !!usePublic();
   if (err) return <div className="bad">{name}: {err}</div>;
   if (big) return <div className="muted">{name} is too big to draw here ({size(DRAW_MAX)} at most): [open ↗] or copy its path</div>;
-  if (view === "image") return list.base ? <img className="file-image" src={list.base + name} alt={name} /> : <div className="muted">no files origin to show it from</div>;
+  if (view === "image") return list.base ? <Covered on={pub} what="an image your run drew"><img className="file-image" src={list.base + name} alt={name} /></Covered> :<div className="muted">no files origin to show it from</div>;
   if (view === "page") {
     // The page's own origin already sandboxes it (CSP); the iframe adds the same.
-    return list.base ? <iframe className="page-frame" title={name} src={list.base + name} sandbox="allow-scripts" referrerPolicy="no-referrer" /> : <div className="muted">no files origin to show it from</div>;
+    return list.base ? <Covered on={pub} what="a page your run wrote"><iframe className="page-frame" title={name} src={list.base + name} sandbox="allow-scripts" referrerPolicy="no-referrer" /></Covered> :<div className="muted">no files origin to show it from</div>;
   }
   if (view === "none") return <div className="muted">no viewer for this kind of file here: [open ↗] opens it, or copy its path</div>;
   if (text === null) return <div className="muted">loading {name}…</div>;
@@ -69,7 +72,7 @@ export function FileTab(props: { api: Api; day: number; id: string; name: string
   if (!data) return <div className="muted">not a known shape: one JSON object per line, either {"{\"x\": 1, \"y\": 2, \"series\": \"name\"}"} or {"{\"frame\": [\"row\", …], \"label\": \"…\"}"}</div>;
   return (
     <div className="data-view">
-      {data.kind === "points" ? <PointsChart data={data} /> : <FramesPlayer data={data} name={name} />}
+      {data.kind === "points" ? <Covered on={pub} what="a chart of values from your input"><PointsChart data={data} /></Covered> : <FramesPlayer data={data} name={name} />}
       {data.skipped > 0 && <div className="muted">{data.skipped} line(s) skipped</div>}
     </div>
   );
@@ -184,7 +187,10 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
     return () => clearTimeout(t);
   }, [playing, i, fps, count]);
   const f = useMemo(() => model.frame(i), [model, i]);
-  const grid = useMemo(() => frameGrid(f), [f]);
+  // Public mode: the text faked cell by cell, colours kept (publicmode.ts gridMasker).
+  const pub = usePublic();
+  const mask = useMemo(() => (pub ? gridMasker(pub) : null), [pub]);
+  const grid = useMemo(() => (mask ? mask(frameGrid(f)) : frameGrid(f)), [f, mask]);
   const notes = useMemo(() => fileNotes(props.data), [props.data]);
   return (
     <div className="replay">
@@ -199,16 +205,16 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
           <button className={"link-btn" + (mode === "text" ? " on" : "")} onClick={() => setMode("text")} title="the frame as text">[text]</button>
           <button className={"link-btn" + (mode === "pixels" ? " on" : "")} onClick={() => setMode("pixels")} title="one cell per character, coloured">[pixels]</button>
         </>}
-        <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${f.label}` : ""}</span>
+        <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${pub ? pub.text(f.label) : f.label}` : ""}</span>
       </div>
       {notes.thinned && <div className="muted">{notes.thinned}</div>}
       {notes.open && <div className="warn">{notes.open}</div>}
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
       {data.heat ? (
-        <HeatView data={data} frame={f} content={content} />
+        <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} /></Covered>
       ) : mode === "pixels" ? (
-        <PixelView frame={f} index={index} content={content} />
+        <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} /></Covered>
       ) : (
         <TextView grid={grid} content={content} what="drawing" />
       )}

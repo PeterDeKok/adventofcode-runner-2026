@@ -38,6 +38,8 @@ export function Years(props: { years: YearRef[]; current: number; def: number; o
 export function Header(props: {
   state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void;
   overview: YearOverview | null; overviewOpen: boolean; onOverview: () => void;
+  /** Public mode is on (13): the header says so. */
+  pub?: boolean;
 }) {
   const { state } = props;
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
@@ -48,6 +50,7 @@ export function Header(props: {
         <span className="logo">aoc<span className="slash">/</span>runner</span>
         <span className="muted">{state.year}</span>
         {state.mode === "test" && <span className="badge-test" title="talking to a fake AoC server">TEST</span>}
+        {props.pub && <span className="badge-public" role="status" title="public mode: answers, input, timings, names and paths show as fakes (Settings, or public off in the command bar)">public</span>}
       </div>
       <nav className="nav" aria-label="Views">
         {(["mine", "team", "settings"] as const).map((t) => (

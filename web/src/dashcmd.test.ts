@@ -32,6 +32,13 @@ describe("parseDash", () => {
     expect(parseDash("solution fast", ctx)).toEqual({ kind: "solution", name: "fast" });
     expect(parseDash("overview", ctx)).toEqual({ kind: "overview" });
   });
+  it("reads public mode: on, off, or switch it", () => {
+    expect(parseDash("public on", ctx)).toEqual({ kind: "public", on: true });
+    expect(parseDash("public off", ctx)).toEqual({ kind: "public", on: false });
+    expect(parseDash("public", ctx)).toEqual({ kind: "public" });
+    expect(parseDash("public maybe", ctx)).toEqual({ error: "public on or public off" });
+    expect(completeDash("public ", ctx).map((c) => c.text)).toEqual(["public on ", "public off "]);
+  });
 });
 
 describe("completeDash", () => {

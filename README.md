@@ -294,7 +294,7 @@ In the dashboard, `[` / `]` change the year; a day without code shows
 The command bar (`:`) also takes dashboard commands, which never reach the
 CLI: `goto y2015d1p2` (or `goto 2015 1 2`, `goto 5`, `go to year 2015 day 1
 part 2`, `year 2015`, `day 5`, `part 2`), `view mine|team|settings`,
-`solution NAME`, `overview`, `keys`, `unlock`. Completion suggests what comes
+`solution NAME`, `overview`, `keys`, `unlock`, `public on|off`. Completion suggests what comes
 next (the verbose `go to …` step by step); ↑ walks the suggestions back to
 the first, then history. An empty bar lists every command, and `?` lists them all
 with what they do (click one to type it). `aoc …` and `dashboard …` narrow a line (and its
@@ -1059,6 +1059,26 @@ unlock, leaderboards at most every 15 minutes. A failed automatic fetch is
 retried with backoff (1 minute, doubling, up to 30). If adventofcode.com
 rejects the session cookie (it expired), automatic fetching stops for every
 day until `aoc cookie set`; `aoc status` and the dashboard say so.
+
+### Public mode: screenshots
+
+Public mode (Settings, or `public on` / `public off` in the command bar)
+shows the dashboard with fakes in place of private data, so it can be shown:
+your answers (also in the story's "Your puzzle answer was"), your input and
+everything drawn from it, what runs printed and wrote, run and benchmark
+times, solve times, people's names, and paths (a year's repo is
+`~/aoc/2026`). The story, its examples and the samples stay: they are the
+same for everyone. A fake keeps the shape (digits stay digits, letters keep
+their case, the length and punctuation stay), and the same value always
+gets the same fake, so equal answers stay equal; times are scaled by one
+factor per kind, picked per page load, so totals and medians agree. Drawings
+that cannot be faked (pixels, heat maps, charts, images and pages a run
+wrote) are covered, with the reason; text frames show faked, in colour.
+
+It is this browser's view only: the server, the recorded data and the CLI do
+not change, and the header says `public` while it is on. Whatever would send
+a shown value back is off meanwhile, and says so: submitting, committing,
+naming an input, saving settings, a benchmark for chosen members.
 
 ## Team
 

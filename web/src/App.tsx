@@ -31,6 +31,8 @@ import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
 import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
 import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
 import { confirmTarget, sampleKey } from "./storysamples";
+import { loadPublic, maskResult, newFaker, OFF_TO, publicApi, savePublic } from "./publicmode";
+import { PublicCtx } from "./publicview";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -101,7 +103,20 @@ function mark(key: string) {
 
 export function App(props: { token: string }) {
   const [year, setYear] = useState<number | null>(splitPath().year);
-  const api = useMemo(() => new Api(props.token, year ?? undefined), [props.token, year]);
+  // Public mode (13): kept per browser; while on, the Api fakes private data
+  // on the way in and refuses whatever would send a fake back (publicmode.ts).
+  // The fakes and timing factors are one set per page load.
+  const [pub, setPubState] = useState(() => { try { return loadPublic(localStorage); } catch { return false; } });
+  const [faker] = useState(() => newFaker());
+  const fk = pub ? faker : null;
+  const setPub = useCallback((on: boolean) => {
+    setPubState(on);
+    try { savePublic(localStorage, on); } catch { /* this tab remembers */ }
+  }, []);
+  const api = useMemo(() => {
+    const a = new Api(props.token, year ?? undefined);
+    return pub ? publicApi(a, faker) : a;
+  }, [faker, props.token, pub, year]);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [day, setDay] = useState<number | null>(dayFromPath());
@@ -577,8 +592,14 @@ export function App(props: { token: string }) {
       case "overview": toggleOverview(); setCmd(null); return res(true, "overview");
       case "keys": setHelp(true); setCmd(null); return res(true, "keys");
       case "unlock": void api.daemonUnlock().then(loadState, loadState); return res(true, "unlocking: approve the request in your SSH agent");
+      case "public": {
+        const on = a.on ?? !pub;
+        setPub(on);
+        setCmd(null);
+        return res(true, on ? "public mode on: private data shows as fakes" : "public mode off");
+      }
     }
-  }, [api, dashCtx, goTo, loadState, pickDay, pickYear, toggleOverview]);
+  }, [api, dashCtx, goTo, loadState, pickDay, pickYear, pub, setPub, toggleOverview]);
 
   // The confirm dialog: for a running command's question, and for the
   // dashboard's own destructive buttons ([drop]).
@@ -676,6 +697,7 @@ export function App(props: { token: string }) {
   // today's submit with its confirmation.
   const submit = useCallback(async () => {
     if (!view || !answer.trim()) return;
+    if (pub) { setToast({ ok: false, more: false, text: `${OFF_TO("submit")}: the answer shown is a fake` }); return; }
     let pv = answerPreview;
     if (!pv) {
       try {
@@ -692,7 +714,7 @@ export function App(props: { token: string }) {
     setSubmitOpen(false);
     scrolledSinceSubmit.current = false;
     void runCommand(submitLine(view.day, curPart, answer, answerFrom, pv));
-  }, [acked, answer, answerFrom, answerPreview, api, curPart, partView, pvKey, runCommand, view]);
+  }, [acked, answer, answerFrom, answerPreview, api, curPart, partView, pub, pvKey, runCommand, view]);
 
   // w: the day's watcher on (this part and solution) or off.
   const toggleWatch = useCallback(async (samplesOnly?: boolean) => {
@@ -920,7 +942,7 @@ export function App(props: { token: string }) {
   const checklistShown = !!view && showChecklist(view, now);
   // The daemon's watcher fetches only the default (current) event.
   const autoHere = state.auto_fetch && state.year === state.default_year;
-  const stripModel = view && view.day === day ? solveStrip({
+  const stripRaw = view && view.day === day ? solveStrip({
     view, part: curPart, answer, preview: answerPreview, pvKey, acked, now, busy: busy || !!running, p2Pending,
     fetching: checklistShown && !view.locked ? fetchProgress(view, now) : null,
     nextDay: nextDay === view.day ? null : nextDay,
@@ -928,6 +950,10 @@ export function App(props: { token: string }) {
     problems: strip && strip.problems.length > 0 ? { count: strip.problems.length, amber: strip.amber } : undefined,
     early: state.early_code ? earlyBanner(state.early_code, state.year, now) : undefined,
   }) : null;
+  // Public mode: the strip's answer is a fake, so its submit is off, and says why.
+  const stripModel = stripRaw && pub && stripRaw.button.kind === "submit" && !stripRaw.button.disabled
+    ? { ...stripRaw, button: { ...stripRaw.button, label: "[Submit]", short: undefined, ack: false, disabled: true, why: `${OFF_TO("submit")}: the answer shown is a fake` } }
+    : stripRaw;
   const cSample = view ? confirmTarget(storyOrder, view.samples) : null;
   const stripAction = (a: StripAction) => {
     switch (a) {
@@ -942,13 +968,17 @@ export function App(props: { token: string }) {
         break;
     }
   };
+  // Public mode: free text from commands and errors scrubbed as shown, so
+  // answers learnt since (the reload after a run) are caught too.
+  const shownText = (s: string) => (fk ? fk.scrub(s) : s);
   return (
+    <PublicCtx.Provider value={fk}>
     <div className="app">
       <div className="wrap">
-        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
+        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} pub={pub} />
         {strip && tab !== "mine" && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
-        {error && <div className="bad">{error}</div>}
+        {error && <div className="bad">{shownText(error)}</div>}
         {state.early_code && tab === "team" && (
           <div className="banner warn early-banner" role="status">
             {earlyBanner(state.early_code, state.year, now)} · <button className="link-btn" onClick={() => void skipCode(state.early_code!.day, state.early_code!.year)}>[skip]</button> <kbd>{SKIP_KEY}</kbd>
@@ -962,7 +992,7 @@ export function App(props: { token: string }) {
             }}
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
-        {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
+        {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} onPublic={setPub} />}
         {/* 36: calendar, then the year overview view or the day view */}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={(d) => { pickDay(d); closeOverview(); }} />}
         {tab === "mine" && ovOpen && (overview && overview.year === state.year
@@ -1046,12 +1076,12 @@ export function App(props: { token: string }) {
           </>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+          <CommandBar api={api} initial={cmd} last={fk && last ? maskResult(fk, last) : last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
         )}
       </div>
       {toast && (
         <div className={`toast ${toast.ok ? "ok" : "bad"}`} role="status" aria-live="polite">
-          <span>{toast.ok ? "✓" : "✗"} {toast.text}</span>
+          <span>{toast.ok ? "✓" : "✗"} {shownText(toast.text)}</span>
           {toast.more && <span className="muted"> · <kbd>:</kbd> full output</span>}
           <button className="link-btn" aria-label="dismiss" onClick={() => setToast(null)}>[x]</button>
         </div>
@@ -1085,7 +1115,7 @@ export function App(props: { token: string }) {
         <div className="backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
           <div className="modal">
             <div id="confirm-title" className="muted">-- confirm --</div>
-            <p style={{ color: "var(--bright)" }}>{confirm.prompt}</p>
+            <p style={{ color: "var(--bright)" }}>{shownText(confirm.prompt)}</p>
             {staleSubmit.current && <p className="warn" style={{ fontSize: 13 }}>This answer is from run #{partView?.from_run}: the code changed since, and the current code has not produced it.</p>}
             {confirm.prompt.startsWith("Submit") && <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>}
             <div className="actions">
@@ -1117,5 +1147,6 @@ export function App(props: { token: string }) {
         </div>
       )}
     </div>
+    </PublicCtx.Provider>
   );
 }

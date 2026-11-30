@@ -60,6 +60,13 @@ kbd {
   padding: 8px 12px; min-height: 40px; display: flex; gap: 10px; align-items: center;
 }
 .badge-test { color: var(--amber); border: 1px solid var(--amber); padding: 0 6px; font-size: 12px; }
+/* 13: public mode: the header's marker, and the cover over a drawing that cannot be faked */
+.badge-public { color: var(--green-hi); border: 1px solid var(--green); padding: 0 6px; font-size: 12px; }
+.public-covered { position: relative; min-height: 120px; }
+.public-cover {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 12px; text-align: center;
+  background: repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--raised) 12px 24px); color: var(--muted); border: 1px dashed var(--line-2);
+}
 
 /* calendar */
 .calendar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }

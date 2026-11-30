@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, CommitPlan, DayView } from "./api";
 import type { ReactNode } from "react";
+import { OFF_TO } from "./publicmode";
+import { usePublic } from "./publicview";
 import { choiceNote, commitAckKey, commitButton, commitLine, commitStep, emptyChoice, filesNote, noteLabel, statusLetter, subject, suggestion, toggle, typeForKey, wantsLib, type CommitChoice } from "./commitflow";
 
 /**
@@ -38,10 +40,11 @@ export function CommitDialog(props: {
     return () => clearTimeout(t);
   }, [api, choice, part, solution, view.day, benchKey]);
 
+  const pub = !!usePublic();
   const step = commitStep(plan, acked, benching);
   const btn = commitButton(plan, acked, benching);
   const press = useCallback(async () => {
-    if (!plan || busy) return;
+    if (!plan || busy || pub) return;
     if (step === "ack") { setAcked(commitAckKey(plan)); return; }
     if (step !== "commit") return;
     setBusy(true);
@@ -50,8 +53,8 @@ export function CommitDialog(props: {
     if (res && res.code === 0) { props.onClose(); return; }
     const lines = (res?.stderr || res?.stdout || "the commit failed").trim().split("\n");
     setError(lines[lines.length - 1].replace(/^aoc commit: /, ""));
-  }, [busy, choice, plan, props, step]);
-  const bench = useCallback(() => { if (plan?.no_benchmark && !benching) props.onBench(view.day, plan.part); }, [benching, plan, props, view.day]);
+  }, [busy, choice, plan, props, pub, step]);
+  const bench =useCallback(() => { if (plan?.no_benchmark && !benching) props.onBench(view.day, plan.part); }, [benching, plan, props, view.day]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -114,9 +117,9 @@ export function CommitDialog(props: {
         )}
         <div className="actions">
           <button className="ghost-btn" onClick={props.onClose}>[esc] cancel</button>
-          <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={busy || step === "blocked"} onClick={() => void press()}>{btn.label} <kbd>enter</kbd></button>
+          <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={busy || step === "blocked" || pub} title={pub ? OFF_TO("commit") : undefined} onClick={() => void press()}>{btn.label} <kbd>enter</kbd></button>
         </div>
-        <div className="hint">nothing is pushed · your git config applies (signing, hooks)</div>
+        <div className="hint">{pub ? <span className="warn">{OFF_TO("commit")}: the plan shows fakes · </span> : null}nothing is pushed · your git config applies (signing, hooks)</div>
       </div>
     </div>
   );
@@ -190,10 +193,11 @@ export function CatchUpDialog(props: {
     return () => clearTimeout(t);
   }, [api, choice]);
 
+  const pub = !!usePublic();
   const step = commitStep(plan, acked, false);
   const btn = commitButton(plan, acked, false);
   const press = useCallback(async () => {
-    if (!plan || busy) return;
+    if (!plan || busy || pub) return;
     if (step === "ack") { setAcked(commitAckKey(plan)); return; }
     if (step !== "commit") return;
     setBusy(true);
@@ -202,7 +206,7 @@ export function CatchUpDialog(props: {
     if (res && res.code === 0) { props.onClose(); return; }
     const lines = (res?.stderr || res?.stdout || "the commit failed").trim().split("\n");
     setError(lines[lines.length - 1].replace(/^aoc commit: /, ""));
-  }, [busy, choice, plan, props, step]);
+  }, [busy, choice, plan, props, pub, step]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -243,9 +247,9 @@ export function CatchUpDialog(props: {
         )}
         <div className="actions">
           <button className="ghost-btn" onClick={props.onClose}>[esc] cancel</button>
-          <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={busy || step === "blocked"} onClick={() => void press()}>{btn.label} <kbd>enter</kbd></button>
+          <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={busy || step === "blocked" || pub} title={pub ? OFF_TO("commit") : undefined} onClick={() => void press()}>{btn.label} <kbd>enter</kbd></button>
         </div>
-        <div className="hint">nothing is pushed · your git config applies (signing, hooks)</div>
+        <div className="hint">{pub ? <span className="warn">{OFF_TO("commit")}: the plan shows fakes · </span> : null}nothing is pushed · your git config applies (signing, hooks)</div>
       </div>
     </div>
   );

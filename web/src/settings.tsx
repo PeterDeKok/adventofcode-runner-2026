@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, Setting, SettingsPage, SettingsResult } from "./api";
 import { changes, move, rows, shown } from "./settingsmodel";
 import { GatewayCard } from "./views";
+import { PublicCard, usePublic } from "./publicview";
 
 const cliOnlyWhy = "changes which code runs or where your credentials go, so only `aoc setup` in a terminal changes it";
 
@@ -10,8 +11,9 @@ const cliOnlyWhy = "changes which code runs or where your credentials go, so onl
  * j/k move, enter changes, s saves, c checks the cookie. Saving restarts
  * the daemon in place (the cookie is handed over, no new agent approval).
  */
-export function Settings(props: { api: Api; onSaved: () => void }) {
+export function Settings(props: { api: Api; onSaved: () => void; onPublic: (on: boolean) => void }) {
   const { api } = props;
+  const pub = usePublic();
   const [page, setPage] = useState<SettingsPage | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState(1);
@@ -171,7 +173,7 @@ export function Settings(props: { api: Api; onSaved: () => void }) {
             );
           })}
         </div>
-        {note && <div className={note.ok ? "note" : "bad"} role="status">{note.ok ? "✓ " : "✗ "}{note.text}</div>}
+        {note && <div className={note.ok ? "note" : "bad"} role="status">{note.ok ? "✓ " : "✗ "}{pub ? pub.scrub(note.text) : note.text}</div>}
         {results && results.length > 0 && (
           <ul className="settings-results">
             {results.map((r, i) => (
@@ -190,13 +192,14 @@ export function Settings(props: { api: Api; onSaved: () => void }) {
             {cur.cliOnly && <p className="hint">Only <code>aoc setup</code> changes this: it {cliOnlyWhy.replace(/, so .*/, "")}.</p>}
           </div>
         )}
+        <PublicCard on={!!pub} onPublic={props.onPublic} />
         <GatewayCard api={api} />
         <div className="card plain">
           <div className="title"><span>keys</span></div>
           <div className="keygrid">
             <kbd>j / k</kbd><span>move</span>
             <kbd>enter</kbd><span>change</span>
-            <kbd>s</kbd><span>save {saving ? "(saving…)" : ""}</span>
+            <kbd>s</kbd><span>save {saving ? "(saving…)" : ""}{pub ? <span className="muted">(off: turn off public mode to save settings)</span> : null}</span>
             <kbd>u</kbd><span>undo unsaved changes</span>
             <kbd>c</kbd><span>check the cookie</span>
             <kbd>v</kbd><span>next view</span>
