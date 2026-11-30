@@ -30,6 +30,7 @@ import { iTarget } from "./inputsmodel";
 import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
 import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
 import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
+import { confirmTarget, sampleKey } from "./storysamples";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -136,6 +137,23 @@ export function App(props: { token: string }) {
   // The day view's tab (daytabs.ts); the one ? came from, to go back to.
   const [dayTab, setDayTabState] = useState<DayTab>("story");
   const keysFrom = useRef<DayTab>("story");
+  // The story's samples in story order (c confirms the first unconfirmed),
+  // and the story's [edit] / [use as sample] requests for the inputs tab.
+  const [storyOrder, setStoryOrder] = useState<string[]>([]);
+  const [editReq, setEditReq] = useState<{ id: string; part: number; n: number } | null>(null);
+  const [prefill, setPrefill] = useState<{ input: string; answer: string; part: number; n: number } | null>(null);
+  // Part 2's story arrived while out of sight (topic 7): the strip links to it.
+  const [p2Pending, setP2Pending] = useState(false);
+  // Whether you scrolled (wheel, touch, a scroll key) since the last submit.
+  const scrolledSinceSubmit = useRef(true);
+  useEffect(() => {
+    const on = () => { scrolledSinceSubmit.current = true; };
+    const key = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", " ", "ArrowUp", "ArrowDown"].includes(e.key)) on(); };
+    window.addEventListener("wheel", on, { passive: true });
+    window.addEventListener("touchmove", on, { passive: true });
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("wheel", on); window.removeEventListener("touchmove", on); window.removeEventListener("keydown", key); };
+  }, []);
   // Each tab's page scroll, so coming back finds it where it was.
   const tabScroll = useRef<Partial<Record<DayTab, number>>>({});
   const setDayTab = useCallback((t: DayTab) => {
@@ -312,6 +330,7 @@ export function App(props: { token: string }) {
     setPart(null);
     setCommitting(false);
     setSubmitOpen(false);
+    setP2Pending(false);
   }, [day, loadDay]);
 
   useEffect(() => {
@@ -471,6 +490,30 @@ export function App(props: { token: string }) {
     if (afterUnlock(dayTab, lastLock.current, cur) !== dayTab) setDayTab("story");
     lastLock.current = cur;
   }, [view?.day, view?.locked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Part 2's story arrives (part 1 accepted): on the story tab, not
+  // scrolled since the submit, it scrolls into view; otherwise nothing
+  // moves and the strip offers "part 2 story ↓".
+  const lastParts = useRef<{ day: number; n: number } | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const prev = lastParts.current, n = view.articles.length;
+    if (prev && prev.day === view.day && prev.n === 1 && n >= 2) {
+      if (tab === "mine" && dayTab === "story" && !scrolledSinceSubmit.current) {
+        requestAnimationFrame(() => document.getElementById("part-2")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      } else setP2Pending(true);
+    }
+    lastParts.current = { day: view.day, n };
+  }, [view?.day, view?.articles.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Once part 2's heading is on screen in the story tab, the link has done its work.
+  useEffect(() => {
+    if (!p2Pending || dayTab !== "story" || tab !== "mine") return;
+    const el = document.getElementById("part-2");
+    if (!el) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setP2Pending(false); });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [p2Pending, dayTab, tab]);
 
   // A toast when a watch run's result changes (fail→pass, another answer).
   const lastWatch = useRef<{ day: number; last?: NonNullable<DayView["watch"]>["last"] } | null>(null);
@@ -647,6 +690,7 @@ export function App(props: { token: string }) {
     }
     staleSubmit.current = !!partView?.stale && answer === partView.default_answer;
     setSubmitOpen(false);
+    scrolledSinceSubmit.current = false;
     void runCommand(submitLine(view.day, curPart, answer, answerFrom, pv));
   }, [acked, answer, answerFrom, answerPreview, api, curPart, partView, pvKey, runCommand, view]);
 
@@ -829,13 +873,9 @@ export function App(props: { token: string }) {
         case "commit": if (canCommit(view)) setCommitting(true); break;
         case "confirm": {
           if (!confirmVisible(dayTab)) break; // only where the samples are in sight
-          const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
-          if (s) {
-            void runCommand(sampleConfirmLine(d, s));
-          } else {
-            const other = view?.samples.some((x) => x.part !== curPart && x.provenance === "suggested");
-            setToast({ ok: false, more: false, text: `no suggested sample left for part ${curPart}${other ? ` (part ${curPart === 1 ? 2 : 1} has one: p switches part)` : ""}` });
-          }
+          const s = confirmTarget(storyOrder, view?.samples ?? []);
+          if (s) void runCommand(sampleConfirmLine(d, s));
+          else setToast({ ok: false, more: false, text: "no unconfirmed sample left" });
           break;
         }
         case "select": {
@@ -867,7 +907,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, storyOrder, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -881,20 +921,25 @@ export function App(props: { token: string }) {
   // The daemon's watcher fetches only the default (current) event.
   const autoHere = state.auto_fetch && state.year === state.default_year;
   const stripModel = view && view.day === day ? solveStrip({
-    view, part: curPart, answer, preview: answerPreview, pvKey, acked, now, busy: busy || !!running,
+    view, part: curPart, answer, preview: answerPreview, pvKey, acked, now, busy: busy || !!running, p2Pending,
     fetching: checklistShown && !view.locked ? fetchProgress(view, now) : null,
     nextDay: nextDay === view.day ? null : nextDay,
     upcoming: strip?.line && up && !onUpDay ? { day: up.day, at: Date.parse(up.at) } : null,
     problems: strip && strip.problems.length > 0 ? { count: strip.problems.length, amber: strip.amber } : undefined,
     early: state.early_code ? earlyBanner(state.early_code, state.year, now) : undefined,
   }) : null;
+  const cSample = view ? confirmTarget(storyOrder, view.samples) : null;
   const stripAction = (a: StripAction) => {
     switch (a) {
       case "edit": setSubmitOpen(true); break;
       case "gonext": goNext(); break;
       case "upcoming": goUpcoming(); break;
       case "skip": if (state.early_code) void skipCode(state.early_code.day, state.early_code.year); break;
-      case "p2story": break;
+      case "p2story":
+        setDayTab("story");
+        setP2Pending(false);
+        setTimeout(() => document.getElementById("part-2")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+        break;
     }
   };
   return (
@@ -948,7 +993,14 @@ export function App(props: { token: string }) {
                   {view.auto_fetch?.state === "input" && view.articles.length > 0 && (
                     <p className="warn" role="status">{fetchProgress(view, now)}</p>
                   )}
-                  <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
+                  <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} samples={{
+                    samples: view.samples, runs: view.runs, codeHash: view.code_hash,
+                    cKey: cSample ? sampleKey(cSample) : null,
+                    onConfirm: (s) => void runCommand(sampleConfirmLine(view.day, s)),
+                    onEdit: (s) => { setDayTab("inputs"); setDrawer(s.id); setEditReq({ id: s.id, part: s.part, n: Date.now() }); },
+                    onUse: (input, answer) => { setDayTab("inputs"); setPrefill({ input, answer, part: curPart, n: Date.now() }); },
+                    onOrder: setStoryOrder,
+                  }} />
                   {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
                 </>
               )}
@@ -959,9 +1011,9 @@ export function App(props: { token: string }) {
                   try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
                   catch (e) { return String(e instanceof Error ? e.message : e); }
                 }}
-                onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} />
+                onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} cTarget={cSample} prefill={prefill} />
               {drawer !== null ? (
-                <InputDrawer inline api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
+                <InputDrawer inline edit={editReq && editReq.id === drawer ? editReq : null} api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
                   onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
                   onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
                   onEdit={async (s, answer) => {

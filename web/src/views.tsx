@@ -11,6 +11,7 @@ import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
 import { commitRow } from "./commitflow";
 import { benchRowStale } from "./solvestrip";
+import { StoryText, type StorySamples } from "./storyview";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
@@ -101,7 +102,7 @@ export function Locked(props: { view: DayView; now: number; ready: Ready; autoFe
 
 const markClass: Record<string, string> = { done: "ok", wait: "muted", failed: "bad", skipped: "warn", off: "muted" };
 
-export function Story(props: { view: DayView; auto: boolean; onFetch: () => void; onGo: (year: number, day: number) => void }) {
+export function Story(props: { view: DayView; auto: boolean; onFetch: () => void; onGo: (year: number, day: number) => void; samples: StorySamples }) {
   const { view } = props;
   if (view.articles.length === 0 && view.fetch) {
     const f = view.fetch;
@@ -122,21 +123,7 @@ export function Story(props: { view: DayView; auto: boolean; onFetch: () => void
       ? <p className="empty">The story for day {view.day} has not been fetched yet. It is fetched automatically while the daemon runs, or with <kbd>:</kbd> <code>fetch {view.day}</code>.</p>
       : <p className="empty">The story for day {view.day} of {view.year} is not stored here yet. <button className="link-btn" onClick={props.onFetch}>[fetch it]</button> (story and your input, one request each)</p>;
   }
-  // The HTML is the cached AoC page, sanitized server-side to a tag allowlist.
-  return (
-    <div className="story" onClick={(e) => {
-      // Links to other puzzles (data-aoc-day, set by the server) open here;
-      // ctrl/cmd/middle click still opens a new tab.
-      const a = (e.target as HTMLElement).closest("a[data-aoc-day]");
-      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-      const [y, d] = (a.getAttribute("data-aoc-day") ?? "").split("/").map(Number);
-      if (y && d) { e.preventDefault(); props.onGo(y, d); }
-    }}>
-      {view.articles.map((html, i) => (
-        <article key={i} dangerouslySetInnerHTML={{ __html: html }} />
-      ))}
-    </div>
-  );
+  return <StoryText articles={view.articles} onGo={props.onGo} ss={props.samples} />;
 }
 
 function verdictClass(v?: string): string {

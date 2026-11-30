@@ -24,14 +24,22 @@ export function InputsCard(props: {
   entries: InputEntry[]; samples: Sample[]; part: number; open: string | null;
   onOpen: (id: string) => void; onConfirm: (s: Sample) => void;
   onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
+  /** The sample c confirms (App: the first unconfirmed one in story order). */
+  cTarget?: Sample | null;
+  /** The story's [use as sample]: the add form opens filled in (n: a new request). */
+  prefill?: { input: string; answer: string; part: number; n: number } | null;
 }) {
-  // The suggestion c confirms: the selected part's first one (as in App).
-  const cTarget = props.samples.find((x) => x.part === props.part && x.provenance === "suggested");
+  const cTarget = props.cTarget;
   const [adding, setAdding] = useState(false);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
   const [addPart, setAddPart] = useState(props.part);
   const [err, setErr] = useState<string | null>(null);
+  const pf = props.prefill;
+  useEffect(() => {
+    if (!pf) return;
+    setAdding(true); setInput(pf.input); setAnswer(pf.answer); setAddPart(pf.part); setErr(null);
+  }, [pf?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = async () => {
     const e = await props.onAdd(addPart, input, answer);
     setErr(e);
@@ -58,7 +66,7 @@ export function InputsCard(props: {
           return (
             <span key={s.part} className={`fact${s.part === props.part ? "" : " other"}`}>
               <span className={f.tone}>[{f.tag}]</span> <span className="muted">{f.text}</span>
-              {s.provenance === "suggested" && <> <button className="link-btn" onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{s === cTarget && <> <kbd>c</kbd></>}</>}
+              {s.provenance === "suggested" && <> <button className="link-btn" onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{cTarget && s.id === cTarget.id && s.part === cTarget.part && <> <kbd>c</kbd></>}</>}
             </span>
           );
         })}
@@ -108,6 +116,8 @@ export function InputDrawer(props: {
   onNamed: () => void;
   /** In the inputs tab, in the page (else the overlay drawer). */
   inline?: boolean;
+  /** The story's [edit]: open this part's edit box (n: a new request). */
+  edit?: { part: number; n: number } | null;
 }) {
   const { api, day, id } = props;
   const entry = props.entries.find((e) => e.id === id);
@@ -173,7 +183,8 @@ export function InputDrawer(props: {
       {entry && entry.kind === "sample" && (
         <div className="list drawer-samples">
           {mine.length === 0 ? <div className="empty">no expected answers: this sample is not run</div>
-            : mine.map((s) => <SamplePart key={s.part} s={s} onConfirm={props.onConfirm} onEdit={props.onEdit} onDrop={props.onDrop} />)}
+            : mine.map((s) => <SamplePart key={s.part} s={s} onConfirm={props.onConfirm} onEdit={props.onEdit} onDrop={props.onDrop}
+              start={props.edit?.part === s.part ? props.edit.n : undefined} />)}
         </div>
       )}
       {err && <div className="bad">{err}</div>}
@@ -264,9 +275,14 @@ function Names(props: { entry: InputEntry; save: (label: string, owner: string) 
 function SamplePart(props: {
   s: Sample; onConfirm: (s: Sample) => void;
   onEdit: (s: Sample, answer: string) => Promise<string | null>; onDrop: (s: Sample) => void;
+  /** A request to open the edit box (the story's [edit]). */
+  start?: number;
 }) {
   const { s } = props;
   const [ed, setEd] = useState<{ value: string; err: string | null; saving: boolean } | null>(null);
+  useEffect(() => {
+    if (props.start !== undefined) setEd({ value: s.expected, err: null, saving: false });
+  }, [props.start]); // eslint-disable-line react-hooks/exhaustive-deps
   const f = sampleFact(s);
   const save = async () => {
     if (!ed || ed.saving) return;

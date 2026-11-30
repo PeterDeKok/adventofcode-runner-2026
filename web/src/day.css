@@ -98,3 +98,31 @@ table.runs.rt td, table.runs.rt th { white-space: nowrap; overflow: hidden; text
 .run-output .dtabs .acts { margin-left: auto; font-size: 13px; }
 .run-output .dtabs .acts .link-btn { color: var(--green); }
 .file-image { max-width: 100%; image-rendering: pixelated; border: 1px solid var(--line); background: var(--ground); }
+
+/* ---- samples in the story ---- */
+.story article { scroll-margin-top: calc(var(--strip-h, 42px) + 12px); }
+.story pre:has(+ .sample-slot) { margin-bottom: 0; }
+.sample-slot { margin: 0 0 12px; font-size: 13px; }
+.sample-badges { display: flex; flex-direction: column; gap: 0; }
+.sample-badge { border: 1px solid var(--line); border-top: none; padding: 4px 16px; background: var(--deep); color: var(--muted); }
+.sample-badge .head { color: var(--text); }
+.sample-badge.unconfirmed { border-left: 2px solid var(--amber); }
+.sample-badge.unconfirmed .head { color: var(--amber); }
+.sample-badge.pass { border-left: 2px solid var(--green); }
+.sample-badge.pass .head { color: var(--green); }
+.sample-badge.fail { border-left: 2px solid var(--red); }
+.sample-badge.fail .head, .sample-badge.fail .note { color: var(--red); }
+.sample-badge.stale, .sample-badge.idle { border-left: 2px solid var(--line-2); }
+.sample-badge.stale .head { color: var(--muted); }
+.sample-badge.hot { background: var(--raised); }
+/* The expected answer in the text, underlined in its badge's colour. */
+.story .sample-ans { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; text-decoration-color: var(--muted); }
+.story .sample-ans.unconfirmed { text-decoration-color: var(--amber); }
+.story .sample-ans.pass { text-decoration-color: var(--green); }
+.story .sample-ans.fail { text-decoration-color: var(--red); }
+.story .sample-ans.hot { background: var(--raised); outline: 1px solid var(--line-2); }
+/* [use as sample] on a block nobody took, while it is hovered. */
+.sample-use { height: 0; overflow: visible; text-align: right; visibility: hidden; position: relative; top: -26px; padding-right: 10px; }
+.story pre:hover + .sample-slot .sample-use, .sample-slot:hover .sample-use, .sample-use:focus-within { visibility: visible; }
+.story pre:has(+ .sample-slot .sample-use) { margin-bottom: 12px; }
+.sample-slot:has(.sample-use) { margin: 0; }
