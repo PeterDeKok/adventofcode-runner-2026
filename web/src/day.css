@@ -1,0 +1,40 @@
+/* The day view (handoff item 36): solve strip, day tabs, runs tab, stats. */
+
+/* ---- the solve strip ---- */
+.sstrip-wrap { position: sticky; top: 0; z-index: 5; }
+.sstrip {
+  display: flex; flex-wrap: wrap; align-items: center; min-height: 42px; box-sizing: border-box;
+  white-space: nowrap; background: var(--deep); border: 1px solid var(--line-2); padding: 0 4px 0 0; font-size: 14px;
+}
+.sstrip .seg { display: flex; align-items: baseline; gap: 8px; padding: 0 12px; min-width: 0; flex: none; line-height: 40px; }
+.sstrip .seg + .seg { border-left: 1px solid var(--line-2); }
+.sstrip .lbl { color: var(--muted); }
+.sstrip .day { color: var(--bright); }
+.sstrip .next { flex: 1 1 0; min-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+.sstrip .end { margin-left: auto; padding-right: 8px; align-items: center; }
+.sstrip .pchip { color: var(--muted); }
+.sstrip .pchip.on { color: var(--bright); text-decoration: underline; text-underline-offset: 3px; }
+.sstrip .ans { color: var(--bright); }
+.sstrip .ans-edit .link-btn { margin-left: 4px; }
+.sstrip .stale, .stale { color: var(--muted); opacity: .75; }
+.sstrip .sent-item + .sent-item::before { content: "·"; color: var(--dim); margin-right: 8px; }
+.sstrip .sent-list { display: inline-flex; gap: 8px; }
+.sstrip .marker { font-size: 12px; }
+.sstrip .primary { min-height: 30px; padding: 2px 12px; }
+.sstrip .dd { color: var(--amber); }
+.sstrip .s { display: none; }
+.sstrip-pop {
+  position: absolute; top: 100%; left: 160px; z-index: 6; background: var(--deep); border: 1px solid var(--line-2); padding: 8px 12px; font-size: 13px;
+  display: grid; grid-template-columns: auto auto auto; gap: 4px 16px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5);
+}
+.sstrip-pop.problems-pop { display: block; left: auto; right: 0; max-width: 640px; padding: 0; }
+.sstrip-pop.problems-pop .ready-strip { margin: 0; border: none; }
+.stale-mark { color: var(--muted); }
+@media (max-width: 1100px) {
+  .sstrip .l { display: none; }
+  .sstrip .s { display: inline; }
+  .sstrip .seg { padding: 0 9px; gap: 6px; }
+}
+
+/* the submit box the strip's ✎ opens */
+.submit-box .card { border: none; background: none; padding: 0; }

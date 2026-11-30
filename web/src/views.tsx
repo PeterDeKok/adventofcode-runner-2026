@@ -383,6 +383,8 @@ export function SubmitCard(props: {
   preview: Preview | null; pvKey: string; acked: string | null;
   /** Runs the answer's code again (determinism.ts runAgainLine); absent: not offered. */
   onRunAgain?: () => void;
+  /** Focus the answer box when shown (the strip's submit box). */
+  autoFocus?: boolean;
 }) {
   const { part } = props;
   const pv = part.preview;
@@ -409,7 +411,7 @@ export function SubmitCard(props: {
         ? <span className={part.stale ? "warn" : undefined}> (from {part.from_watch ? "watch run" : "run"} #{part.from_run} · {part.stale ? "code changed since" : "current code"})</span>
         : props.answer.trim() !== "" && part.default_answer !== undefined && props.answer !== part.default_answer ? " (as typed)" : ""}</label>
       <form className="field" onSubmit={(e) => { e.preventDefault(); props.onSubmit(); }}>
-        <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
+        <input id="answer" value={props.answer} onChange={(e) => props.onAnswer(e.target.value)} autoComplete="off" spellCheck={false} autoFocus={props.autoFocus} />
         <button className={btn.ack ? "primary warn-btn" : "primary"} disabled={props.busy || props.answer.trim() === ""}>{btn.label}</button>
       </form>
       {warnings.length > 0 && (

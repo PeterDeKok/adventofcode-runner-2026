@@ -18,7 +18,7 @@ import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitf
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
 import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
 import {
-  About, allKeys, Benchmarks, StartCode, fetchProgress, GatewayCard, DaySummary, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story, SubmitCard,
+  About, allKeys, Benchmarks, StartCode, fetchProgress, GatewayCard, DaySummary, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story,
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
@@ -27,6 +27,8 @@ import { Settings } from "./settings";
 import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
 import { InputDrawer, InputsCard } from "./inputs";
 import { iTarget } from "./inputsmodel";
+import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
+import { SolveStrip, SubmitBox } from "./dayview";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -128,6 +130,8 @@ export function App(props: { token: string }) {
   // The catch-up dialog (the year strip's button): aoc commit -all.
   const [catchingUp, setCatchingUp] = useState(false);
   const [answer, setAnswer] = useState("");
+  // The submit box (the strip's ✎): the answer, editable, with the submit card's details.
+  const [submitOpen, setSubmitOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
   const [tick, setTick] = useState(Date.now());
@@ -289,6 +293,7 @@ export function App(props: { token: string }) {
     setDrawer(null);
     setPart(null);
     setCommitting(false);
+    setSubmitOpen(false);
   }, [day, loadDay]);
 
   useEffect(() => {
@@ -609,6 +614,7 @@ export function App(props: { token: string }) {
       return;
     }
     staleSubmit.current = !!partView?.stale && answer === partView.default_answer;
+    setSubmitOpen(false);
     void runCommand(submitLine(view.day, curPart, answer, answerFrom, pv));
   }, [acked, answer, answerFrom, answerPreview, api, curPart, partView, pvKey, runCommand, view]);
 
@@ -664,6 +670,14 @@ export function App(props: { token: string }) {
     daemonGone: stateOK.failed || tick - stateOK.at > STALE_MS,
   });
   const goUpcoming = useCallback(() => { if (up) goTo(up.year, up.day); }, [goTo, up]);
+  // g n: the day with a part open (the newest, else the first); on another
+  // year, that year's (solvestrip.ts nextOpenDay).
+  const nextDay = state ? nextOpenDay(state.days) : null;
+  const goNext = useCallback(() => {
+    if (nextDay === null) { setToast({ ok: true, more: false, text: "every unlocked day is solved" }); return; }
+    setTab("mine");
+    pickDay(nextDay);
+  }, [nextDay, pickDay]);
   // A problem's fix: the same actions as elsewhere (unlock, n, the watch API).
   const fixProblem = useCallback(async (p: Problem) => {
     if (!up) return;
@@ -737,6 +751,7 @@ export function App(props: { token: string }) {
         return;
       }
       if (!action) return;
+      if (action.kind === "gonext") { e.preventDefault(); goNext(); return; }
       if (action.kind === "skipcode") {
         const t = skipTarget(state?.early_code, tab);
         if (t) { e.preventDefault(); void skipCode(t.day, t.year); }
@@ -798,7 +813,7 @@ export function App(props: { token: string }) {
         case "details": setSel(pick(view?.runs ?? [], runSel.index)); setDetails((x) => !x); break;
         case "help": setHelp((x) => !x); break;
         case "command": setCmd(""); break;
-        case "escape": if (drawer !== null && tab === "mine") { setDrawer(null); break; } setHelp(false); setDetails(false); setToast(null); break;
+        case "escape": if (submitOpen) { setSubmitOpen(false); break; } if (drawer !== null && tab === "mine") { setDrawer(null); break; } setHelp(false); setDetails(false); setToast(null); break;
         case "inputs": {
           const t = iTarget(view?.inputs ?? []);
           if (t) setDrawer(t.id);
@@ -810,7 +825,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -823,14 +838,31 @@ export function App(props: { token: string }) {
   const checklistShown = !!view && showChecklist(view, now);
   // The daemon's watcher fetches only the default (current) event.
   const autoHere = state.auto_fetch && state.year === state.default_year;
+  const stripModel = view && view.day === day ? solveStrip({
+    view, part: curPart, answer, preview: answerPreview, pvKey, acked, now, busy: busy || !!running,
+    fetching: checklistShown && !view.locked ? fetchProgress(view, now) : null,
+    nextDay: nextDay === view.day ? null : nextDay,
+    upcoming: strip?.line && up && !onUpDay ? { day: up.day, at: Date.parse(up.at) } : null,
+    problems: strip && strip.problems.length > 0 ? { count: strip.problems.length, amber: strip.amber } : undefined,
+    early: state.early_code ? earlyBanner(state.early_code, state.year, now) : undefined,
+  }) : null;
+  const stripAction = (a: StripAction) => {
+    switch (a) {
+      case "edit": setSubmitOpen(true); break;
+      case "gonext": goNext(); break;
+      case "upcoming": goUpcoming(); break;
+      case "skip": if (state.early_code) void skipCode(state.early_code.day, state.early_code.year); break;
+      case "p2story": break;
+    }
+  };
   return (
     <div className="app">
       <div className="wrap">
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
-        {strip && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
+        {strip && tab !== "mine" && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{error}</div>}
-        {state.early_code && tab !== "settings" && (
+        {state.early_code && tab === "team" && (
           <div className="banner warn early-banner" role="status">
             {earlyBanner(state.early_code, state.year, now)} · <button className="link-btn" onClick={() => void skipCode(state.early_code!.day, state.early_code!.year)}>[skip]</button> <kbd>{SKIP_KEY}</kbd>
           </div>
@@ -850,6 +882,13 @@ export function App(props: { token: string }) {
           ? <YearView v={overview} days={state.days} currentYear={state.default_year} next={state.next_unlock} now={now} day={day}
               onOpen={(d) => { pickDay(d); closeOverview(); }} onCatchUp={() => setCatchingUp(true)} />
           : <p className="muted">loading the year overview…</p>)}
+        {tab === "mine" && !ovOpen && view && stripModel && (
+          <SolveStrip m={stripModel} onPart={(p) => setPart(p)} onAction={stripAction} busy={busy || !!running} ready={strip} onFix={(p) => void fixProblem(p)}
+            onButton={() => {
+              const k = stripModel.button.kind;
+              if (k === "commit") { if (canCommit(view)) setCommitting(true); } else if (k === "next") goNext(); else void submit();
+            }} />
+        )}
         {tab === "mine" && !ovOpen && view && view.day === day && (
           <div className="columns">
             <main className="main">
@@ -889,8 +928,6 @@ export function App(props: { token: string }) {
               ) : (
                 <>
                   <DaySummary view={view} />
-                  {partView && <SubmitCard part={partView} answer={answer} onAnswer={setAnswer} onSubmit={() => void submit()} busy={busy} now={now} preview={answerPreview} pvKey={pvKey} acked={acked}
-                    onRunAgain={runAgain && !running ? () => void runCommand(runAgain) : undefined} />}
                 </>
               )}
               <Keys locked={view.locked} />
@@ -956,6 +993,11 @@ export function App(props: { token: string }) {
             </div>
           </div>
         </div>
+      )}
+      {submitOpen && tab === "mine" && view && view.day === day && partView && !partView.accepted && (
+        <SubmitBox part={partView} answer={answer} onAnswer={setAnswer} onSubmit={() => void submit()} onClose={() => setSubmitOpen(false)}
+          busy={busy} now={now} preview={answerPreview} pvKey={pvKey} acked={acked}
+          onRunAgain={runAgain && !running ? () => void runCommand(runAgain) : undefined} />
       )}
       {committing && tab === "mine" && view && view.day === day && (
         <CommitDialog api={api} view={view} part={curPart} solution={curSol} onClose={() => setCommitting(false)}

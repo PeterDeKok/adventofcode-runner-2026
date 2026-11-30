@@ -1,0 +1,162 @@
+// The day view's frame: the solve strip (solvestrip.ts has its logic) and
+// the submit box it opens.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Part, Preview, Problem } from "./api";
+import type { Strip } from "./readystrip";
+import type { Item, StripAction, StripModel, Tone } from "./solvestrip";
+import { ReadyStrip, SubmitCard } from "./views";
+import "./day.css";
+
+const toneClass: Record<Tone, string> = { ok: "ok", bad: "bad", warn: "warn", muted: "muted", ans: "ans", stale: "stale", gold: "gold", link: "", "": "" };
+
+/** A hotkey as shown after an item: "g n" is two keys. */
+export function Keys({ k }: { k: string }) {
+  return <>{k.split(" ").map((x, i) => <span key={i}>{i > 0 && " "}<kbd>{x}</kbd></span>)}</>;
+}
+
+/** Text that shortens at narrow widths (the strip never drops an item, it shortens it). */
+function Short({ text, short }: { text: string; short?: string }) {
+  if (!short || short === text) return <>{text}</>;
+  return <><span className="l">{text}</span><span className="s">{short}</span></>;
+}
+
+function ItemView({ it, onAction }: { it: Item; onAction: (a: StripAction) => void }) {
+  const body = <>{it.stale && <span className="stale-mark" title="from a run on older code">◷ </span>}<Short text={it.text} short={it.short} /></>;
+  if (it.action === "edit" && it.tone === "ans") {
+    return (
+      <span className="ans-edit">
+        <span className="ans" title={it.title}>{body}</span>
+        <button className="link-btn" title="edit the answer: the submit box" aria-label="edit the answer" onClick={() => onAction("edit")}>✎</button>
+      </span>
+    );
+  }
+  if (it.action) {
+    return (
+      <span className="nowrap">
+        <button className={`link-btn ${toneClass[it.tone ?? ""]}`} title={it.title} onClick={() => onAction(it.action!)}>{body}</button>
+        {it.key && <> <Keys k={it.key} /></>}
+      </span>
+    );
+  }
+  return <span className={toneClass[it.tone ?? ""] || undefined} title={it.title}>{body}{it.key && <> <Keys k={it.key} /></>}</span>;
+}
+
+/**
+ * The solve strip: one sticky line, `day 07 │ [p1 ★] [p2 ·] p │ sent … │
+ * next … │ [submit] s`. Lists that do not fit (wrong answers, problems)
+ * open over the page under it, so the strip keeps its height; at narrow
+ * widths items shorten and the button group wraps to its own line only if
+ * it has to.
+ */
+export function SolveStrip(props: {
+  m: StripModel;
+  onPart: (p: number) => void;
+  onAction: (a: StripAction) => void;
+  onButton: () => void;
+  /** The problems behind "⚠ n to fix ▾", with their fixes (readystrip.ts). */
+  ready?: Strip | null; busy: boolean; onFix: (p: Problem) => void;
+}) {
+  const { m } = props;
+  const [pop, setPop] = useState<"wrong" | "problems" | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  // The strip's height, for what sticks under it (the open run, the tabs).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty("--strip-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => { ro.disconnect(); document.documentElement.style.removeProperty("--strip-h"); };
+  }, []);
+  // A click elsewhere closes an open list.
+  useEffect(() => {
+    if (!pop) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) setPop(null); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [pop]);
+  const act = (a: StripAction) => {
+    if (a === "problems" || a === "wrong") { setPop((p) => (p === a ? null : a)); return; }
+    props.onAction(a);
+  };
+  const b = m.button;
+  const dd = <button className="link-btn dd" onClick={() => act("wrong")} aria-expanded={pop === "wrong"}>{m.wrong.length} wrong ▾</button>;
+  return (
+    <div className="sstrip-wrap">
+      <div className="sstrip" ref={ref} role="region" aria-label={`day ${m.day} solve strip`}>
+        <div className="seg"><span className="day"><Short text={m.day} short={m.dayShort} /></span></div>
+        <div className="seg parts">
+          {m.parts.map((p) => (
+            <button key={p.part} className={`link-btn pchip${p.on ? " on" : ""}`} onClick={() => props.onPart(p.part)}
+              title={p.accepted ? `part ${p.part} accepted: ${p.accepted}` : `part ${p.part}: not solved yet`}>
+              [p{p.part} {p.accepted ? <span className="gold">★</span> : <span className="dimstar">·</span>}]
+            </button>
+          ))}
+          <kbd>p</kbd>
+        </div>
+        <div className="seg sent">
+          <span className="lbl">{m.sentLabel}</span>
+          {m.wrong.length === 0
+            ? m.sent.map((it, i) => <ItemView key={i} it={it} onAction={act} />)
+            : m.fold ? dd : (
+              <>
+                <span className="l sent-list">
+                  {m.wrong.map((w, i) => <span key={i} className="sent-item"><span className="bad">{w.answer}</span> <span className="muted">{w.hint} {w.at}</span></span>)}
+                </span>
+                <span className="s">{dd}</span>
+              </>
+            )}
+          {m.marker && <span className="marker"><ItemView it={m.marker} onAction={act} /></span>}
+        </div>
+        <div className="seg next">
+          <span className="lbl">next</span>
+          {m.next.map((it, i) => <ItemView key={i} it={it} onAction={act} />)}
+        </div>
+        {m.extra.length > 0 && (
+          <div className="seg extra">{m.extra.map((it, i) => <ItemView key={i} it={it} onAction={act} />)}</div>
+        )}
+        <div className="seg end">
+          <button className={b.ack ? "primary warn-btn" : "primary"} disabled={b.disabled} title={b.why} onClick={props.onButton}>
+            <Short text={b.label} short={b.short} />
+          </button>
+          <Keys k={b.key} />
+        </div>
+      </div>
+      {pop === "wrong" && m.wrong.length > 0 && (
+        <div className="sstrip-pop wrong-pop" role="list" aria-label="wrong answers sent">
+          {m.wrong.map((w, i) => [
+            <span key={i + "a"} className="bad" role="listitem">{w.answer}</span>,
+            <span key={i + "h"} className="muted">{w.hint}</span>,
+            <span key={i + "t"} className="muted">{w.at}</span>,
+          ])}
+        </div>
+      )}
+      {pop === "problems" && props.ready && props.ready.problems.length > 0 && (
+        <div className="sstrip-pop problems-pop">
+          <ReadyStrip strip={{ ...props.ready, line: null }} busy={props.busy} onGo={() => undefined} onFix={props.onFix} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The submit box: the strip's answer, editable, with what the submit card
+ * said (where it came from, warnings, hints, cooldown, wrong answers,
+ * AoC's bounds). Opened by the answer's ✎; esc closes.
+ */
+export function SubmitBox(props: {
+  part: Part; answer: string; onAnswer: (a: string) => void; onSubmit: () => void; onClose: () => void;
+  busy: boolean; now: number; preview: Preview | null; pvKey: string; acked: string | null; onRunAgain?: () => void;
+}) {
+  return (
+    <div className="backdrop" role="dialog" aria-modal="true" aria-label="submit" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
+      <div className="modal submit-box" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); props.onClose(); } }}>
+        <SubmitCard part={props.part} answer={props.answer} onAnswer={props.onAnswer} onSubmit={props.onSubmit} busy={props.busy} now={props.now}
+          preview={props.preview} pvKey={props.pvKey} acked={props.acked} onRunAgain={props.onRunAgain} autoFocus />
+        <div className="actions"><button className="ghost-btn" onClick={props.onClose}>[esc] close</button></div>
+      </div>
+    </div>
+  );
+}
