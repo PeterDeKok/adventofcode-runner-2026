@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
 import { completeDash, dashCommands, scope, scopePrefixes, type DashCtx } from "./dashcmd";
-import { keepSel, sameItems } from "./cmdlist";
+import { keepSel, sameItems, scrollToShow } from "./cmdlist";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -22,6 +22,11 @@ function saveHistory(h: string[]) {
 /**
  * The `:` command bar. It sends exactly what was typed to the local service,
  * which parses it with the aoc CLI grammar; there is no shell.
+ *
+ * Like vim's command line it is an overlay fixed to the bottom of the window,
+ * over the status line, with its suggestions and output opening upwards.
+ * Opening and closing it never moves the page, and closing it gives the focus
+ * back to whatever had it before.
  */
 export function CommandBar(props: {
   api: Api; initial: string; onClose: () => void; onRun: (line: string) => Promise<CommandResult | null>;
@@ -37,11 +42,13 @@ export function CommandBar(props: {
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { input.current?.focus(); }, []);
-  // The bar sits at the bottom of the page: keep it, with its suggestions,
-  // on screen as the list changes.
-  const bar = useRef<HTMLElement>(null);
-  useEffect(() => { bar.current?.scrollIntoView({ block: "nearest" }); }, [items.length]);
+  useEffect(() => {
+    const before = document.activeElement;
+    input.current?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, []);
   // The dashboard re-renders every second and reloads its state now and then,
   // which refreshes this list. Only a new line, or moving the selection,
   // scrolls the list: a refresh leaves where the user scrolled it alone.
@@ -49,7 +56,9 @@ export function CommandBar(props: {
   const shownFor = useRef<string | null>(null);
   const [shown, setShown] = useState(0); // bumped when a new line's list is shown
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    const l = list.current;
+    const it = l?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (l && it) l.scrollTop = scrollToShow(it.offsetTop, it.offsetHeight, l.scrollTop, l.clientHeight);
   }, [sel, shown]);
   useEffect(() => {
     let live = true;
@@ -89,7 +98,7 @@ export function CommandBar(props: {
       if (res && res.code === 0) setLine("");
     } finally {
       setBusy(false);
-      input.current?.focus();
+      input.current?.focus({ preventScroll: true });
     }
   }
 
@@ -120,27 +129,7 @@ export function CommandBar(props: {
 
   const last = props.last;
   return (
-    <section aria-label="Command bar" className="cmdbar" ref={bar}>
-      <div className="input-row">
-        <label htmlFor="cmd">:</label>
-        <input id="cmd" ref={input} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey}
-          autoComplete="off" spellCheck={false} aria-autocomplete="list" disabled={busy} />
-        <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
-      </div>
-      {items.length > 0 && (
-        <div role="listbox" className="suggestions" ref={list}>
-          {items.map((c, i) => {
-            const dashOnly = c.help.startsWith("dashboard: ");
-            return (
-              <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
-                onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus(); }}>
-                <span className="t">{c.text}</span>
-                <span className="muted">{dashOnly && <span className="tag">dashboard</span>}{dashOnly ? c.help.slice(11) : c.help}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+    <section aria-label="Command bar" className="cmdbar">
       {(busy || (last && (last.stdout || last.stderr))) && (
         <pre className="output">
           {last && <span className="muted">:{last.args.join(" ")}{"\n"}</span>}
@@ -149,6 +138,26 @@ export function CommandBar(props: {
           {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</span>}
         </pre>
       )}
+      {items.length > 0 && (
+        <div role="listbox" className="suggestions" ref={list}>
+          {items.map((c, i) => {
+            const dashOnly = c.help.startsWith("dashboard: ");
+            return (
+              <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
+                onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus({ preventScroll: true }); }}>
+                <span className="t">{c.text}</span>
+                <span className="muted">{dashOnly && <span className="tag">dashboard</span>}{dashOnly ? c.help.slice(11) : c.help}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="input-row">
+        <label htmlFor="cmd">:</label>
+        <input id="cmd" ref={input} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey}
+          autoComplete="off" spellCheck={false} aria-autocomplete="list" disabled={busy} />
+        <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
+      </div>
       <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>
     </section>
   );
