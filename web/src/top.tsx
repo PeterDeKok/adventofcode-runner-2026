@@ -104,9 +104,10 @@ export function Calendar(props: { days: DayTile[]; current: number; now: number;
         const sub = tileSub(t, nextLocked, props.now);
         return (
           <button key={t.day} className={cls} onClick={() => props.onPick(t.day)} aria-current={t.day === props.current ? "page" : undefined}
-            title={t.locked ? undefined : `day ${t.day}: ${t.stars} of 2 stars`}>
+            title={t.locked ? undefined : `day ${t.day}: ${t.stars} of 2 stars${sub.why ? ` · ${sub.why}` : ""}`}>
             <div className="row"><span>{pad2(t.day)}</span><span>{right}</span></div>
-            <div className="sub">{sub || " "}</div>
+            {/* Always two lines, so every block's number sits at the same height. */}
+            <div className="sub">{sub.text || "\u00a0"}</div>
           </button>
         );
       })}

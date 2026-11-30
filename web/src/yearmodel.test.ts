@@ -29,15 +29,37 @@ describe("the calendar", () => {
 
   it("drops the status words but keeps times, countdowns and fetch reasons", () => {
     const now = Date.parse("2015-12-02T04:00:00Z");
-    expect(tileSub(tile(1, { stars: 1, best_wall_ns: 5.6 * MS }), 2, now)).toBe("5.6 ms");
-    expect(tileSub(tile(1, { stars: 1 }), 2, now)).toBe("");
-    expect(tileSub(tile(1, { stars: 0 }), 2, now)).toBe("");
-    expect(tileSub(tile(1, { stars: 2 }), 2, now)).toBe("solved");
-    expect(tileSub(tile(1, { stars: 0, input: false }), 2, now)).toBe("input not fetched");
-    expect(tileSub(tile(1, { stars: 0, story_parts: 0 }), 2, now)).toBe("not fetched");
-    expect(tileSub(tile(1, { stars: 0, fetch: { state: "fetching", at: "" } }), 2, now)).toBe("fetching…");
-    expect(tileSub(tile(2, { locked: true, stars: 0 }), 2, now)).toBe("01:00:00");
-    expect(tileSub(tile(3, { locked: true, stars: 0 }), 2, now)).toBe("Dec 3");
+    const sub = (t: DayTile, next = 2) => tileSub(t, next, now).text;
+    expect(sub(tile(1, { stars: 1, best_wall_ns: 5.6 * MS }))).toBe("5.6 ms");
+    expect(sub(tile(1, { stars: 1 }))).toBe("");
+    expect(sub(tile(1, { stars: 0 }))).toBe("");
+    expect(sub(tile(1, { stars: 2 }))).toBe("solved");
+    expect(sub(tile(2, { locked: true, stars: 0 }))).toBe("01:00:00");
+    expect(sub(tile(3, { locked: true, stars: 0 }))).toBe("Dec 3");
+  });
+
+  it("says why a day has nothing in one word, the reason in full for the tooltip", () => {
+    const now = Date.parse("2015-12-02T04:00:00Z");
+    expect(tileSub(tile(1, { stars: 0, input: false }), 2, now)).toEqual({ text: "no input", why: "input not fetched yet" });
+    expect(tileSub(tile(1, { stars: 0, story_parts: 0 }), 2, now)).toEqual({ text: "no story", why: "story and input not fetched yet" });
+    expect(tileSub(tile(1, { stars: 0, fetch: { state: "fetching", at: "" } }), 2, now)).toEqual({ text: "fetching", why: "fetching the story and input" });
+    expect(tileSub(tile(1, { stars: 0, fetch: { state: "failed", error: "502", at: "" } }), 2, now)).toEqual({ text: "failed", why: "fetch failed: 502" });
+    expect(tileSub(tile(1, { stars: 0, input: true }), 2, now).why).toBeUndefined();
+    const far = tileSub(tile(2, { locked: true, stars: 0 }), 2, now - (2 * 24 + 4) * 3600_000);
+    expect(far).toEqual({ text: "2d 05h", why: "unlocks in 2d 05:00:00" });
+  });
+
+  it("is never longer than 8 characters, so no block ellipsizes at 960 px", () => {
+    const now = Date.parse("2015-12-02T04:00:00Z");
+    const tiles = [
+      tile(1, { stars: 0, input: false }), tile(1, { stars: 0, story_parts: 0 }),
+      tile(1, { stars: 0, fetch: { state: "queued", at: "" } }), tile(1, { stars: 0, fetch: { state: "fetching", at: "" } }),
+      tile(1, { stars: 0, fetch: { state: "failed", at: "", error: "a long reason" } }),
+      tile(1, { stars: 2, best_wall_ns: 59.99 * 1000 * MS }), tile(1, { stars: 2, best_wall_ns: 59 * 60_000 * MS }),
+      tile(2, { locked: true, stars: 0 }), tile(25, { locked: true, stars: 0 }),
+    ];
+    for (const t of tiles) expect(tileSub(t, 2, now).text.length).toBeLessThanOrEqual(8);
+    expect(tileSub(tile(2, { locked: true, stars: 0 }), 2, now - 99 * 86400_000).text.length).toBeLessThanOrEqual(8);
   });
 });
 

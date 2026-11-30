@@ -463,6 +463,7 @@ table.runs.folds tr { cursor: pointer; }
   .ys-bar { width: 40px; margin-left: 6px; }
   .cal36 { gap: 4px; }
   .cal36 .tile { padding: 4px; }
+  .cal36 .tile .sub { font-size: 11px; } /* 8 characters ("23:59:59", "no input") in a 960 px row of 13 */
   .cal36 .tile.next .row span:last-child { font-size: 11px; } /* "08 locked" in a 960 px row of 12 */
 }
 .yearview { display: flex; flex-direction: column; gap: 18px; }

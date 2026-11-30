@@ -20,22 +20,35 @@ export function starFill(y: YearRef): number {
   return Math.min(1, Math.max(0, y.stars / (2 * y.days)));
 }
 
-/** A fetch state as a block label. */
+/** A fetch state as a block label, at most 8 characters to fit the block; fetchWhy has the full reason. */
 export function fetchLabel(f: FetchState): string {
-  return f.state === "queued" ? "queued" : f.state === "fetching" ? "fetching…" : "fetch failed";
+  return f.state === "queued" ? "queued" : f.state === "fetching" ? "fetching" : "failed";
+}
+
+/** A fetch state in full, for the block's tooltip. */
+export function fetchWhy(f: FetchState): string {
+  return f.state === "queued" ? "fetch queued" : f.state === "fetching" ? "fetching the story and input" : `fetch failed${f.error ? `: ${f.error}` : ""}`;
 }
 
 /**
  * A calendar block's second line. Status words ("part 1 open") are gone:
  * the stars say that. What is left is the best time, the unlock, and why
- * a day has nothing to show yet (its fetch).
+ * a day has nothing to show yet (its fetch). At most 8 characters, so it
+ * fits the block at every width (13 blocks in a 960 px row, styles.css);
+ * the reason in full is in why, for the tooltip.
  */
-export function tileSub(t: DayTile, nextLocked: number | undefined, now: number): string {
-  if (t.locked) return t.day === nextLocked ? countdown(Date.parse(t.unlock) - now) : `Dec ${t.day}`;
-  if (t.stars > 0) return t.best_wall_ns ? duration(t.best_wall_ns) : t.stars === 2 ? "solved" : "";
-  if (t.fetch) return fetchLabel(t.fetch);
-  if (t.story_parts === 0) return "not fetched";
-  return t.input ? "" : "input not fetched";
+export function tileSub(t: DayTile, nextLocked: number | undefined, now: number): { text: string; why?: string } {
+  if (t.locked) {
+    if (t.day !== nextLocked) return { text: `Dec ${t.day}` };
+    const left = Date.parse(t.unlock) - now;
+    // A day or more away: days and hours ("2d 05h"), the full countdown on hover.
+    if (left < 86400_000) return { text: countdown(left) };
+    return { text: `${Math.floor(left / 86400_000)}d ${pad2(Math.floor(left / 3600_000) % 24)}h`, why: `unlocks in ${countdown(left)}` };
+  }
+  if (t.stars > 0) return { text: t.best_wall_ns ? duration(t.best_wall_ns) : t.stars === 2 ? "solved" : "" };
+  if (t.fetch) return { text: fetchLabel(t.fetch), why: fetchWhy(t.fetch) };
+  if (t.story_parts === 0) return { text: "no story", why: "story and input not fetched yet" };
+  return t.input ? { text: "" } : { text: "no input", why: "input not fetched yet" };
 }
 
 /** Solve times the overview shows: from unlock in the current year, from your start in past ones. */
