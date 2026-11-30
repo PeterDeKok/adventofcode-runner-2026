@@ -452,7 +452,13 @@ table.runs.folds tr { cursor: pointer; }
 @media (max-width: 1100px) {
   .ys-long { display: none; }
   .ys-short { display: inline; }
-  .head-times { display: none; } /* 960 px (decided, top B): the year overview has them */
+  .head-times { gap: 0; } /* 960 px: labels drop (tooltip), "13.11 s · 13 ms" */
+  .header { column-gap: 12px; }
+  .header .nav { gap: 8px; }
+  .header .ghost-btn { padding: 6px 8px; gap: 6px; }
+  .head-year { gap: 6px; font-size: 13px; }
+  .header .brand { gap: 8px; }
+  .header-right { gap: 10px; }
   .ystrip { font-size: 13px; }
   .ystrip > span { padding: 0 6px; }
   .ys-bar { width: 40px; margin-left: 6px; }

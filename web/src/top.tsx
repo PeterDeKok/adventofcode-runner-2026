@@ -6,6 +6,9 @@ import type { DayTile, State, YearOverview, YearRef } from "./api";
 import { duration, pad2 } from "./format";
 import { calendarColumns, starFill, tileSub } from "./yearmodel";
 
+/** "13.11 s" -> "13.11s": the 960 px header's runtimes. */
+const compact = (d: string) => d.replace(" ", "");
+
 type Tab = "mine" | "team" | "settings";
 const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
 
@@ -57,8 +60,10 @@ export function Header(props: {
       <div className="head-year">
         <span className="stars" aria-label={`${state.stars} stars`}>★ {state.stars}/{ov?.stars_max ?? state.days.length * 2}</span>
         {ov?.all && (
-          <span className="head-times" title="the year's runtimes: total and median of every solved part (the year overview has them per day)">
-            <span>total <b>{duration(ov.all.total)}</b></span> <span>median <b>{duration(ov.all.median)}</b></span>
+          <span className="head-times" title="runtime: total · median of every solved part (the year overview has them per day)">
+            <span><span className="ys-long">total <b>{duration(ov.all.total)}</b></span><b className="ys-short">{compact(duration(ov.all.total))}</b></span>
+            <span className="ys-short">{"\u00a0·\u00a0"}</span>
+            <span><span className="ys-long">median <b>{duration(ov.all.median)}</b></span><b className="ys-short">{compact(duration(ov.all.median))}</b></span>
           </span>
         )}
         {props.tab === "mine" && (
