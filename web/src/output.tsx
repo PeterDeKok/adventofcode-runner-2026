@@ -1,5 +1,5 @@
 import { clampPos, defaultPace, frameAt, frameIndexes, paces, splitFrames, step, termSize } from "./replay";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { Chunk } from "./api";
 import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
 import { Term } from "./term";
@@ -7,7 +7,7 @@ import { screenGrid } from "./textgrid";
 import { TextView } from "./textview";
 import type { Start } from "./zoompan";
 import { cutNote, hiddenNote, tail } from "./outtail";
-import { runTab, type Tab } from "./runtab";
+import { shownTab, STREAM_TABS, tabFile, type Tab } from "./runtab";
 
 /** A style as inline CSS (undefined: plain). */
 export function css(s: Style): CSSProperties | undefined {
@@ -34,98 +34,108 @@ export function AnsiText(props: { text: string; className?: string }) {
 
 const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /warn/.test(l) ? "warn" : /debug|trace/.test(l) ? "muted" : "");
 
+/** A tab of the run details beyond the output's: one per AOC_OUT file. */
+export interface ExtraTab { tab: Tab; label: string; title?: string }
+
 /**
- * What a run printed: everything, one stream, or the structured log lines;
- * with draw (the run's drawings: frames files and charts), a draw tab
- * first, open by default (runTab).
+ * A run's details tabs: what it printed (all of it, stdout, stderr), then
+ * one tab per file it wrote (extra, drawn by renderExtra), then the
+ * structured log lines and the replay when there is something for them.
+ * The tab is the caller's (it stays picked across runs: runtab.ts).
  */
-export function RunOutput(props: { id: string; load: (id: string) => Promise<Chunk[]>; draw?: ReactNode }) {
+export function RunOutput(props: {
+  id: string; load: (id: string) => Promise<Chunk[]>; hasOutput: boolean;
+  tab: Tab; onTab: (t: Tab) => void;
+  extra: ExtraTab[]; renderExtra: (t: Tab) => ReactNode;
+  /** The right side of the tab row (copy path, open, close). */
+  acts?: (t: Tab) => ReactNode;
+}) {
   const [chunks, setChunks] = useState<Chunk[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const hasDraw = !!props.draw;
-  const [tab, setTabState] = useState<Tab>(() => runTab("all", hasDraw, false));
-  // The drawings load after the output: open on them when they arrive,
-  // unless a tab was picked meanwhile.
-  const picked = useRef(false);
-  const setTab = (t: Tab) => { picked.current = true; setTabState(t); };
-  useEffect(() => { setTabState((t) => runTab(t, hasDraw, picked.current)); }, [hasDraw]);
   const [level, setLevel] = useState("");
-  const { id, load } = props;
+  const { id, load, hasOutput } = props;
   useEffect(() => {
     let live = true;
     setChunks(null);
+    setErr(null);
+    if (!hasOutput) { setChunks([]); return; }
     load(id).then((c) => { if (live) setChunks(c); }, (e) => { if (live) setErr(String(e instanceof Error ? e.message : e)); });
     return () => { live = false; };
-  }, [id, load]);
+  }, [id, load, hasOutput]);
 
   const build = useMemo(() => (chunks ?? []).filter((c) => c.stream === "build").map((c) => c.data).join(""), [chunks]);
   const cut = useMemo(() => cutNote(chunks ?? []), [chunks]);
   // Each text view draws the end of its text (outtail.ts); the replay all of it.
   const texts = useMemo(() => {
-    const of = (s: Tab) => tail((chunks ?? []).filter((c) => (s === "all" ? c.stream === "err" || c.stream === "out" : c.stream === s)).map((c) => c.data).join(""));
-    return { all: of("all"), err: of("err"), out: of("out") };
+    const of = (s: "all" | "err" | "out") => tail((chunks ?? []).filter((c) => (s === "all" ? c.stream === "err" || c.stream === "out" : c.stream === s)).map((c) => c.data).join(""));
+    return { output: of("all"), stderr: of("err"), stdout: of("out") };
   }, [chunks]);
   const logs = useMemo(() => {
     const out: LogLine[] = [];
-    for (const l of texts.all.text.split("\n")) {
+    for (const l of texts.output.text.split("\n")) {
       const r = parseLogLine(l);
       if (r) out.push(r);
     }
     return out;
   }, [texts]);
   const levels = useMemo(() => [...new Set(logs.map((l) => l.level).filter(Boolean))], [logs]);
-
-  if (err) return <div className="bad">output: {err}</div>;
-  if (!chunks) return <div className="muted">loading output…</div>;
-  if (chunks.length === 0 && !props.draw) return <div className="muted">nothing was printed</div>;
-  const shown = tab === "all" || tab === "err" || tab === "out" ? texts[tab] : tab === "logs" ? texts.all : null;
+  const replay = (chunks ?? []).filter((c) => c.stream === "err" || c.stream === "out").length > 1;
+  const available = [...STREAM_TABS, ...props.extra.map((e) => e.tab), ...(logs.length ? ["logs"] : []), ...(replay ? ["replay"] : [])];
+  // While the output loads, a file tab the run has can already show.
+  const tab = chunks === null && props.extra.some((e) => e.tab === props.tab) ? props.tab : shownTab(props.tab, available);
+  const btn = (t: Tab, label: string, title?: string) => (
+    <button key={t} className={"link-btn" + (tab === t ? " on" : "")} title={title} onClick={() => props.onTab(t)}>{label}</button>
+  );
+  const shown = tab === "output" || tab === "stderr" || tab === "stdout" ? texts[tab] : null;
+  let body: ReactNode;
+  if (tabFile(tab) !== null) body = props.renderExtra(tab);
+  else if (err) body = <div className="bad">output: {err}</div>;
+  else if (!chunks) body = <div className="muted">loading output…</div>;
+  else if (!hasOutput) body = <div className="muted">what it printed was not recorded</div>;
+  else if (tab === "replay") body = <Replay chunks={chunks} />;
+  else if (tab === "logs") {
+    body = (
+      <div className="logs">
+        {levels.length > 1 && (
+          <div className="tabs">
+            <button className={"link-btn" + (level === "" ? " on" : "")} onClick={() => setLevel("")}>[all]</button>
+            {levels.map((l) => <button key={l} className={"link-btn" + (level === l ? " on" : "")} onClick={() => setLevel(l)}>[{l}]</button>)}
+          </div>
+        )}
+        <table className="log-table">
+          <tbody>
+            {logs.filter((l) => !level || l.level === level).map((l, i) => (
+              <tr key={i}>
+                {l.time !== undefined && <td className="muted">{l.time}</td>}
+                <td className={levelClass(l.level)}>{l.level || "–"}</td>
+                <td>{l.msg}</td>
+                <td className="fields">{l.fields.map(([k, v]) => <span key={k}><span className="muted">{k}=</span>{v} </span>)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  } else body = <pre className="snippet out-text"><AnsiText text={shown?.text || (chunks.length === 0 ? "(nothing was printed)" : "(empty)")} /></pre>;
+  const sep = <span className="sep" aria-hidden="true">·</span>;
   return (
     <div className="run-output">
-      <div className="tabs">
-        {props.draw && <button className={"link-btn" + (tab === "draw" ? " on" : "")} onClick={() => setTab("draw")}>[draw]</button>}
-        {(["all", "err", "out"] as Tab[]).map((t) => (
-          <button key={t} className={"link-btn" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>
-            [{t === "all" ? "output" : t === "err" ? "stderr" : "stdout"}]
-          </button>
-        ))}
-        {logs.length > 0 && <button className={"link-btn" + (tab === "logs" ? " on" : "")} onClick={() => setTab("logs")}>[logs: {logs.length}]</button>}
-        {chunks.filter((c) => c.stream === "err" || c.stream === "out").length > 1 && (
-          <button className={"link-btn" + (tab === "replay" ? " on" : "")} onClick={() => setTab("replay")}>[replay]</button>
-        )}
+      <div className="dtabs">
+        {btn("output", "output")}{sep}{btn("stdout", "stdout")}{sep}{btn("stderr", "stderr")}
+        {props.extra.length > 0 && <span className="sep bar" aria-hidden="true">│</span>}
+        {props.extra.map((e, i) => <span key={e.tab} className="dtab-file">{i > 0 && sep}{btn(e.tab, e.label, e.title)}</span>)}
+        {(logs.length > 0 || replay) && <span className="sep bar" aria-hidden="true">│</span>}
+        {logs.length > 0 && btn("logs", `logs ${logs.length}`)}
+        {logs.length > 0 && replay && sep}
+        {replay && btn("replay", "replay", "what it printed, played through a terminal")}
         {cut && <span className="warn">{cut}</span>}
+        {props.acts && <span className="acts">{props.acts(tab)}</span>}
       </div>
       {shown && shown.hidden > 0 && <div className="muted">{hiddenNote(shown.hidden)}</div>}
-      {build && (
+      {build && tabFile(tab) === null && (
         <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
       )}
-      {tab === "draw" && props.draw ? (
-        props.draw
-      ) : tab === "replay" ? (
-        <Replay chunks={chunks} />
-      ) : tab !== "logs" ? (
-        <pre className="snippet out-text"><AnsiText text={shown?.text || "(empty)"} /></pre>
-      ) : (
-        <div className="logs">
-          {levels.length > 1 && (
-            <div className="tabs">
-              <button className={"link-btn" + (level === "" ? " on" : "")} onClick={() => setLevel("")}>[all]</button>
-              {levels.map((l) => <button key={l} className={"link-btn" + (level === l ? " on" : "")} onClick={() => setLevel(l)}>[{l}]</button>)}
-            </div>
-          )}
-          <table className="log-table">
-            <tbody>
-              {logs.filter((l) => !level || l.level === level).map((l, i) => (
-                <tr key={i}>
-                  {l.time !== undefined && <td className="muted">{l.time}</td>}
-                  <td className={levelClass(l.level)}>{l.level || "–"}</td>
-                  <td>{l.msg}</td>
-                  <td className="fields">{l.fields.map(([k, v]) => <span key={k}><span className="muted">{k}=</span>{v} </span>)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {body}
     </div>
   );
 }

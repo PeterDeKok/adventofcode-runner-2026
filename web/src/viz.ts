@@ -340,37 +340,10 @@ export function styleRow(row: string, palette?: Palette): { text: string; style:
   return out;
 }
 
-/**
- * A drawing: a data file among a run's files, parsed: a frames file (a
- * player) or a points file (a chart).
- */
-export type Drawing = { name: string; data: Frames } | { name: string; data: Points };
-
-// Data files bigger than this are not loaded for the draw tab (the files
-// list can still draw them on request): a browser tab parses them whole.
+// Data files bigger than this are not loaded for their tab ([open ↗] still
+// opens them): a browser tab parses them whole.
 // lib/draw keeps a frames file under 32 MiB (thinning), plus its end line.
 export const DRAW_MAX = 33 << 20;
-
-/** The run's data files worth loading for the draw tab, in name order. */
-export function drawCandidates(files: { name: string; size: number }[]): string[] {
-  return files.filter((f) => /\.(jsonl|ndjson)$/i.test(f.name) && f.size <= DRAW_MAX).map((f) => f.name).sort();
-}
-
-/**
- * Of the loaded data files, the ones to draw: the frames files first (one
- * player each), then the points files (one chart each), each group in the
- * order given. Files in neither shape, or with nothing in them, are left out.
- */
-export function drawings(texts: { name: string; text: string }[]): Drawing[] {
-  const frames: Drawing[] = [];
-  const charts: Drawing[] = [];
-  for (const t of texts) {
-    const d = parseData(t.text);
-    if (d?.kind === "frames" && d.frames.length > 0) frames.push({ name: t.name, data: d });
-    else if (d?.kind === "points" && d.series.some((s) => s.points.length > 0)) charts.push({ name: t.name, data: d });
-  }
-  return [...frames, ...charts];
-}
 
 /** A series' points sorted by x, with the bounds of x and y (loops: no spread, so no stack limit on big files). */
 export function sortedSeries(points: [number, number][]): { pts: [number, number][]; x0: number; x1: number; y0: number; y1: number } {

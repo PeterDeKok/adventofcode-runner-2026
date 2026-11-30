@@ -1,7 +1,7 @@
 // The run list and the watcher on the day view, kept pure so they can be
 // tested: the pinned recent input runs, paging, and the watcher's status and
 // toasts in words.
-import type { Run, WatchBaseline, WatchResult, WatchStatus } from "./api";
+import type { WatchBaseline, WatchResult, WatchStatus } from "./api";
 import { duration } from "./format";
 
 /** ✓ for a run that answered (correct or not yet known), ✗ otherwise. */
@@ -74,18 +74,6 @@ export function watchToast(prev: WatchResult | undefined, next: WatchResult): { 
 export function nextAnswer(current: string, prevDefault: string, newDefault: string): string {
   return current === "" || current === prevDefault ? newDefault : current;
 }
-
-/**
- * The newest runs on your input (any trigger), pinned above the run list:
- * with watch runs and samples in one paged list, the result that matters
- * would otherwise scroll away.
- */
-export function recentInputs(runs: Run[], n = RECENT_INPUTS): Run[] {
-  return runs.filter((r) => r.input_kind === "input").slice(0, n);
-}
-
-/** How many recent input runs are pinned. */
-export const RECENT_INPUTS = 3;
 
 /** Runs per page of the run list. */
 export const RUNS_PAGE = 20;

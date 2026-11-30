@@ -13,7 +13,7 @@ import { pack, parseRgb } from "./pixels";
 import { resolve } from "./pixelview";
 import { FONT, inkOf, overviewRgba, plainStyle, runsOf, SQUARE_TEXT, TEXT, type TextGrid } from "./textgrid";
 import { extent, fitScale, visibleCells, type Cells, type Size, type View } from "./viewport";
-import { useViewport, ZoomBar, type Start } from "./zoompan";
+import { drawHeight, useViewport, ZoomBar, type Start } from "./zoompan";
 import type { Style } from "./ansi";
 
 const FAMILY = `"Source Code Pro", ui-monospace, monospace`;
@@ -253,7 +253,7 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
   const canvas = useRef<HTMLCanvasElement>(null);
   const ov = useRef<Overview | null>(null);
   const fontGen = useFontGen();
-  const maxH = Math.max(200, window.innerHeight * 0.8);
+  const maxH = drawHeight();
   const [squash, setSquash] = useState(false);
   const g = squash ? SQUARE_TEXT : TEXT;
   const vp = useViewport(content, g, props.start);

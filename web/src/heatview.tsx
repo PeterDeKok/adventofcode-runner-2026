@@ -11,7 +11,7 @@ import { contrast } from "./pixels";
 import { scaleLabel, scratchImage } from "./pixelview";
 import { visibleCells, type Size, type View } from "./viewport";
 import type { Frames } from "./viz";
-import { useViewport, ZoomBar } from "./zoompan";
+import { drawHeight, useViewport, ZoomBar } from "./zoompan";
 
 // Once per file: the stats survive the view being closed and opened again.
 const scanned = new WeakMap<Frames, RunStats>();
@@ -168,7 +168,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size }) {
     const what = v === undefined ? "no cell" : exactValue(v, enc) + (v === 0 && zero === "clear" ? " (clear)" : Number.isFinite(v) ? "" : " (not drawn)");
     tip = `row ${hover.r} · col ${hover.c}: ${what}`;
   }
-  const height = vp.box.w > 0 ? Math.round(Math.min(window.innerHeight * 0.7, Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
+  const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   const scanning = !fixed && !perFrame && !scan.stats;
   return (
     <div className="pixel-view">

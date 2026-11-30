@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { Api, BenchVersion, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
-import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
+import { RUNS_PAGE, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
-import { DrawPanel, RunFiles, useDrawings } from "./files";
+import { FileTab, useRunFiles } from "./files";
+import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
 import { bytes, clock, countdown, cpu, duration, pad2, printedLine, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
@@ -147,23 +148,55 @@ function verdictClass(v?: string): string {
   return "muted";
 }
 
-/** The runs table's columns for one run (the main list and the watch section). */
-function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; onClick: () => void; rowRef?: Ref<HTMLTableRowElement> }) {
+/**
+ * Whether the window is wide enough for every run column: below about
+ * 1100 px cpu, peak mem and instr leave the list (they stay in the
+ * details), the one hiding the owner approved.
+ */
+function useWide(): boolean {
+  const q = "(min-width: 1100px)";
+  const [wide, setWide] = useState(() => typeof matchMedia === "undefined" || matchMedia(q).matches);
+  useEffect(() => {
+    if (typeof matchMedia === "undefined") return;
+    const m = matchMedia(q);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+/** The run tables' columns, fixed widths so the tables above and under an open run line up. */
+function RunCols(props: { solutions?: boolean; wide: boolean }) {
+  return (
+    <colgroup>
+      <col style={{ width: "13ch" }} /><col style={{ width: "9ch" }} />{props.solutions && <col style={{ width: "12ch" }} />}
+      <col style={{ width: "14ch" }} /><col style={{ width: "7ch" }} /><col style={{ width: "14ch" }} /><col />
+      <col style={{ width: "12ch" }} />
+      {props.wide && <><col style={{ width: "12ch" }} /><col style={{ width: "12ch" }} /><col style={{ width: "11ch" }} /></>}
+    </colgroup>
+  );
+}
+
+/** The runs table's columns for one run. */
+function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolean; onClick: () => void; rowRef?: Ref<HTMLTableRowElement> }) {
   const { r } = props;
   return (
     <tr ref={props.rowRef} data-run={props.rowRef ? r.id : undefined} className={props.sel ? "selected" : undefined} onClick={props.onClick}>
       <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{r.printed?.cut_at_ns !== undefined && <span className="vmark cut" title={r.output_note}>cut</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
       <td>{clock(r.at)}</td>
       {props.solutions && <td>{r.solution ?? "main"}</td>}
-      <td>{r.label}</td>
+      <td title={r.label}>{r.label}</td>
       <td>{r.part}</td>
       <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
-      <td className="answer">{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
+      <td className="answer" title={r.answer}>{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
         {r.differs && <span className="differs-mark" title={`${differsLabel(r)}\nruns (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one`}>≠</span>}</td>
       <td className="num">{duration(r.metrics.wall_ns)}</td>
-      <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
-      <td className="num">{bytes(r.metrics.peak_rss)}</td>
-      <td className="num muted">{r.metrics.instructions ?? "–"}</td>
+      {props.wide && <>
+        <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
+        <td className="num">{bytes(r.metrics.peak_rss)}</td>
+        <td className="num muted">{r.metrics.instructions ?? "–"}</td>
+      </>}
     </tr>
   );
 }
@@ -175,17 +208,62 @@ function ModeSwitch(props: { mode?: ModeChoice; onMode?: () => void }) {
 }
 
 /**
- * A run's output and drawings: the output's tabs, with a draw tab first
- * when the run wrote frames files or charts (frames players, then charts),
- * open by default.
+ * An open run's details, under its row: the facts, then its tabs (output,
+ * stdout, stderr, one per file it wrote, logs, replay). The tab is the run
+ * list's, so j / k keep it on the next run that has it.
  */
-function RunViews(props: { r: Run; api?: Api; day?: number; loadOutput?: (id: string) => Promise<Chunk[]> }) {
+function RunDetails(props: {
+  r: Run; api?: Api; day?: number; loadOutput?: (id: string) => Promise<Chunk[]>;
+  tab: RunTab; onTab: (t: RunTab) => void; onClose: () => void;
+}) {
   const { r } = props;
-  const found = useDrawings(props.api, props.day, r.id, r.files ?? 0);
-  const draw = found ? <DrawPanel drawings={found} /> : undefined;
-  if (r.output && props.loadOutput) return <RunOutput id={r.id} load={props.loadOutput} draw={draw} />;
-  if (!draw) return null;
-  return <div className="run-output"><div className="tabs"><span className="link-btn on">[draw]</span></div>{draw}</div>;
+  const { list, err } = useRunFiles(props.api, props.day, r.id, r.files ?? 0);
+  const [copied, setCopied] = useState<string | null>(null);
+  const extra = list ? fileLabels(list.files.map((f) => f.name)).map((f) => ({
+    tab: fileTab(f.name), label: f.label, title: `${f.name} · ${list.files.find((x) => x.name === f.name)?.size ?? 0} bytes`,
+  })) : [];
+  const copy = (text: string) => {
+    navigator.clipboard?.writeText(text).then(() => { setCopied(text); setTimeout(() => setCopied(null), 1500); }, () => { /* nothing to say */ });
+  };
+  const facts = [
+    r.reason && `reason: ${r.reason}`,
+    r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
+    `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
+    `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}`,
+    `cpu: ${cpu(r.metrics.user_ns, r.metrics.sys_ns)} · peak mem: ${bytes(r.metrics.peak_rss)} · instr: ${r.metrics.instructions ?? "–"}`,
+    r.output_note,
+    r.printed && !r.output_note && `printed: ${printedLine(r.printed)}`,
+    (r.files ?? 0) > 0 && `files: ${r.files}${list ? ` (${fileLabels(list.files.map((f) => f.name)).map((f) => f.label).join(", ")})` : ""}${r.files_note ? ` · ${r.files_note}` : r.files_cut ? " · some were dropped: over 1000 files or 64 MiB, or links" : ""}`,
+    r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
+    r.code && `code: ${r.code}`,
+    r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
+    r.differs && differsLabel(r),
+    `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
+    `input: ${r.input.slice(0, 16)}…`,
+  ].filter(Boolean).join("\n");
+  return (
+    <div className="body">
+      <div className="facts">{facts}</div>
+      {err && <div className="bad">files: {err}</div>}
+      {props.loadOutput && (
+        <RunOutput id={r.id} load={props.loadOutput} hasOutput={!!r.output} tab={props.tab} onTab={props.onTab} extra={extra}
+          renderExtra={(t) => {
+            const name = tabFile(t);
+            return name && list && props.api && props.day ? <FileTab api={props.api} day={props.day} id={r.id} name={name} list={list} /> : null;
+          }}
+          acts={(t) => {
+            const name = tabFile(t);
+            return (
+              <>
+                {name && list?.dir && <><button className="link-btn" onClick={() => copy(`${list.dir}/${name}`)} title={`${list.dir}/${name}`}>[{copied === `${list.dir}/${name}` ? "copied" : "copy path"}]</button>{" · "}</>}
+                {name && list?.base && <><a className="link-btn" href={list.base + name} target="_blank" rel="noopener noreferrer">[open ↗]</a> <span className="muted">{name}</span>{" · "}</>}
+                <button className="link-btn" onClick={props.onClose}>[esc] close</button>
+              </>
+            );
+          }} />
+      )}
+    </div>
+  );
 }
 
 /** The day's watcher (re-run on save): its toggle and status, by the runs header. */
@@ -228,6 +306,35 @@ function useKeepOnScreen(id: string | null) {
   return ref;
 }
 
+/** Publishes an element's height as a CSS variable (what sticks above a drawing: drawHeight). */
+function useHeightVar(name: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty(name, `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => { ro.disconnect(); document.documentElement.style.removeProperty(name); };
+  }, [name]);
+  return ref;
+}
+
+/** The open run: its row pinned under the strip while its details are in view, then the details. */
+function OpenRun(props: { children: ReactNode; row: ReactNode; cols: ReactNode; hint: string | null }) {
+  const pin = useHeightVar("--pin-h");
+  return (
+    <div className="openrun">
+      <div className="pin" ref={pin}>
+        <table className="runs rt">{props.cols}<tbody>{props.row}</tbody></table>
+        {props.hint && <div className="newline">{props.hint} · <kbd>K</kbd> jumps to it, <kbd>k</kbd> steps up</div>}
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
 export function Runs(props: {
   runs: Run[]; selected: string | null; open: boolean; onSelect: (id: string) => void; solutions?: boolean;
   loadOutput?: (id: string) => Promise<Chunk[]>;
@@ -235,50 +342,35 @@ export function Runs(props: {
   watch?: WatchStatus; part?: number; solution?: string; onWatch?: () => void; onSamplesOnly?: () => void;
   mode?: ModeChoice; onMode?: () => void; // the run mode switch
   limit?: number; onMore?: () => void; // a page at a time: the newest `limit` runs
+  onClose?: () => void; // closes the open run's details
 }) {
   // selected: the selected run's id, and open whether its details are (runsel.ts).
   const openRow = useKeepOnScreen(props.open ? props.selected : null);
-  const cols = props.solutions ? 11 : 10;
-  // Every run, newest first, a page at a time; the newest input runs are
-  // pinned above so their result never scrolls away among samples and
-  // watch runs.
+  const wide = useWide();
+  // The details tab, kept across runs (j / k) and while other tabs are shown.
+  const [tab, setTab] = useState<RunTab>("output");
+  // Every run, newest first, a page at a time.
   const main = props.runs;
   const limit = props.limit ?? RUNS_PAGE;
   const shown = main.slice(0, limit);
   const more = main.length - shown.length;
-  const pinned = recentInputs(main);
   const disagree = differsSummary(main);
-  const details = (r: Run) => (
-    <tr key={r.id + "-d"} className="details">
-      <td colSpan={cols}>
-        {[
-          r.reason && `reason: ${r.reason}`,
-          r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
-          `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
-          `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}`,
-          r.output_note,
-          r.printed && !r.output_note && `printed: ${printedLine(r.printed)}`,
-          r.files_note && `files: ${r.files_note}`,
-          r.commit && `commit: ${r.commit.slice(0, 12)}${r.dirty ? " (dirty)" : ""}`,
-          r.code && `code: ${r.code}`,
-          r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
-          r.differs && differsLabel(r),
-          `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
-          `input: ${r.input.slice(0, 16)}…`,
-        ].filter(Boolean).join("\n")}
-        <RunViews r={r} api={props.api} day={props.day} loadOutput={props.loadOutput} />
-        {(r.files ?? 0) > 0 && props.api && props.day && <RunFiles api={props.api} day={props.day} id={r.id} cut={r.files_cut} note={r.files_note} />}
-      </td>
-    </tr>
-  );
+  const cols = <RunCols solutions={props.solutions} wide={wide} />;
   const head = (
     <thead>
       <tr>
         <th>run</th><th>at</th>{props.solutions && <th>solution</th>}<th>input</th><th>part</th><th>verdict</th><th>answer</th>
-        <th className="num">wall</th><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th>
+        <th className="num">wall</th>{wide && <><th className="num">cpu</th><th className="num">peak mem</th><th className="num">instr</th></>}
       </tr>
     </thead>
   );
+  const row = (r: Run, ref?: Ref<HTMLTableRowElement>) => (
+    <RunRow key={r.id} r={r} sel={r.id === props.selected} solutions={props.solutions} wide={wide} onClick={() => props.onSelect(r.id)} rowRef={ref} />
+  );
+  const at = props.open ? shown.findIndex((r) => r.id === props.selected) : -1;
+  const above = at < 0 ? shown : shown.slice(0, at);
+  const below = at < 0 ? [] : shown.slice(at + 1);
+  const open = at < 0 ? null : shown[at];
   return (
     <section>
       <div className="sec-head runs-head">
@@ -291,38 +383,21 @@ export function Runs(props: {
       {disagree.map((d) => (
         <div key={d.differs} className="differs-line">⚠ same code, different answers on {d.label === "personal" ? "your input" : d.label}: {d.differs}</div>
       ))}
-      {pinned.length > 0 && main.length > pinned.length && (
-        <div className="table-wrap pinned">
-          <div className="muted pinned-head">latest on your input</div>
-          <table className="runs">
-            <tbody>
-              {pinned.map((r) => (
-                <RunRow key={"p-" + r.id} r={r} sel={false} solutions={props.solutions} onClick={() => props.onSelect(r.id)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
       {main.length === 0 ? <div className="empty">no runs yet: <kbd>r</kbd> runs the samples, then your input{props.onWatch && <>; <kbd>w</kbd> re-runs them on every save</>}</div> : (
-        <div className="table-wrap">
-          <table className="runs">
-            {head}
-            <tbody>
-              {shown.map((r) => {
-                const sel = r.id === props.selected;
-                return [
-                  <RunRow key={r.id} r={r} sel={sel} solutions={props.solutions} onClick={() => props.onSelect(r.id)} rowRef={sel && props.open ? openRow : undefined} />,
-                  sel && props.open && details(r),
-                ];
-              })}
-            </tbody>
-          </table>
+        <div className="runs-list">
+          <table className="runs rt">{cols}{head}<tbody>{above.map((r) => row(r))}</tbody></table>
+          {open && (
+            <OpenRun cols={cols} row={row(open, openRow)} hint={newerHint(main, open.id)}>
+              <RunDetails r={open} api={props.api} day={props.day} loadOutput={props.loadOutput} tab={tab} onTab={setTab} onClose={() => props.onClose?.()} />
+            </OpenRun>
+          )}
+          {below.length > 0 && <table className="runs rt">{cols}<tbody>{below.map((r) => row(r))}</tbody></table>}
           {more > 0 && (
             <button className="link-btn runs-more" onClick={props.onMore}>[older: {Math.min(more, RUNS_PAGE)} more of {more} ▸]</button>
           )}
         </div>
       )}
-      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details · instr: measured in VM runs only · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work) · cut: its output went past the recording cap</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details under the row · <kbd>K</kbd> the newest run · <kbd>esc</kbd> closes · instr: measured in VM runs only{wide ? "" : " (cpu, peak mem and instr are in the details at this width)"} · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work) · cut: its output went past the recording cap</div>
     </section>
   );
 }
@@ -506,7 +581,7 @@ export const allKeys: [string, string][] = [
   ["w", "watch: re-run on every save (samples, then your input) for this part and solution; again: off"], ["s", "submit (always asks); the strip's ✎ opens the submit box to edit the answer"], ["S", "next solution of the day (r and t run it)"],
   ["b", "benchmark this part and solution, from any tab (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
   ["B", "benchmark again even if this exact code was measured already (b reuses that result)"],
-  ["o", "year overview: stars, total and median runtime, box plots per part"],
+  ["o", "year overview: the year strip, per-day table and box plots (j/k move through the days, enter opens one, esc back)"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
   ["i", "the inputs tab on your input: shape, characters, first lines, parsing traps; [copy], label and owner; samples' edit and drop (esc closes the entry)"],
   ["c", "confirm the first unconfirmed sample in story order; only while the story or the inputs tab is shown"],

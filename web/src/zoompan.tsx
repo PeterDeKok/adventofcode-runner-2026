@@ -5,6 +5,7 @@
 // buttons around the middle of the content in sight). Used by
 // every grid-like view: pixels, heat, draw text frames, the replay screen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { drawSpace } from "./runtab";
 import { actualView, clampView, fitView, panBy, PIXELS, shapeChanged, wheelFactor, zoomAt, zoomKey, type Cells, type Size, type View } from "./viewport";
 
 export interface Viewport {
@@ -148,4 +149,15 @@ export function ZoomBar(props: { vp: Viewport; what: string; oneToOne: string; s
       <span className="muted">{props.scale} · wheel zooms, drag pans</span>
     </div>
   );
+}
+
+/**
+ * The most a drawing may be tall: the window minus what sticks above it
+ * (the solve strip, the open run's pinned row: CSS variables they set),
+ * always with room left so the page still scrolls (the wheel zooms).
+ */
+export function drawHeight(): number {
+  const cs = getComputedStyle(document.documentElement);
+  const px = (v: string) => parseFloat(cs.getPropertyValue(v)) || 0;
+  return drawSpace(window.innerHeight, px("--strip-h") + px("--pin-h"));
 }

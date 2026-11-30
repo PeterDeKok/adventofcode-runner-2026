@@ -354,7 +354,7 @@ export class Api {
     if (this.year) q.set("year", String(this.year));
     return this.call(`/api/commit/all?${q}`);
   }
-  runFiles(day: number, id: string): Promise<{ base: string; files: { name: string; size: number }[] }> {
+  runFiles(day: number, id: string): Promise<{ base: string; dir?: string; files: { name: string; size: number }[] }> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
   }
   async runFile(day: number, id: string, name: string): Promise<string> {

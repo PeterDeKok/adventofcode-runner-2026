@@ -488,6 +488,8 @@ export function App(props: { token: string }) {
   // arriving above move neither. State follows what this resolves to (the
   // run id once picked or opened, a closed run that is gone, a grown page).
   const runSel = resolveSel(view?.runs ?? [], sel, details, runLimit);
+  const detailsOpen = useRef(false);
+  detailsOpen.current = runSel.open;
   useEffect(() => {
     if (!view) return;
     if (runSel.id !== sel.id || runSel.index !== sel.index) setSel({ id: runSel.id, index: runSel.index });
@@ -571,7 +573,9 @@ export function App(props: { token: string }) {
       if (cmd === null) setToast(toastFor(res));
       await loadState();
       if (day !== null) await loadDay(day);
-      setSel(TOP);
+      // Back to the newest run, unless a run is open: new runs never move
+      // what you are looking at.
+      if (!detailsOpen.current) setSel(TOP);
       return res;
     } catch (e) {
       setLast({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e), args: [line], took_ns: 0, changed: false });
@@ -977,7 +981,7 @@ export function App(props: { token: string }) {
                 watch={view.watch} part={curPart} solution={curSol}
                 onWatch={view.code ? () => void toggleWatch() : undefined}
                 onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)}
-                mode={runMode} onMode={() => void cycleMode()} />
+                mode={runMode} onMode={() => void cycleMode()} onClose={() => setDetails(false)} />
             </section>
             <section className="daytab-body stats-tab" hidden={dayTab !== "stats"} aria-label="stats">
               <DaySummary view={view} />

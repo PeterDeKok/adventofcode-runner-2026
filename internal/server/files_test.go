@@ -41,11 +41,16 @@ run = "mkdir -p $AOC_OUT/viz && printf '<script>fetch(\"x\")</script>' > $AOC_OU
 	}
 	var list struct {
 		Base  string      `json:"base"`
+		Dir   string      `json:"dir"`
 		Files []fileEntry `json:"files"`
 	}
 	r.api("GET", "/api/day/1/runs/"+run.ID+"/files", nil, &list)
 	if len(list.Files) != 2 || list.Files[1].Name != "viz/index.html" || !strings.Contains(list.Base, "/"+r.s.files.token+"/2026/1/"+run.ID+"/") {
 		t.Fatalf("list: %+v", list)
+	}
+	// The folder on disk, for the run details' [copy path].
+	if b, err := os.ReadFile(filepath.Join(list.Dir, "a.png")); err != nil || string(b) != "P" {
+		t.Fatalf("dir %q: %q %v", list.Dir, b, err)
 	}
 	get := func(url, host string) *http.Response {
 		t.Helper()

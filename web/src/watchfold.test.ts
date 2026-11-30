@@ -1,24 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Run, WatchResult } from "./api";
-import { RUNS_PAGE, limitFor, nextAnswer, recentInputs, resultText, statusText, watchToast } from "./watchfold";
-
-let seq = 100;
-function run(p: Partial<Run>): Run {
-  seq--;
-  return {
-    id: `r${seq}`, at: "2026-12-01T13:02:00Z", year: 2026, day: 1, part: 1, input: "mine", input_kind: "input", personal: true,
-    verdict: "unverified", answer: "42", mode: "native", metrics: { wall_ns: 1_300_000 }, measurement_version: 1,
-    seq, label: "personal", trigger: "watch", code: "a", ...p,
-  };
-}
+import type { WatchResult } from "./api";
+import { RUNS_PAGE, limitFor, nextAnswer, resultText, statusText, watchToast } from "./watchfold";
 
 describe("watch runs", () => {
-  it("pin the newest three input runs, whatever started them", () => {
-    const runs = [run({ input: "s1", label: "sample 1", input_kind: "sample" }), run({}), run({ trigger: undefined }), run({ input_kind: "sample", input: "s2" }), run({}), run({})];
-    expect(recentInputs(runs).map((r) => r.id)).toEqual([runs[1].id, runs[2].id, runs[4].id]);
-    expect(recentInputs([run({ input_kind: "sample", input: "s1" })])).toEqual([]);
-  });
-
   const ok = (answer: string, at = "t1"): WatchResult => ({ at, part: 1, samples: 2, passed: 2, input: { id: "x", verdict: "unverified", answer, wall_ns: 1_300_000 } });
   const bad = (at = "t2"): WatchResult => ({ at, part: 1, samples: 2, passed: 1, blocked: true, sample_note: "sample abc: got 7, want 5" });
 

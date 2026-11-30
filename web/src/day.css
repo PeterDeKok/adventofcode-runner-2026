@@ -74,3 +74,27 @@
 /* the keys tab */
 .help-body { max-width: 900px; }
 .help-body .keygrid kbd { justify-self: start; }
+
+/* ---- the runs tab ---- */
+/* Fixed columns: the tables above and under an open run line up. */
+table.runs.rt { table-layout: fixed; min-width: 0; }
+table.runs.rt td, table.runs.rt th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.runs-list table.runs.rt + .openrun, .runs-list .openrun + table.runs.rt { margin-top: 0; }
+.openrun { border: 1px solid var(--line-2); background: var(--panel); }
+/* The open run's row stays under the strip while its details are in view. */
+.openrun > .pin { position: sticky; top: var(--strip-h, 42px); z-index: 4; background: var(--raised); border-bottom: 1px solid var(--line-2); }
+.openrun > .pin table.runs.rt tr td { border-top: none; }
+.openrun > .pin table.runs.rt tr td:first-child { padding-left: 8px; }
+.openrun > .pin table.runs tr.selected { outline: none; background: none; }
+.openrun .newline { font-size: 13px; padding: 3px 8px; border-top: 1px solid var(--line-2); background: var(--deep); color: var(--text); }
+.openrun .body { padding: 10px 12px 14px; font-size: 14px; }
+.openrun .facts { font-size: 13px; color: var(--muted); white-space: pre-wrap; margin-bottom: 8px; }
+.run-output .dtabs { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px; }
+.run-output .dtabs .link-btn { color: var(--text); }
+.run-output .dtabs .dtab-file .link-btn { color: var(--green); }
+.run-output .dtabs .link-btn.on { color: var(--bright); text-decoration: underline; text-underline-offset: 3px; }
+.run-output .dtabs .sep { color: var(--dim); }
+.run-output .dtabs .dtab-file { display: inline-flex; gap: 10px; }
+.run-output .dtabs .acts { margin-left: auto; font-size: 13px; }
+.run-output .dtabs .acts .link-btn { color: var(--green); }
+.file-image { max-width: 100%; image-rendering: pixelated; border: 1px solid var(--line); background: var(--ground); }

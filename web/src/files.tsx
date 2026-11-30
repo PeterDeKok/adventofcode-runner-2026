@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Api } from "./api";
-import { drawCandidates, drawings, nearestX, parseData, sortedSeries, thinLine, ticks, type Drawing, type Frames, type Points } from "./viz";
+import { DRAW_MAX, nearestX, parseData, sortedSeries, thinLine, ticks, type Frames, type Points } from "./viz";
+import { fileView } from "./runtab";
 import { fileNotes, frameCounter, FrameModel } from "./framemodel";
 import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
 import { PixelView } from "./pixelview";
@@ -12,135 +13,59 @@ import { TextView } from "./textview";
 // palette, dark steps): identity follows the series, never its rank.
 const SERIES = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"];
 
-const imageExt = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
-const pageExt = /\.html?$/i;
-const dataExt = /\.(jsonl|ndjson)$/i;
-
 function size(n: number): string {
   return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / (1 << 20)).toFixed(1)} MiB`;
 }
 
-interface FileList { base: string; files: { name: string; size: number }[] }
+/** A run's AOC_OUT files: where to load them from (base URL), the folder on disk, and the names. */
+export interface FileList { base: string; dir?: string; files: { name: string; size: number }[] }
 
-/**
- * The run's drawings, loaded when it wrote files (count > 0): null while
- * loading or when there are none to look at, so the details only switch to
- * the draw tab once there is something to play.
- */
-export function useDrawings(api: Api | undefined, day: number | undefined, id: string, count: number): Drawing[] | null {
-  const [got, setGot] = useState<Drawing[] | null>(null);
-  useEffect(() => {
-    setGot(null);
-    if (!api || !day || count <= 0) return;
-    let live = true;
-    (async () => {
-      const list = await api.runFiles(day, id);
-      const names = drawCandidates(list.files);
-      const texts = await Promise.all(names.map(async (name) => ({ name, text: await api.runFile(day, id, name) })));
-      if (live) setGot(drawings(texts));
-    })().catch(() => { /* the files list says what went wrong */ });
-    return () => { live = false; };
-  }, [api, day, id, count]);
-  return got && got.length > 0 ? got : null;
-}
-
-/**
- * The draw tab: one player per frames file, then one chart per points
- * file (the same chart as the files list's [draw]), each under its name.
- */
-export function DrawPanel(props: { drawings: Drawing[] }): ReactNode {
-  return (
-    <div className="draw-panel">
-      {props.drawings.map((d) => {
-        const skipped = d.data.skipped > 0 ? ` · ${d.data.skipped} line(s) skipped` : "";
-        if (d.data.kind === "points") {
-          const n = d.data.series.reduce((a, s) => a + s.points.length, 0);
-          const k = d.data.series.length;
-          return (
-            <div key={d.name} className="drawing chart-drawing">
-              <div className="muted"><code>{d.name}</code> · chart · {n} point{n === 1 ? "" : "s"}{k > 1 ? ` · ${k} series` : ""}{skipped}</div>
-              <PointsChart data={d.data} />
-            </div>
-          );
-        }
-        const frames = d.data.frames.length;
-        return (
-          <div key={d.name} className="drawing">
-            <div className="muted"><code>{d.name}</code> · {frames} frame{frames === 1 ? "" : "s"}{skipped}</div>
-            <FramesPlayer data={d.data} name={d.name} />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * What a run wrote to AOC_OUT. Images and pages load from the files origin
- * (sandboxed, no network); data files in a known shape are drawn here.
- */
-export function RunFiles(props: { api: Api; day: number; id: string; cut?: boolean; note?: string }) {
-  const { api, day, id } = props;
+/** The run's files list, loaded when it wrote any (count > 0): null while loading or without files. */
+export function useRunFiles(api: Api | undefined, day: number | undefined, id: string, count: number): { list: FileList | null; err: string | null } {
   const [list, setList] = useState<FileList | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
-    let live = true;
     setList(null);
+    setErr(null);
+    if (!api || !day || count <= 0) return;
+    let live = true;
     api.runFiles(day, id).then((l) => { if (live) setList(l); }, (e) => { if (live) setErr(String(e instanceof Error ? e.message : e)); });
     return () => { live = false; };
-  }, [api, day, id]);
-  if (err) return <div className="bad">files: {err}</div>;
-  if (!list) return <div className="muted">loading files…</div>;
-  const images = list.files.filter((f) => imageExt.test(f.name));
-  return (
-    <div className="run-files">
-      <div className="muted">files from $AOC_OUT{props.note ? ` (${props.note})` : props.cut ? " (some were dropped: over 1000 files or 64 MiB, or links)" : ""}</div>
-      {images.length > 0 && list.base && (
-        <div className="thumbs">
-          {images.map((f) => (
-            <a key={f.name} href={list.base + f.name} target="_blank" rel="noopener noreferrer" title={f.name}>
-              <img src={list.base + f.name} alt={f.name} loading="lazy" />
-            </a>
-          ))}
-        </div>
-      )}
-      <table className="file-table">
-        <tbody>
-          {list.files.map((f) => (
-            <tr key={f.name}>
-              <td><code>{f.name}</code></td>
-              <td className="num muted">{size(f.size)}</td>
-              <td>
-                {pageExt.test(f.name) && <button className="link-btn" onClick={() => setOpen(open === f.name ? null : f.name)}>[{open === f.name ? "hide" : "show"}]</button>}
-                {dataExt.test(f.name) && <button className="link-btn" onClick={() => setOpen(open === f.name ? null : f.name)}>[{open === f.name ? "hide" : "draw"}]</button>}
-                {list.base && <a className="link-btn" href={list.base + f.name} target="_blank" rel="noopener noreferrer">[open ↗]</a>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {open && pageExt.test(open) && list.base && (
-        // The page's own origin already sandboxes it (CSP); the iframe adds the same.
-        <iframe className="page-frame" title={open} src={list.base + open} sandbox="allow-scripts" referrerPolicy="no-referrer" />
-      )}
-      {open && dataExt.test(open) && <DataView api={api} day={day} id={id} name={open} />}
-    </div>
-  );
+  }, [api, day, id, count]);
+  return { list, err };
 }
 
-function DataView(props: { api: Api; day: number; id: string; name: string }) {
+/**
+ * One file's tab: frames play in the player, points draw as a chart,
+ * images and pages show from the files origin (sandboxed, no network),
+ * text shows as text; anything else is reached through [open ↗] and the
+ * copied path.
+ */
+export function FileTab(props: { api: Api; day: number; id: string; name: string; list: FileList }) {
+  const { api, day, id, name, list } = props;
+  const view = fileView(name);
+  const big = (list.files.find((f) => f.name === name)?.size ?? 0) > DRAW_MAX;
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const { api, day, id, name } = props;
   useEffect(() => {
     let live = true;
+    setText(null);
+    setErr(null);
+    if ((view !== "data" && view !== "text") || big) return;
     api.runFile(day, id, name).then((t) => { if (live) setText(t); }, (e) => { if (live) setErr(String(e instanceof Error ? e.message : e)); });
     return () => { live = false; };
-  }, [api, day, id, name]);
-  const data = useMemo(() => (text === null ? null : parseData(text)), [text]);
-  if (err) return <div className="bad">{err}</div>;
-  if (text === null) return <div className="muted">loading…</div>;
+  }, [api, day, id, name, view, big]);
+  const data = useMemo(() => (view === "data" && text !== null ? parseData(text) : null), [text, view]);
+  if (err) return <div className="bad">{name}: {err}</div>;
+  if (big) return <div className="muted">{name} is too big to draw here ({size(DRAW_MAX)} at most): [open ↗] or copy its path</div>;
+  if (view === "image") return list.base ? <img className="file-image" src={list.base + name} alt={name} /> : <div className="muted">no files origin to show it from</div>;
+  if (view === "page") {
+    // The page's own origin already sandboxes it (CSP); the iframe adds the same.
+    return list.base ? <iframe className="page-frame" title={name} src={list.base + name} sandbox="allow-scripts" referrerPolicy="no-referrer" /> : <div className="muted">no files origin to show it from</div>;
+  }
+  if (view === "none") return <div className="muted">no viewer for this kind of file here: [open ↗] opens it, or copy its path</div>;
+  if (text === null) return <div className="muted">loading {name}…</div>;
+  if (view === "text") return <pre className="snippet out-text">{text || "(empty)"}</pre>;
   if (!data) return <div className="muted">not a known shape: one JSON object per line, either {"{\"x\": 1, \"y\": 2, \"series\": \"name\"}"} or {"{\"frame\": [\"row\", …], \"label\": \"…\"}"}</div>;
   return (
     <div className="data-view">

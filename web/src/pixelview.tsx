@@ -6,7 +6,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import type { Style } from "./ansi";
 import type { Row, Shown } from "./framemodel";
 import { autoColours, autoShape, charLooks, contrast, countChars, escLook, levelFor, parseRgb, type CharIndex, type Look } from "./pixels";
-import { useViewport, ZoomBar } from "./zoompan";
+import { drawHeight, useViewport, ZoomBar } from "./zoompan";
 import { visibleCells, type Size, type View } from "./viewport";
 import type { Glyph } from "./viz";
 
@@ -254,7 +254,7 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
     if (canvas.current && vp.box.w > 0) paint(canvas.current, { rows: frame.rows, index, looks, view: vp.view, content, box: vp.box });
   }, [frame, index, looks, vp.view, content, vp.box]);
   // As tall as the drawing's shape asks at the box's width, within reason.
-  const height = vp.box.w > 0 ? Math.round(Math.min(window.innerHeight * 0.7, Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
+  const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   return (
     <div className="pixel-view">
       <ZoomBar vp={vp} what="drawing" oneToOne="one pixel per cell" scale={`${scaleLabel(vp.view.scale)} per cell`} />

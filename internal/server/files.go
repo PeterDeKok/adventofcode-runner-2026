@@ -166,7 +166,7 @@ type fileEntry struct {
 }
 
 // handleRunFiles lists a run's AOC_OUT files, with the base URL to load
-// them from (the files origin).
+// them from (the files origin) and their folder on disk (copy path).
 func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	year := s.year(r)
 	day, err := strconv.Atoi(r.PathValue("day"))
@@ -199,7 +199,7 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	if base != "" {
 		base += fmt.Sprintf("%d/%d/%s/", year, day, id)
 	}
-	writeJSON(w, map[string]any{"base": base, "files": list})
+	writeJSON(w, map[string]any{"base": base, "dir": dir, "files": list})
 }
 
 // maxDataFile: lib/draw keeps a frames file under its 32 MiB budget

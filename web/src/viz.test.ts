@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coloured, drawCandidates, drawings, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks } from "./viz";
+import { coloured, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks } from "./viz";
 import { color256 } from "./ansi";
 
 describe("parseData", () => {
@@ -36,39 +36,6 @@ describe("ticks", () => {
     expect(ticks(0, 97)).toEqual([0, 20, 40, 60, 80, 100]);
     expect(ticks(3, 76)).toEqual([0, 20, 40, 60, 80]);
     expect(ticks(0.1, 0.5)).toEqual([0.1, 0.2, 0.3, 0.4, 0.5]);
-  });
-});
-
-describe("drawings", () => {
-  it("loads the run's data files, small enough, in name order", () => {
-    expect(drawCandidates([
-      { name: "b.jsonl", size: 10 }, { name: "a.ndjson", size: 10 }, { name: "pic.png", size: 10 }, { name: "huge.jsonl", size: 64 << 20 }, { name: "thinned.jsonl", size: 32 << 20 },
-    ])).toEqual(["a.ndjson", "b.jsonl", "thinned.jsonl"]);
-  });
-  const frameA = { name: "grid.jsonl", text: '{"frame":["#."]}\n{"frame":[".#"]}\n' };
-  const frameB = { name: "path.jsonl", text: '{"frame":["@"],"label":"step 1"}\n' };
-  const chartA = { name: "queue.jsonl", text: '{"x":1,"y":2}\n{"x":2,"y":3,"series":"b"}\n' };
-  const chartB = { name: "cost.jsonl", text: '{"x":1,"y":5}\n' };
-  const other = { name: "log.jsonl", text: '{"level":"info"}\n' };
-  const empty = { name: "empty.jsonl", text: "" };
-  const shape = (got: ReturnType<typeof drawings>) => got.map((d) => [d.name, d.data.kind]);
-  it("frames only: one player each, in the order given", () => {
-    expect(shape(drawings([frameA, other, frameB]))).toEqual([["grid.jsonl", "frames"], ["path.jsonl", "frames"]]);
-  });
-  it("charts only: one chart each, so the run still gets a draw tab", () => {
-    const got = drawings([other, chartA, chartB]);
-    expect(shape(got)).toEqual([["queue.jsonl", "points"], ["cost.jsonl", "points"]]);
-    const q = got[0].data;
-    expect(q.kind === "points" && q.series.map((s) => [s.name, s.points.length])).toEqual([["", 1], ["b", 1]]);
-  });
-  it("mixed: frames players first, then charts", () => {
-    expect(shape(drawings([chartA, frameA, other, chartB, frameB]))).toEqual([
-      ["grid.jsonl", "frames"], ["path.jsonl", "frames"], ["queue.jsonl", "points"], ["cost.jsonl", "points"],
-    ]);
-  });
-  it("none: no data in a known shape, or no files", () => {
-    expect(drawings([other, empty])).toEqual([]);
-    expect(drawings([])).toEqual([]);
   });
 });
 
