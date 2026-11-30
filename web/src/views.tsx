@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import type { Api, BenchVersion, Chunk, CommitStatus, DayTile, DayView, Part, Preview, Problem, Ready, Run, State, UpdateInfo, YearRef, FetchState, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, recentInputs, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
@@ -12,14 +12,6 @@ import { commitRow } from "./commitflow";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
-
-type Tab = "mine" | "team" | "settings";
-const tabLabel: Record<Tab, string> = { mine: "Mine", team: "Team", settings: "Settings" };
-
-/** A fetch state as a tile label. */
-export function fetchLabel(f: FetchState): string {
-  return f.state === "queued" ? "queued" : f.state === "fetching" ? "fetching…" : "fetch failed";
-}
 
 /** The gateway's rate limiting, refreshed while shown. */
 export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> } }) {
@@ -56,97 +48,6 @@ export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> 
         </div>
       )}
       <p className="hint">Responses are cached for good: a day is fetched once.</p>
-    </section>
-  );
-}
-
-/**
- * Every event year: yours (with stars) bright, the others as placeholders.
- * [ and ] step through them.
- */
-export function Years(props: { years: YearRef[]; current: number; def: number; onPick: (y: number) => void }) {
-  return (
-    <nav className="years" aria-label="Event years">
-      {props.years.map((y) => (
-        <a key={y.year} href={y.year === props.def ? "/" : `/${y.year}`}
-          className={`year${y.year === props.current ? " current" : ""}${y.data ? " mine" : ""}`}
-          aria-current={y.year === props.current ? "page" : undefined}
-          title={y.data ? `${y.stars} of ${y.days * 2} stars` : "nothing stored for this year yet"}
-          onClick={(e) => { e.preventDefault(); props.onPick(y.year); }}>
-          {y.year}{y.data && <span className="gold"> {y.stars}*</span>}
-        </a>
-      ))}
-      <span className="muted keys"><kbd>[</kbd> <kbd>]</kbd></span>
-    </nav>
-  );
-}
-
-export function Header(props: { state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void }) {
-  const { state } = props;
-  const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
-  return (
-    <header className="header">
-      <div className="brand">
-        <span className="logo">aoc<span className="slash">/</span>runner</span>
-        <span className="muted">{state.year}</span>
-        {state.mode === "test" && <span className="badge-test" title="talking to a fake AoC server">TEST</span>}
-      </div>
-      <nav className="nav" aria-label="Views">
-        {(["mine", "team", "settings"] as const).map((t) => (
-          <a key={t} href={t === "mine" ? "/" : `/${t}`} className={props.tab === t ? "current" : undefined}
-            aria-current={props.tab === t ? "page" : undefined} title="v switches"
-            onClick={(e) => { e.preventDefault(); props.onTab(t); }}>[{tabLabel[t]}]</a>
-        ))}
-      </nav>
-      <div className="header-right">
-        <span className="stars" aria-label={`${state.stars} stars`}>{state.stars}*</span>
-        <span className="muted" title={state.ready.runs}>{state.ready.runs === "native"
-          ? `native · ${execs.join(" · ") || "no executor"}`
-          : state.ready.runs.startsWith("dev VM unavailable") ? "dev VM unavailable" : state.ready.runs.startsWith("dev VM: warm") ? "dev VM · warm" : "dev VM"}</span>
-        <button className="ghost-btn" onClick={props.onCommand}>command <kbd>:</kbd></button>
-      </div>
-    </header>
-  );
-}
-
-function Stars({ n }: { n: number }) {
-  return (
-    <span>
-      <span className="gold">{"*".repeat(n)}</span>
-      <span className="dimstar">{"*".repeat(2 - n)}</span>
-    </span>
-  );
-}
-
-export function Calendar(props: { days: DayTile[]; current: number; now: number; onPick: (d: number) => void; auto: boolean }) {
-  const nextLocked = props.days.find((d) => d.locked)?.day;
-  return (
-    <section aria-label="Calendar" className="calendar">
-      {props.days.map((t) => {
-        const unlock = Date.parse(t.unlock);
-        let cls = "tile";
-        let right: React.ReactNode = "";
-        let sub: React.ReactNode = "";
-        if (t.locked) {
-          cls += t.day === nextLocked ? " next" : " future";
-          right = t.day === nextLocked ? "locked" : "";
-          sub = t.day === nextLocked ? countdown(unlock - props.now) : `Dec ${t.day}`;
-        } else {
-          right = t.stars > 0 || t.story_parts > 0 ? <Stars n={t.stars} /> : "";
-          if (t.stars === 2) sub = t.best_wall_ns ? duration(t.best_wall_ns) : "solved";
-          else if (t.stars === 1) sub = "part 2 open";
-          else if (t.fetch) sub = fetchLabel(t.fetch);
-          else if (t.story_parts > 0) sub = t.input ? "part 1 open" : "input not fetched";
-          else sub = "not fetched";
-        }
-        if (t.day === props.current) cls += " current";
-        return (
-          <button key={t.day} className={cls} onClick={() => props.onPick(t.day)} aria-current={t.day === props.current ? "page" : undefined}>
-            <div className="row"><span>{pad2(t.day)}</span><span>{right}</span></div>
-            <div className="sub">{sub}</div>
-          </button>
-        );
-      })}
     </section>
   );
 }

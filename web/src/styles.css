@@ -350,15 +350,6 @@ table.runs tr.divider td { color: var(--dim); font-size: 12px; padding-top: 14px
 .chart .legend, .chart .tip { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text); margin: 4px 0; }
 .chart .legend i, .chart .tip i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 
-/* Year overview */
-.year-strip { display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; margin: 4px 0 10px; font-size: 14px; color: var(--text); }
-.year-strip .star { color: var(--gold); }
-.year-strip b { color: var(--bright); font-weight: 600; }
-.year-panel { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; margin-bottom: 14px; }
-.year-panel .chart svg { max-width: 760px; }
-.year-kv { margin: 8px 0 12px; font-size: 13px; max-width: 760px; }
-.year-days { max-width: 640px; } /* room for the commit columns */
-.year-days table.runs { min-width: 0; width: 100%; }
 
 .big-count.fetching { font-size: 22px; color: var(--amber); margin: 12px 0; }
 
@@ -432,3 +423,80 @@ table.runs.folds tr { cursor: pointer; }
 .snap-line .cut { color: var(--amber); padding-left: 2px; cursor: help; }
 .snap-measure { position: absolute; visibility: hidden; white-space: pre; }
 .snap-more { align-self: flex-start; }
+
+/* ---- 36: top of the page and the year overview (top.tsx, yearview.tsx) ---- */
+.head-year { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; }
+.head-year b { color: var(--bright); font-weight: 600; }
+.head-year .link-btn.on { color: var(--bright); text-decoration: underline; }
+.head-times { display: inline-flex; gap: 16px; }
+.years .year { display: inline-flex; flex-direction: column; gap: 1px; }
+.years .year .fill { display: block; height: 2px; background: var(--line-2); }
+.years .year .fill i { display: block; height: 2px; background: var(--gold); box-shadow: 0 0 3px var(--gold); }
+.calendar.cal36 { grid-template-columns: repeat(var(--cols, 12), minmax(0, 1fr)); gap: 6px; }
+.cal36 .tile { padding: 4px 6px; }
+.cal36 .tile .row { font-size: 14px; align-items: baseline; }
+.cal36 .tile .sub { font-size: 12px; }
+.ystrip {
+  display: flex; align-items: center; min-height: 42px; white-space: nowrap; overflow: hidden;
+  background: var(--deep); border: 1px solid var(--line-2); font-size: 14px;
+}
+.ystrip > span { padding: 0 12px; }
+.ystrip .ys-sec { border-left: 1px solid var(--line-2); }
+.ystrip b, .ystrip .bright { color: var(--bright); font-weight: 400; }
+.ystrip .ys-next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ystrip .ys-act { border-left: 1px solid var(--line-2); padding-right: 6px; }
+.ystrip .ys-open { min-height: 32px; padding: 4px 12px; }
+.ys-bar { display: inline-block; width: 64px; height: 2px; margin-left: 8px; vertical-align: middle; background: var(--line-2); }
+.ys-bar i { display: block; height: 2px; background: var(--gold); box-shadow: 0 0 3px var(--gold); }
+.ys-short { display: none; }
+@media (max-width: 1100px) {
+  .ys-long { display: none; }
+  .ys-short { display: inline; }
+  .head-times { display: none; } /* 960 px (decided, top B): the year overview has them */
+  .ystrip { font-size: 13px; }
+  .ystrip > span { padding: 0 6px; }
+  .ys-bar { width: 40px; margin-left: 6px; }
+  .cal36 { gap: 4px; }
+  .cal36 .tile { padding: 4px; }
+  .cal36 .tile.next .row span:last-child { font-size: 11px; } /* "08 locked" in a 960 px row of 12 */
+}
+.yearview { display: flex; flex-direction: column; gap: 18px; }
+table.yo { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+table.yo th { color: var(--muted); font-weight: 400; text-align: left; padding: 4px 8px; white-space: nowrap; }
+table.yo tr.grp th { font-size: 12px; color: var(--dim); }
+table.yo td { padding: 5px 8px; white-space: nowrap; border-top: 1px solid var(--line-3); }
+table.yo .num { text-align: right; }
+table.yo td.barcell, table.yo th.barcell { width: 40%; padding-left: 14px; padding-right: 14px; }
+table.yo tr.dayrow { cursor: pointer; }
+table.yo tr.dayrow:hover { background: var(--panel); }
+table.yo tr.dayrow.hl { background: var(--raised); color: var(--bright); }
+table.yo tr.dayrow.yo-locked { color: var(--dim); }
+.ystrip .link-btn.warn { color: var(--amber); }
+.ystrip .link-btn.warn:hover { color: var(--bright); }
+table.yo tr.bprow td { border-top: none; }
+table.yo tr.bprow td.lbl { text-align: right; font-size: 13px; }
+table.yo tr.bpnote td { border-top: none; font-size: 12px; padding-top: 0; white-space: normal; }
+table.yo tbody.agg td { border-top: 1px solid var(--line-2); color: var(--text); }
+table.yo tbody.agg tr + tr td { border-top: 1px solid var(--line-3); }
+.ticks { position: relative; height: 16px; font-size: 11px; color: var(--muted); }
+.ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.ticks span.first { transform: none; }
+.ticks span.last { transform: translateX(-100%); }
+.yo-legend { font-size: 12px; }
+.yo-legend .sw { display: inline-block; width: 12px; height: 5px; vertical-align: 2px; margin: 0 4px 0 10px; }
+.yo-legend .sw:first-child { margin-left: 0; }
+.bars, .yo-plot { position: relative; }
+.bars { height: 16px; }
+.yo-plot { height: 22px; }
+.yo-grid { position: absolute; top: -5px; bottom: -5px; width: 1px; background: var(--line); }
+.bars i { position: absolute; left: 0; height: 5px; border-radius: 0 2px 2px 0; opacity: .9; }
+.bars i.b1 { top: 2px; background: #3987e5; }
+.bars i.b2 { top: 9px; background: #d95926; }
+.yo-whisker { position: absolute; top: 10px; height: 2px; }
+.yo-box { position: absolute; top: 3px; height: 16px; border: 2px solid; border-radius: 3px; box-sizing: border-box; min-width: 2px; }
+.yo-median { position: absolute; top: 3px; height: 16px; width: 2px; margin-left: -1px; background: var(--bright); }
+.yo-dot { position: absolute; width: 9px; height: 9px; margin-left: -4px; padding: 0; border: 2px solid var(--ground); border-radius: 50%; }
+.yo-dot:hover { transform: scale(1.4); }
+.lang { display: inline-grid; place-items: center; width: 24px; height: 20px; font-size: 11px; font-weight: 600; border-radius: 3px; line-height: 1; background: var(--raised); border: 1px solid var(--line-2); color: var(--text); }
+.yo-note { line-height: 1.7; }
+/* ---- end 36 top ---- */

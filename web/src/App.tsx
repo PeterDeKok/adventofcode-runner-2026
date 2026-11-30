@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { YearOverviewPanel, YearStrip } from "./overview";
+// 36: the top of the page and the year overview view.
+import { Calendar, Header, Years } from "./top";
+import { YearView } from "./yearview";
+import { stepDay } from "./yearmodel";
 import { parseDash, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar, CommandRef } from "./CommandBar";
@@ -15,7 +18,7 @@ import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitf
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
 import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
 import {
-  About, allKeys, Benchmarks, Calendar, StartCode, fetchProgress, GatewayCard, Years, DaySummary, Header, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story, SubmitCard,
+  About, allKeys, Benchmarks, StartCode, fetchProgress, GatewayCard, DaySummary, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story, SubmitCard,
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
@@ -144,6 +147,11 @@ export function App(props: { token: string }) {
     try { localStorage.setItem("aoc.overview", o ? "0" : "1"); } catch { /* per-viewer convenience */ }
     return !o;
   }), []);
+  // 36: the year overview is a view; enter, esc and a click on a day leave it.
+  const closeOverview = useCallback(() => {
+    try { localStorage.setItem("aoc.overview", "0"); } catch { /* per-viewer convenience */ }
+    setOvOpen(false);
+  }, []);
   const seenStory = useRef<Map<number, number>>(new Map());
   // When the state last loaded, and whether the latest try failed: the
   // strip's "daemon not reachable".
@@ -740,6 +748,11 @@ export function App(props: { token: string }) {
       e.preventDefault();
       if (tab === "team" && action.kind === "run") { void loadTeam(true); return; }
       const d = day ?? 1;
+      // 36: in the year overview j / k move the highlight (blocks and rows), enter opens the day, esc goes back.
+      if (tab === "mine" && ovOpen) {
+        if (action.kind === "select") { pickDay(stepDay(d, action.delta, days)); return; }
+        if (action.kind === "details" || action.kind === "escape") { closeOverview(); return; }
+      }
       switch (action.kind) {
         case "day": pickDay(Math.min(days, Math.max(1, d + action.delta))); break;
         case "goto": pickDay(action.day); break;
@@ -797,7 +810,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -813,7 +826,7 @@ export function App(props: { token: string }) {
   return (
     <div className="app">
       <div className="wrap">
-        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} />
+        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
         {strip && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{error}</div>}
@@ -831,10 +844,13 @@ export function App(props: { token: string }) {
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
         )}
         {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} />}
-        {tab === "mine" && overview && overview.year === state.year && <YearStrip v={overview} open={ovOpen} onToggle={toggleOverview} onCatchUp={() => setCatchingUp(true)} />}
-        {tab === "mine" && ovOpen && overview && overview.year === state.year && <YearOverviewPanel v={overview} onPick={pickDay} />}
-        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={pickDay} auto={autoHere} />}
-        {tab === "mine" && view && view.day === day && (
+        {/* 36: calendar, then the year overview view or the day view */}
+        {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={(d) => { pickDay(d); closeOverview(); }} />}
+        {tab === "mine" && ovOpen && (overview && overview.year === state.year
+          ? <YearView v={overview} days={state.days} currentYear={state.default_year} next={state.next_unlock} now={now} day={day}
+              onOpen={(d) => { pickDay(d); closeOverview(); }} onCatchUp={() => setCatchingUp(true)} />
+          : <p className="muted">loading the year overview…</p>)}
+        {tab === "mine" && !ovOpen && view && view.day === day && (
           <div className="columns">
             <main className="main">
               {checklistShown ? (
@@ -881,7 +897,7 @@ export function App(props: { token: string }) {
             </aside>
           </div>
         )}
-        {tab === "mine" && view && view.day === day && drawer !== null && (
+        {tab === "mine" && !ovOpen && view && view.day === day && drawer !== null && (
           <InputDrawer api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
             onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
             onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
