@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Run, Sample } from "./api";
 import { answerAfter, badge, mapStory, sampleKey, type Token } from "./storysamples";
+import { sendBtn, usePublic } from "./publicview";
 
 export interface StorySamples {
   samples: Sample[]; runs: Run[]; codeHash?: string;
@@ -25,6 +26,8 @@ const SLOT = "sample-slot";
 /** The story's articles (sanitized HTML) with the sample badges; ids part-1, part-2 for scrolling to a part. */
 export function StoryText(props: { articles: string[]; onGo: (year: number, day: number) => void; ss: StorySamples }) {
   const { ss } = props;
+  // Public mode: the story and the samples show as fakes, so the sends from here are off (and say why).
+  const pub = !!usePublic();
   const root = useRef<HTMLDivElement>(null);
   // The blocks and answers in page order, and the elements they are.
   const [found, setFound] = useState<{ tokens: Token[]; els: HTMLElement[] }>({ tokens: [], els: [] });
@@ -95,7 +98,7 @@ export function StoryText(props: { articles: string[]; onGo: (year: number, day:
         return createPortal(
           taken.length === 0 ? (
             <div className="sample-use">
-              <button className="link-btn" onClick={() => ss.onUse(t.text, answerAfter(found.tokens, i))} title="add this block as a sample (the inputs tab's form, filled in)">[use as sample]</button>
+              <button {...sendBtn(pub, "add a sample", "add this block as a sample (the inputs tab's form, filled in)")} onClick={() => ss.onUse(t.text, answerAfter(found.tokens, i))}>[use as sample]</button>
             </div>
           ) : (
             <div className="sample-badges">
@@ -107,8 +110,8 @@ export function StoryText(props: { articles: string[]; onGo: (year: number, day:
                   <div key={k} className={`sample-badge ${b.tone}${hot === k ? " hot" : ""}`} onMouseEnter={() => setHot(k)} onMouseLeave={() => setHot(null)}>
                     {b.tone === "pass" && "✓ "}{b.tone === "fail" && "✗ "}{b.stale && <span className="stale-mark" title="its latest run was on older code">◷ </span>}
                     <span className="head">{b.head}</span> <span className="note">· {b.note}</span>
-                    {s.provenance === "suggested" && <> · <button className="link-btn" onClick={() => ss.onConfirm(s)}>[confirm]</button>{ss.cKey === k && <> <kbd>c</kbd></>}</>}
-                    {" · "}<button className="link-btn" onClick={() => ss.onEdit(s)} title="this sample's form in the inputs tab">[edit]</button>
+                    {s.provenance === "suggested" && <> · <button {...sendBtn(pub, "confirm a sample")} onClick={() => ss.onConfirm(s)}>[confirm]</button>{ss.cKey === k && <> <kbd>c</kbd></>}</>}
+                    {" · "}<button {...sendBtn(pub, "edit a sample", "this sample's form in the inputs tab")} onClick={() => ss.onEdit(s)}>[edit]</button>
                   </div>
                 );
               })}

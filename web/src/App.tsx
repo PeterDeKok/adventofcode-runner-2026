@@ -895,6 +895,7 @@ export function App(props: { token: string }) {
         case "commit": if (canCommit(view)) setCommitting(true); break;
         case "confirm": {
           if (!confirmVisible(dayTab)) break; // only where the samples are in sight
+          if (pub) { setToast({ ok: false, more: false, text: `${OFF_TO("confirm a sample")}: the samples shown are fakes` }); break; }
           const s = confirmTarget(storyOrder, view?.samples ?? []);
           if (s) void runCommand(sampleConfirmLine(d, s));
           else setToast({ ok: false, more: false, text: "no unconfirmed sample left" });
@@ -929,7 +930,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, storyOrder, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, storyOrder, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, pub, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -1026,9 +1027,9 @@ export function App(props: { token: string }) {
                   <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} samples={{
                     samples: view.samples, runs: view.runs, codeHash: view.code_hash,
                     cKey: cSample ? sampleKey(cSample) : null,
-                    onConfirm: (s) => void runCommand(sampleConfirmLine(view.day, s)),
-                    onEdit: (s) => { setDayTab("inputs"); setDrawer(s.id); setEditReq({ id: s.id, part: s.part, n: Date.now() }); },
-                    onUse: (input, answer) => { setDayTab("inputs"); setPrefill({ input, answer, part: curPart, n: Date.now() }); },
+                    onConfirm: (s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); },
+                    onEdit: (s) => { if (!pub) { setDayTab("inputs"); setDrawer(s.id); setEditReq({ id: s.id, part: s.part, n: Date.now() }); } },
+                    onUse: (input, answer) => { if (!pub) { setDayTab("inputs"); setPrefill({ input, answer, part: curPart, n: Date.now() }); } },
                     onOrder: setStoryOrder,
                   }} />
                   {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
@@ -1041,16 +1042,17 @@ export function App(props: { token: string }) {
                   try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
                   catch (e) { return String(e instanceof Error ? e.message : e); }
                 }}
-                onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} cTarget={cSample} prefill={prefill} />
+                onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }} cTarget={cSample} prefill={prefill} />
               {drawer !== null ? (
                 <InputDrawer inline edit={editReq && editReq.id === drawer ? editReq : null} api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
                   onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
-                  onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
+                  onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }}
                   onEdit={async (s, answer) => {
+                    if (pub) return OFF_TO("edit a sample");
                     const r = await runCommand(sampleConfirmLine(view.day, s, answer));
                     return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
                   }}
-                  onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
+                  onDrop={async (s) => { if (!pub && await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
               ) : (
                 <p className="empty">a row shows its text and facts here; <kbd>i</kbd> opens your input</p>
               )}

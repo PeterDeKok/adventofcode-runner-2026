@@ -10,7 +10,7 @@ import {
 } from "./inputsmodel";
 import { editAction, editHint } from "./sampleedit";
 import { OFF_TO } from "./publicmode";
-import { usePublic } from "./publicview";
+import { sendBtn, usePublic } from "./publicview";
 
 /** Lines per stretch of the snapshot ([more] loads the next). */
 const STRETCH = 50;
@@ -32,6 +32,8 @@ export function InputsCard(props: {
   prefill?: { input: string; answer: string; part: number; n: number } | null;
 }) {
   const cTarget = props.cTarget;
+  // Public mode: the samples show as fakes, so adding or confirming one is off (and says why).
+  const pub = !!usePublic();
   const [adding, setAdding] = useState(false);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
@@ -39,10 +41,11 @@ export function InputsCard(props: {
   const [err, setErr] = useState<string | null>(null);
   const pf = props.prefill;
   useEffect(() => {
-    if (!pf) return;
+    if (!pf || pub) return;
     setAdding(true); setInput(pf.input); setAnswer(pf.answer); setAddPart(pf.part); setErr(null);
   }, [pf?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = async () => {
+    if (pub) { setErr(OFF_TO("add a sample")); return; }
     const e = await props.onAdd(addPart, input, answer);
     setErr(e);
     if (!e) { setAdding(false); setInput(""); setAnswer(""); }
@@ -68,7 +71,7 @@ export function InputsCard(props: {
           return (
             <span key={s.part} className={`fact${s.part === props.part ? "" : " other"}`}>
               <span className={f.tone}>[{f.tag}]</span> <span className="muted">{f.text}</span>
-              {s.provenance === "suggested" && <> <button className="link-btn" onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{cTarget && s.id === cTarget.id && s.part === cTarget.part && <> <kbd>c</kbd></>}</>}
+              {s.provenance === "suggested" && <> <button {...sendBtn(pub, "confirm a sample")} onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{cTarget && s.id === cTarget.id && s.part === cTarget.part && <> <kbd>c</kbd></>}</>}
             </span>
           );
         })}
@@ -80,7 +83,8 @@ export function InputsCard(props: {
       <div className="sec-head">
         <span>-- inputs --</span>
         <span className="keys">
-          <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add a sample]"}</button>
+          {adding ? <button className="link-btn" onClick={() => { setAdding(false); setErr(null); }}>[close]</button>
+            : <button {...sendBtn(pub, "add a sample")} onClick={() => { setAdding(true); setAddPart(props.part); setErr(null); }}>[+ add a sample]</button>}
           {" · "}<kbd>i</kbd> your input{" · "}<kbd>t</kbd> run samples
         </span>
       </div>
@@ -104,6 +108,7 @@ export function InputsCard(props: {
         {!rows.some((e) => e.kind === "sample") && <div className="empty">no samples yet</div>}
       </div>
       {others > 0 && <div className="hint">{others} other {others === 1 ? "input" : "inputs"} stored: in the drawer's picker</div>}
+      {pub && <div className="hint">public mode: the samples show as fakes · {OFF_TO("add, confirm, edit or drop a sample")}</div>}
     </section>
   );
 }
@@ -255,7 +260,7 @@ function Names(props: { entry: InputEntry; save: (label: string, owner: string) 
       <div className="line drawer-names">
         <span><span className="muted">label</span> {entry.label || <span className="muted">–</span>}</span>
         <span><span className="muted">owner</span> {entry.owner || <span className="muted">–</span>}</span>
-        <button className="link-btn" disabled={pub} title={pub ? OFF_TO("name an input") : undefined}
+        <button {...sendBtn(pub, "name an input")}
           onClick={() => setEd({ label: entry.label ?? "", owner: entry.owner ?? "", saving: false, err: null })}>[edit]</button>
       </div>
     );
@@ -283,13 +288,15 @@ function SamplePart(props: {
   start?: number;
 }) {
   const { s } = props;
+  const pub = !!usePublic(); // the expected answer shown is a fake: saving it would save the fake
   const [ed, setEd] = useState<{ value: string; err: string | null; saving: boolean } | null>(null);
   useEffect(() => {
-    if (props.start !== undefined) setEd({ value: s.expected, err: null, saving: false });
+    if (props.start !== undefined && !pub) setEd({ value: s.expected, err: null, saving: false });
   }, [props.start]); // eslint-disable-line react-hooks/exhaustive-deps
   const f = sampleFact(s);
   const save = async () => {
     if (!ed || ed.saving) return;
+    if (pub) { setEd({ ...ed, err: OFF_TO("edit a sample") }); return; }
     const act = editAction(s, ed.value);
     if (!act) { setEd(null); return; }
     setEd({ ...ed, saving: true, err: null });
@@ -323,9 +330,9 @@ function SamplePart(props: {
     <div className="line">
       <span className={f.tone}>[{f.tag}]</span>
       <span className="muted">{f.text}</span>
-      {s.provenance === "suggested" && <button className="link-btn" onClick={() => props.onConfirm(s)}>[confirm]</button>}
-      <button className="link-btn" title="correct the expected answer" onClick={() => setEd({ value: s.expected, err: null, saving: false })}>[edit]</button>
-      <button className="link-btn" title="remove this part's answer: the sample is no longer run for it" onClick={() => props.onDrop(s)}>[drop]</button>
+      {s.provenance === "suggested" && <button {...sendBtn(pub, "confirm a sample")} onClick={() => props.onConfirm(s)}>[confirm]</button>}
+      <button {...sendBtn(pub, "edit a sample", "correct the expected answer")} onClick={() => setEd({ value: s.expected, err: null, saving: false })}>[edit]</button>
+      <button {...sendBtn(pub, "drop a sample's answer", "remove this part's answer: the sample is no longer run for it")} onClick={() => props.onDrop(s)}>[drop]</button>
     </div>
   );
 }

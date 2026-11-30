@@ -1067,18 +1067,31 @@ shows the dashboard with fakes in place of private data, so it can be shown:
 your answers (also in the story's "Your puzzle answer was"), your input and
 everything drawn from it, what runs printed and wrote, run and benchmark
 times, solve times, people's names, and paths (a year's repo is
-`~/aoc/2026`). The story, its examples and the samples stay: they are the
-same for everyone. A fake keeps the shape (digits stay digits, letters keep
+`~/aoc/2026`). A fake keeps the shape (digits stay digits, letters keep
 their case, the length and punctuation stay), and the same value always
 gets the same fake, so equal answers stay equal; times are scaled by one
 factor per kind, picked per page load, so totals and medians agree. Drawings
 that cannot be faked (pixels, heat maps, charts, images and pages a run
 wrote) are covered, with the reason; text frames show faked, in colour.
 
+The puzzle's story is copyrighted, so it is faked too, in its own layout:
+headings, paragraphs, lists, emphasis, links and example blocks stay where
+they are, and every word becomes a filler word of about its length
+(punctuation and sentence breaks stay; the title keeps its day number, and
+`--- Part Two ---` stays). Example blocks and inline code get the same
+shape-keeping fakes as your input, and numbers get the same fake as
+everywhere else, so each sample is still found in the story: its input is
+its block's fake, its expected answer the underlined answer's fake, its
+badge, runs, output and `samples n/m` agree, and a passing sample still
+passes.
+
 It is this browser's view only: the server, the recorded data and the CLI do
 not change, and the header says `public` while it is on. Whatever would send
 a shown value back is off meanwhile, and says so: submitting, committing,
-naming an input, saving settings, a benchmark for chosen members.
+adding, confirming, editing or dropping a sample (the buttons, `c`, and
+`samples …` in the command bar), naming an input, saving settings, a
+benchmark for chosen members. `story` and `samples` in the command bar,
+which would print the story or a sample as written, are refused as well.
 
 ## Team
 
