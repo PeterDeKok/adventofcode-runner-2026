@@ -5,7 +5,7 @@ export type Action =
   | { kind: "goto"; day: number }
   | { kind: "part" } | { kind: "run" } | { kind: "samples" } | { kind: "submit" }
   | { kind: "confirm" } | { kind: "select"; delta: number } | { kind: "details" }
-  | { kind: "help" } | { kind: "command" } | { kind: "escape" } | { kind: "view" } | { kind: "solution" } | { kind: "year"; delta: number } | { kind: "bench"; force?: boolean } | { kind: "new" } | { kind: "overview" } | { kind: "watch" } | { kind: "upcoming" } | { kind: "skipcode" } | { kind: "commit" } | { kind: "inputs" } | { kind: "gonext" };
+  | { kind: "help" } | { kind: "command" } | { kind: "escape" } | { kind: "view" } | { kind: "solution" } | { kind: "year"; delta: number } | { kind: "bench"; force?: boolean } | { kind: "new" } | { kind: "overview" } | { kind: "watch" } | { kind: "upcoming" } | { kind: "skipcode" } | { kind: "commit" } | { kind: "inputs" } | { kind: "gonext" } | { kind: "tab"; delta: number } | { kind: "newest" };
 
 /** Pending "g" prefix: digits typed after it. */
 export interface KeyState { pending: string | null }
@@ -48,6 +48,10 @@ export function handleKey(st: KeyState, key: string, max: number): { st: KeyStat
     // B: benchmark even if this code was measured (b reuses the result).
     B: { kind: "bench", force: true },
     "[": { kind: "year", delta: -1 }, "]": { kind: "year", delta: 1 },
+    // f / F: the day view's next / previous tab (daytabs.ts).
+    f: { kind: "tab", delta: 1 }, F: { kind: "tab", delta: -1 },
+    // K: the newest run (k steps up one).
+    K: { kind: "newest" },
   };
   if (key === "g") return { st: { pending: "" }, wait: true };
   return { st, action: map[key] };

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 // 36: the top of the page and the year overview view.
 import { Calendar, Header, Years } from "./top";
 import { YearView } from "./yearview";
 import { stepDay } from "./yearmodel";
 import { parseDash, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type State, type TeamView, type UpdateInfo } from "./api";
-import { CommandBar, CommandRef } from "./CommandBar";
+import { CommandBar } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, nextAnswer, watchToast } from "./watchfold";
@@ -18,7 +18,7 @@ import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitf
 import { START_EVENTS, startOnInteraction, wantsStart } from "./solvetime";
 import { STALE_MS, noticeKey, notifyProblem, onTheDay, strip as readyStrip, unlockNotice, visitedKey, visits, watchMove } from "./readystrip";
 import {
-  About, allKeys, Benchmarks, StartCode, fetchProgress, GatewayCard, DaySummary, Keys, Locked, ReadyCheck, ReadyStrip, Runs, Story,
+  Benchmarks, StartCode, fetchProgress, DaySummary, Locked, ReadyCheck, ReadyStrip, Runs, Story,
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
@@ -28,7 +28,8 @@ import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
 import { InputDrawer, InputsCard } from "./inputs";
 import { iTarget } from "./inputsmodel";
 import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
-import { SolveStrip, SubmitBox } from "./dayview";
+import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
+import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -132,6 +133,23 @@ export function App(props: { token: string }) {
   const [answer, setAnswer] = useState("");
   // The submit box (the strip's ✎): the answer, editable, with the submit card's details.
   const [submitOpen, setSubmitOpen] = useState(false);
+  // The day view's tab (daytabs.ts); the one ? came from, to go back to.
+  const [dayTab, setDayTabState] = useState<DayTab>("story");
+  const keysFrom = useRef<DayTab>("story");
+  // Each tab's page scroll, so coming back finds it where it was.
+  const tabScroll = useRef<Partial<Record<DayTab, number>>>({});
+  const setDayTab = useCallback((t: DayTab) => {
+    setDayTabState((cur) => {
+      if (cur === t) return cur;
+      tabScroll.current[cur] = window.scrollY;
+      if (t === "keys") keysFrom.current = cur;
+      return t;
+    });
+  }, []);
+  useLayoutEffect(() => {
+    const y = tabScroll.current[dayTab];
+    if (y !== undefined) window.scrollTo(0, y);
+  }, [dayTab]);
   const [busy, setBusy] = useState(false);
   const [skew, setSkew] = useState(0); // server clock minus browser clock (fake time in test mode)
   const [tick, setTick] = useState(Date.now());
@@ -444,6 +462,16 @@ export function App(props: { token: string }) {
     setToast({ ok: true, text: `${cachedText(st, Date.now())} · B measures again`, more: false });
   }, [view?.bench_status]);
 
+  // The day you are on unlocks: its countdown's tab becomes the story (the
+  // one time a tab changes without a key; daytabs.ts afterUnlock).
+  const lastLock = useRef<{ day: number; locked: boolean } | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const cur = { day: view.day, locked: view.locked };
+    if (afterUnlock(dayTab, lastLock.current, cur) !== dayTab) setDayTab("story");
+    lastLock.current = cur;
+  }, [view?.day, view?.locked]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // A toast when a watch run's result changes (fail→pass, another answer).
   const lastWatch = useRef<{ day: number; last?: NonNullable<DayView["watch"]>["last"] } | null>(null);
   useEffect(() => {
@@ -752,6 +780,7 @@ export function App(props: { token: string }) {
       }
       if (!action) return;
       if (action.kind === "gonext") { e.preventDefault(); goNext(); return; }
+      if (action.kind === "tab") { if (tab === "mine") { e.preventDefault(); setDayTab(stepTab(dayTab, action.delta)); } return; }
       if (action.kind === "skipcode") {
         const t = skipTarget(state?.early_code, tab);
         if (t) { e.preventDefault(); void skipCode(t.day, t.year); }
@@ -795,6 +824,7 @@ export function App(props: { token: string }) {
         case "submit": if (!locked) void submit(); break;
         case "commit": if (canCommit(view)) setCommitting(true); break;
         case "confirm": {
+          if (!confirmVisible(dayTab)) break; // only where the samples are in sight
           const s = view?.samples.find((x) => x.part === curPart && x.provenance === "suggested");
           if (s) {
             void runCommand(sampleConfirmLine(d, s));
@@ -805,17 +835,25 @@ export function App(props: { token: string }) {
           break;
         }
         case "select": {
+          // From another tab: the runs tab first (the keys act there).
+          if (dayTab !== "runs") { setDayTab("runs"); break; }
           // j past the last shown run brings in the next page, so the keys never hit a wall.
           // The page limit follows from the new selection (runSel).
           setSel(pick(view?.runs ?? [], runSel.index + action.delta));
           break;
         }
-        case "details": setSel(pick(view?.runs ?? [], runSel.index)); setDetails((x) => !x); break;
-        case "help": setHelp((x) => !x); break;
+        case "newest": setDayTab("runs"); setSel(pick(view?.runs ?? [], 0)); break;
+        case "details": if (dayTab !== "runs") { setDayTab("runs"); break; } setSel(pick(view?.runs ?? [], runSel.index)); setDetails((x) => !x); break;
+        case "help": if (tab === "mine") setDayTab(dayTab === "keys" ? keysFrom.current : "keys"); else setHelp((x) => !x); break;
         case "command": setCmd(""); break;
-        case "escape": if (submitOpen) { setSubmitOpen(false); break; } if (drawer !== null && tab === "mine") { setDrawer(null); break; } setHelp(false); setDetails(false); setToast(null); break;
+        case "escape":
+          if (submitOpen) { setSubmitOpen(false); break; }
+          if (drawer !== null && tab === "mine" && dayTab === "inputs") { setDrawer(null); break; }
+          if (tab === "mine" && dayTab === "keys") { setDayTab(keysFrom.current); break; }
+          setHelp(false); if (dayTab === "runs") setDetails(false); setToast(null); break;
         case "inputs": {
           const t = iTarget(view?.inputs ?? []);
+          setDayTab("inputs");
           if (t) setDrawer(t.id);
           else setToast({ ok: false, more: false, text: `no input stored for day ${d} yet` });
           break;
@@ -825,7 +863,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -890,10 +928,17 @@ export function App(props: { token: string }) {
             }} />
         )}
         {tab === "mine" && !ovOpen && view && view.day === day && (
-          <div className="columns">
-            <main className="main">
+          <>
+            <DayTabs tab={dayTab} labels={tabLabels(view, curPart)} onTab={setDayTab} />
+            <section className="daytab-body" hidden={dayTab !== "story"} aria-label="story">
               {checklistShown ? (
-                <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} notify={notify} onSkip={() => void skipCode(view.day)} />
+                <>
+                  <Locked view={view} now={now} ready={state.ready} autoFetch={state.auto_fetch} notify={notify} onSkip={() => void skipCode(view.day)} />
+                  <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
+                    problems={onUpDay && up ? [...up.problems, ...[notifyProblem(up, notify)].filter((x) => x !== null)] : undefined} onWarm={() => { if (up) void runCommand(`vm warm -year ${up.year} ${up.day}`); }}
+                    onUnlock={() => { void api.daemonUnlock().then(loadState, loadState); }}
+                    onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />
+                </>
               ) : (
                 <>
                   {view.auto_fetch?.state === "input" && view.articles.length > 0 && (
@@ -901,48 +946,48 @@ export function App(props: { token: string }) {
                   )}
                   <Story view={view} auto={autoHere} onFetch={() => void fetchDay(view.day)} onGo={goTo} />
                   {!view.code && <StartCode view={view} onStart={() => void runCommand(`new ${view.day}`)} />}
-                  <InputsCard entries={view.inputs} samples={view.samples} part={curPart} open={drawer} onOpen={setDrawer}
-                    onAdd={async (p, input, answer) => {
-                      try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
-                      catch (e) { return String(e instanceof Error ? e.message : e); }
-                    }}
-                    onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} />
-                  <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={runSel.row} open={runSel.open}
-                    onSelect={(id) => { setSel(pick(view.runs, view.runs.findIndex((r) => r.id === id))); setDetails(id === runSel.row ? !runSel.open : true); }}
-                    limit={runSel.limit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
-                    loadOutput={loadOutput} api={api} day={view.day}
-                    watch={view.watch} part={curPart} solution={curSol}
-                    onWatch={view.code ? () => void toggleWatch() : undefined}
-                    onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)}
-                    mode={runMode} onMode={() => void cycleMode()} />
-                  <Benchmarks view={view} part={curPart} solution={curSol} onBench={(force) => void benchMine(view.day, curPart, force)} />
                 </>
               )}
-            </main>
-            <aside className="aside">
-              {checklistShown ? (
-                <ReadyCheck ready={state.ready} autoFetch={state.auto_fetch} notify={notify}
-                  problems={onUpDay && up ? [...up.problems, ...[notifyProblem(up, notify)].filter((x) => x !== null)] : undefined} onWarm={() => { if (up) void runCommand(`vm warm -year ${up.year} ${up.day}`); }}
-                  onUnlock={() => { void api.daemonUnlock().then(loadState, loadState); }}
-                  onNotify={() => { void Notification.requestPermission().then(() => setNotify(notifyPermission())); }} />
+            </section>
+            <section className="daytab-body inputs-tab" hidden={dayTab !== "inputs"} aria-label="inputs">
+              <InputsCard entries={view.inputs} samples={view.samples} part={curPart} open={drawer} onOpen={setDrawer}
+                onAdd={async (p, input, answer) => {
+                  try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
+                  catch (e) { return String(e instanceof Error ? e.message : e); }
+                }}
+                onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))} />
+              {drawer !== null ? (
+                <InputDrawer inline api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
+                  onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
+                  onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
+                  onEdit={async (s, answer) => {
+                    const r = await runCommand(sampleConfirmLine(view.day, s, answer));
+                    return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
+                  }}
+                  onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
               ) : (
-                <>
-                  <DaySummary view={view} />
-                </>
+                <p className="empty">a row shows its text and facts here; <kbd>i</kbd> opens your input</p>
               )}
-              <Keys locked={view.locked} />
-            </aside>
-          </div>
-        )}
-        {tab === "mine" && !ovOpen && view && view.day === day && drawer !== null && (
-          <InputDrawer api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
-            onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
-            onConfirm={(s) => void runCommand(sampleConfirmLine(view.day, s))}
-            onEdit={async (s, answer) => {
-              const r = await runCommand(sampleConfirmLine(view.day, s, answer));
-              return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
-            }}
-            onDrop={async (s) => { if (await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
+            </section>
+            <section className="daytab-body" hidden={dayTab !== "runs"} aria-label="runs">
+              <Runs runs={view.runs} solutions={view.solutions.length > 1} selected={runSel.row} open={runSel.open}
+                onSelect={(id) => { setSel(pick(view.runs, view.runs.findIndex((r) => r.id === id))); setDetails(id === runSel.row ? !runSel.open : true); }}
+                limit={runSel.limit} onMore={() => setRunLimit((l) => l + RUNS_PAGE)}
+                loadOutput={loadOutput} api={api} day={view.day}
+                watch={view.watch} part={curPart} solution={curSol}
+                onWatch={view.code ? () => void toggleWatch() : undefined}
+                onSamplesOnly={() => void toggleWatch(!view.watch?.samples_only)}
+                mode={runMode} onMode={() => void cycleMode()} />
+            </section>
+            <section className="daytab-body stats-tab" hidden={dayTab !== "stats"} aria-label="stats">
+              <DaySummary view={view} />
+              <Benchmarks view={view} part={curPart} solution={curSol} onBench={(force) => void benchMine(view.day, curPart, force)} />
+            </section>
+            <section className="daytab-body" hidden={dayTab !== "keys"} aria-label="keys">
+              <HelpBody api={api} onPick={(l) => setCmd(l)} info={upd} busy={updBusy} message={updMsg}
+                onCheck={() => void updateAction("check")} onUpdate={() => void updateAction("apply")} onRestart={() => void updateAction("restart")} />
+            </section>
+          </>
         )}
         {cmd !== null && (
           <CommandBar api={api} initial={cmd} last={last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
@@ -1010,14 +1055,7 @@ export function App(props: { token: string }) {
         <div className="backdrop" role="dialog" aria-modal="true" aria-label="Keys" onClick={() => setHelp(false)}>
           <div className="modal">
             <div className="muted" style={{ marginBottom: 12 }}>-- keys --</div>
-            <div className="keygrid">
-              {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
-            </div>
-            <div onClick={(e) => e.stopPropagation()}>
-              <CommandRef api={api} onPick={(l) => { setHelp(false); setCmd(l); }} />
-            </div>
-            <div style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}><GatewayCard api={api} /></div>
-            <About info={upd} busy={updBusy} message={updMsg}
+            <HelpBody api={api} onPick={(l) => { setHelp(false); setCmd(l); }} info={upd} busy={updBusy} message={updMsg}
               onCheck={() => void updateAction("check")} onUpdate={() => void updateAction("apply")} onRestart={() => void updateAction("restart")} />
           </div>
         </div>

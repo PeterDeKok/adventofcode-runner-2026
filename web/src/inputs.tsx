@@ -71,7 +71,7 @@ export function InputsCard(props: {
         <span>-- inputs --</span>
         <span className="keys">
           <button className="link-btn" onClick={() => { setAdding((x) => !x); setAddPart(props.part); setErr(null); }}>{adding ? "[close]" : "[+ add a sample]"}</button>
-          {" · "}<kbd>i</kbd> drawer{" · "}<kbd>t</kbd> run samples
+          {" · "}<kbd>i</kbd> your input{" · "}<kbd>t</kbd> run samples
         </span>
       </div>
       {adding && (
@@ -106,6 +106,8 @@ export function InputDrawer(props: {
   onEdit: (s: Sample, answer: string) => Promise<string | null>;
   onDrop: (s: Sample) => void;
   onNamed: () => void;
+  /** In the inputs tab, in the page (else the overlay drawer). */
+  inline?: boolean;
 }) {
   const { api, day, id } = props;
   const entry = props.entries.find((e) => e.id === id);
@@ -148,7 +150,7 @@ export function InputDrawer(props: {
   const st = detail?.stats;
   const mine = props.samples.filter((s) => s.id === id);
   return (
-    <aside className="drawer" role="dialog" aria-label="input">
+    <aside className={props.inline ? "input-panel" : "drawer"} role={props.inline ? "region" : "dialog"} aria-label="input">
       <div className="sec-head">
         <span>-- input --</span>
         <span className="keys">

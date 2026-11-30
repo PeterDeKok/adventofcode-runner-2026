@@ -1,10 +1,12 @@
-// The day view's frame: the solve strip (solvestrip.ts has its logic) and
-// the submit box it opens.
+// The day view's frame: the solve strip (solvestrip.ts has its logic), the
+// submit box it opens, and the tabs under it (daytabs.ts).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Part, Preview, Problem } from "./api";
+import type { Api, Part, Preview, Problem, UpdateInfo } from "./api";
+import { CommandRef } from "./CommandBar";
+import { DAY_TABS, type DayTab, type TabLabel } from "./daytabs";
 import type { Strip } from "./readystrip";
 import type { Item, StripAction, StripModel, Tone } from "./solvestrip";
-import { ReadyStrip, SubmitCard } from "./views";
+import { About, allKeys, GatewayCard, ReadyStrip, SubmitCard } from "./views";
 import "./day.css";
 
 const toneClass: Record<Tone, string> = { ok: "ok", bad: "bad", warn: "warn", muted: "muted", ans: "ans", stale: "stale", gold: "gold", link: "", "": "" };
@@ -157,6 +159,51 @@ export function SubmitBox(props: {
           preview={props.preview} pvKey={props.pvKey} acked={props.acked} onRunAgain={props.onRunAgain} autoFocus />
         <div className="actions"><button className="ghost-btn" onClick={props.onClose}>[esc] close</button></div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The day tabs: one row, full width. Labels carry a count in tabular digits
+ * and every tab has a minimum width, so the row never shifts as counts
+ * change. f / F step through them.
+ */
+export function DayTabs(props: { tab: DayTab; labels: Record<DayTab, TabLabel>; onTab: (t: DayTab) => void }) {
+  return (
+    <nav className="daytabs" role="tablist" aria-label="day">
+      {DAY_TABS.map((t) => {
+        const l = props.labels[t];
+        return (
+          <button key={t} role="tab" aria-selected={props.tab === t} className={`link-btn daytab daytab-${t}${props.tab === t ? " on" : ""}`}
+            title={l.title} onClick={() => props.onTab(t)}>
+            {t === "keys" ? <><kbd>?</kbd> {l.name}</> : <>{l.name}{l.count && <span className="n"> {l.count}</span>}</>}
+          </button>
+        );
+      })}
+      <span className="muted daytabs-keys"><kbd>f</kbd> <kbd>F</kbd></span>
+    </nav>
+  );
+}
+
+/**
+ * Every key, the command reference, the gateway and about: the ? keys tab,
+ * and the help overlay on the other views.
+ */
+export function HelpBody(props: {
+  api: Api; onPick: (line: string) => void;
+  info: UpdateInfo | null; busy: boolean; message: string | null;
+  onCheck: () => void; onUpdate: () => void; onRestart: () => void;
+}) {
+  return (
+    <div className="help-body">
+      <div className="keygrid">
+        {allKeys.map(([k, what]) => [<kbd key={k}>{k}</kbd>, <span key={what}>{what}</span>])}
+      </div>
+      <div onClick={(e) => e.stopPropagation()}>
+        <CommandRef api={props.api} onPick={props.onPick} />
+      </div>
+      <div style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}><GatewayCard api={props.api} /></div>
+      <About info={props.info} busy={props.busy} message={props.message} onCheck={props.onCheck} onUpdate={props.onUpdate} onRestart={props.onRestart} />
     </div>
   );
 }

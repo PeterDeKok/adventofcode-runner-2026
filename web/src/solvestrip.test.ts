@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BenchVersion, Part, Preview, Run, Sample, Submission } from "./api";
 import { clock } from "./format";
 import { handleKey } from "./keys";
-import { benchState, boundsText, nextOpenDay, sampleRatio, samplesItem, solveStrip, type Item, type StripInput } from "./solvestrip";
+import { benchRowStale, benchState, boundsText, nextOpenDay, sampleRatio, samplesItem, solveStrip, type Item, type StripInput } from "./solvestrip";
 import { previewKey } from "./submitflow";
 
 const unlock = "2026-12-07T05:00:00Z";
@@ -175,6 +175,14 @@ describe("benchmarks against the code", () => {
     expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef", true)], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("stale");
     expect(benchState({ parts, benchmarks: [b(1, "abcdef")], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("stale");
     expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef")], commit: { day: 7, parts: ["abc", "abc"], changed: true } })).toBe("stale");
+  });
+  it("marks a row stale when measured on other code", () => {
+    const c = { day: 7, parts: ["abc", "abc"] as [string, string] };
+    expect(benchRowStale(b(1, "abcdef"), c)).toBe(false);
+    expect(benchRowStale(b(1, "fff"), c)).toBe(true);
+    expect(benchRowStale(b(1, "abcdef", true), c)).toBe(true);
+    expect(benchRowStale(b(1, "abcdef"), { ...c, changed: true })).toBe(true);
+    expect(benchRowStale(b(1, "fff"), undefined)).toBe(false);
   });
 });
 

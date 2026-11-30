@@ -126,6 +126,21 @@ export function uncommitted(c: CommitStatus | undefined, parts: Pick<Part, "part
   return parts.filter((p) => p.accepted && !c.parts[p.part - 1]).map((p) => p.part);
 }
 
+/** Whether a measured commit is one of the day's solution commits (short or full hashes). */
+function atSolution(commit: string | undefined, c: CommitStatus): boolean {
+  return !!commit && c.parts.some((h) => !!h && (commit.startsWith(h) || h.startsWith(commit)));
+}
+
+/**
+ * A benchmark row measured on other code than a solution commit, or before
+ * the day's code changed since (◷ in the stats tab). Without git there is
+ * nothing to compare with: never stale.
+ */
+export function benchRowStale(b: { commit?: string; dirty?: boolean }, c: CommitStatus | undefined): boolean {
+  if (!c) return false;
+  return !!c.changed || !!b.dirty || !atSolution(b.commit, c);
+}
+
 /**
  * Whether the day's benchmarks are for the code as it is: "current" when a
  * benchmark of each accepted part was measured on a clean tree at one of
@@ -137,11 +152,9 @@ export function benchState(v: Pick<DayView, "benchmarks" | "commit" | "parts" | 
   if (all.length === 0) return "none";
   const c = v.commit;
   if (!c || c.changed) return "stale";
-  const hashes = c.parts.filter(Boolean);
   const sol = v.bench || "main";
-  const at = (commit?: string) => !!commit && hashes.some((h) => commit.startsWith(h) || h.startsWith(commit));
   const ok = v.parts.filter((p) => p.accepted).every((p) =>
-    all.some((b) => b.part === p.part && (b.solution || "main") === sol && !b.dirty && at(b.commit)));
+    all.some((b) => b.part === p.part && (b.solution || "main") === sol && !benchRowStale(b, c)));
   return ok ? "current" : "stale";
 }
 

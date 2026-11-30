@@ -20,7 +20,11 @@
 .sstrip .sent-item + .sent-item::before { content: "·"; color: var(--dim); margin-right: 8px; }
 .sstrip .sent-list { display: inline-flex; gap: 8px; }
 .sstrip .marker { font-size: 12px; }
-.sstrip .primary { min-height: 30px; padding: 2px 12px; }
+.sstrip .primary { min-height: 30px; padding: 2px 12px; line-height: 1.4; }
+.sstrip kbd { line-height: 1.4; }
+.sstrip .link-btn.muted { color: var(--muted); }
+.sstrip .link-btn.warn { color: var(--amber); }
+.sstrip .link-btn.muted:hover, .sstrip .link-btn.warn:hover { color: var(--green-hi); }
 .sstrip .dd { color: var(--amber); }
 .sstrip .s { display: none; }
 .sstrip-pop {
@@ -38,3 +42,35 @@
 
 /* the submit box the strip's ✎ opens */
 .submit-box .card { border: none; background: none; padding: 0; }
+
+/* ---- the day tabs ---- */
+.daytabs { display: flex; gap: 22px; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 6px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.daytabs .daytab { color: var(--text); text-align: left; white-space: nowrap; }
+.daytabs .daytab:hover { color: var(--green-hi); }
+.daytabs .daytab.on { color: var(--bright); text-decoration: underline; text-underline-offset: 4px; }
+.daytabs .n { color: var(--muted); }
+/* Room for the longest count each label gets, so the row never shifts. */
+.daytabs .daytab-story { min-width: 5ch; }
+.daytabs .daytab-inputs { min-width: 12ch; }
+.daytabs .daytab-runs { min-width: 8ch; }
+.daytabs .daytab-stats { min-width: 8ch; }
+.daytabs .daytab-keys { min-width: 8ch; }
+.daytabs .daytabs-keys { margin-left: auto; font-size: 13px; }
+.daytab-body[hidden] { display: none; }
+.daytab-body { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* the inputs tab: the list, then the picked entry in the page */
+.input-panel { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.input-panel .sec-head { margin-bottom: 0; }
+.input-panel select, .input-panel .drawer-names input {
+  font: inherit; font-size: 13px; background: var(--ground); color: var(--bright); border: 1px solid var(--line-2); padding: 6px 8px;
+}
+
+/* the stats tab: the day's facts, then the benchmarks */
+.stats-tab > .card { max-width: 720px; }
+.table-wrap.dimmed { opacity: .5; }
+.bench-why { font-size: 13px; margin: -4px 0 8px; }
+
+/* the keys tab */
+.help-body { max-width: 900px; }
+.help-body .keygrid kbd { justify-self: start; }

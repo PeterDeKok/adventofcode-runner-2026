@@ -9,6 +9,7 @@ import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
 import { commitRow } from "./commitflow";
+import { benchRowStale } from "./solvestrip";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
@@ -497,40 +498,26 @@ export function ReadyCheck(props: {
   );
 }
 
-export function Keys(props: { locked: boolean }) {
-  const rows: [string[], string][] = props.locked
-    ? [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [[":"], "command bar"], [["esc"], "close"]]
-    : [[["h", "l"], "previous / next day"], [["g", "6"], "go to day"], [["p"], "switch part"], [["r"], "run (samples gate first)"],
-      [["t"], "run samples only"], [["w"], "watch: re-run on save"], [["s"], "submit"], [["S"], "next solution"], [["i"], "input drawer"], [["b", "B"], "benchmark / measure again"], [["C"], "commit this part"], [[":"], "command bar"]];
-  return (
-    <section className="card plain">
-      <div className="title"><span>-- keys --</span><span><kbd>?</kbd> all</span></div>
-      <div className="keygrid">
-        {rows.map(([ks, what]) => [
-          <span key={what + "k"}>{ks.map((k, i) => <span key={k}>{i > 0 && " "}<kbd>{k}</kbd></span>)}</span>,
-          <span key={what}>{what}</span>,
-        ])}
-      </div>
-    </section>
-  );
-}
-
 export const allKeys: [string, string][] = [
-  ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["p", "switch part"],
+  ["h / l, ← / →", "previous / next day"], ["g + number", "go to day"], ["g n", "the next day with a part open (the newest, else the first); the strip offers it once a day is done"],
+  ["p", "switch part"],
+  ["f / F", "next / previous tab of the day view: story, inputs, runs, stats, keys"],
   ["r", "run: samples gate first, then your input"], ["t", "run samples only"],
-  ["w", "watch: re-run on every save (samples, then your input) for this part and solution; again: off"], ["s", "submit (always asks)"], ["S", "next solution of the day (r and t run it)"],
-  ["b", "benchmark this part and solution (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
+  ["w", "watch: re-run on every save (samples, then your input) for this part and solution; again: off"], ["s", "submit (always asks); the strip's ✎ opens the submit box to edit the answer"], ["S", "next solution of the day (r and t run it)"],
+  ["b", "benchmark this part and solution, from any tab (fresh VMs, 10 measured runs; results kept, and shared with the team when the commit is pushed)"],
   ["B", "benchmark again even if this exact code was measured already (b reuses that result)"],
   ["o", "year overview: stars, total and median runtime, box plots per part"],
   ["n", "start the day's code when it has none (aoc new; a new year starts its own repo)"],
-  ["i", "the input drawer on your input: shape, characters, first lines, parsing traps; [copy], label and owner; samples' edit and drop (esc closes)"],
-  ["c", "confirm the suggested sample for this part"], ["j / k", "select run"], ["enter", "run details"],
+  ["i", "the inputs tab on your input: shape, characters, first lines, parsing traps; [copy], label and owner; samples' edit and drop (esc closes the entry)"],
+  ["c", "confirm the first unconfirmed sample in story order; only while the story or the inputs tab is shown"],
+  ["j / k", "select run (the runs tab; from another tab, goes there); with details open, the details follow, on the same tab"],
+  ["K", "the newest run (k steps up one)"], ["enter", "run details under the row (the runs tab)"],
   ["C", "commit this part in your repo (aoc commit): the plan, its type, files and trailers; asks first, never pushes"],
   ["x / ctrl-c", "cancel the running command"],
-  ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the strip at the top)"],
+  ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the solve strip, or the strip at the top)"],
   ["X", "skip the announced code creation (\"creating d02/ in 30 s\"; that day only, n still starts it)"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
-  [":", "command bar (the aoc CLI grammar)"], ["?", "this help"], ["esc", "close"],
+  [":", "command bar (the aoc CLI grammar)"], ["?", "the keys tab (the day view), this help elsewhere"], ["esc", "close"],
 ];
 
 /** The "about" part of the help overlay: version and self-update. */
@@ -589,6 +576,8 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
   const line = benchLine(view.bench_status, view.bench_job, Date.now(), props.part);
   const busy = !!view.bench_job;
   const bench = <button className="link-btn" onClick={() => props.onBench()}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
+  // Before acceptance the table is dimmed, and says why (b still works).
+  const accepted = !!view.parts.find((p) => p.part === props.part)?.accepted;
   return (
     <section>
       {/* Title and keys on one line each; the status gets its own line, so a
@@ -603,10 +592,11 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
         )}
       </div>
       {line && <div className={`bench-line ${line.tone}`} role="status">{line.text}</div>}
+      {!accepted && <div className="bench-why muted">part {props.part} is not accepted yet: benchmarks compare accepted solutions, so this is dimmed until then (<kbd>b</kbd> measures it anyway, from any tab)</div>}
       {benchmarks.length === 0 ? (
         <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (a fresh VM per run, 2 warmups, 10 measured runs)</div>
       ) : (
-        <div className="table-wrap">
+        <div className={`table-wrap${accepted ? "" : " dimmed"}`}>
           <table className="runs">
             <thead>
               <tr>{many && <th>solution</th>}<th>part</th><th>code</th><th className="num">median</th><th className="num">range</th><th>verdict</th><th>when</th></tr>
@@ -618,7 +608,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
                 <tr key={i} title={[b.reason, odd].filter(Boolean).join(" · ")}>
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
-                  <td><code>{b.code}</code></td>
+                  <td><code>{b.code}</code>{benchRowStale(b, view.commit) && <span className="stale-mark" title="measured on other code than the day's solution commit, or the code changed since"> ◷</span>}</td>
                   <td className={`num${odd ? " unreliable" : ""}`}>{b.runs ? duration(b.median_ns) : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
@@ -630,7 +620,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ not this code (changed since, or not a solution commit){benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }
