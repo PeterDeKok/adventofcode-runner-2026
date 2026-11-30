@@ -60,7 +60,7 @@ kbd {
   padding: 8px 12px; min-height: 40px; display: flex; gap: 10px; align-items: center;
 }
 .badge-test { color: var(--amber); border: 1px solid var(--amber); padding: 0 6px; font-size: 12px; }
-/* 13: public mode: the header's marker, and the cover over a drawing that cannot be faked */
+/* 13: public mode: the footer's marker, and the cover over a drawing that cannot be faked */
 .badge-public { color: var(--green-hi); border: 1px solid var(--green); padding: 0 6px; font-size: 12px; }
 .public-covered { position: relative; min-height: 120px; }
 /* a send that is off in public mode: still shown, dimmed; its title says why */

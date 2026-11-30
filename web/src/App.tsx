@@ -976,7 +976,7 @@ export function App(props: { token: string }) {
     <PublicCtx.Provider value={fk}>
     <div className="app">
       <div className="wrap">
-        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} pub={pub} />
+        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
         {strip && tab !== "mine" && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{shownText(error)}</div>}
@@ -1110,7 +1110,7 @@ export function App(props: { token: string }) {
         ) : upd?.available ? (
           <span className="warn" title={upd.waiting ?? ""}>aoc {upd.latest} available · <button className="link-btn" onClick={() => setHelp(true)}>[?] about</button></span>
         ) : null}
-        <span className="right">gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
+        <span className="right">{pub && <><span className="badge-public" role="status" title="public mode: the story, samples, answers, input, timings, names and paths show as fakes (Settings, or public off in the command bar)">public</span> · </>}gateway {state.gateway}{state.mode === "test" ? " · TEST MODE" : ""} · {clock(new Date(now).toISOString())}</span>
       </footer>
 
       {confirm && (

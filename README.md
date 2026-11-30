@@ -1086,7 +1086,7 @@ badge, runs, output and `samples n/m` agree, and a passing sample still
 passes.
 
 It is this browser's view only: the server, the recorded data and the CLI do
-not change, and the header says `public` while it is on. Whatever would send
+not change, and the footer says `public` while it is on. Whatever would send
 a shown value back is off meanwhile, and says so: submitting, committing,
 adding, confirming, editing or dropping a sample (the buttons, `c`, and
 `samples …` in the command bar), naming an input, saving settings, a
