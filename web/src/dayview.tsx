@@ -1,11 +1,12 @@
 // The day view's frame: the solve strip (solvestrip.ts has its logic), the
 // submit box it opens, and the tabs under it (daytabs.ts).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Api, Part, Preview, Problem, UpdateInfo } from "./api";
 import { CommandRef } from "./CommandBar";
 import { DAY_TABS, type DayTab, type TabLabel } from "./daytabs";
 import type { Strip } from "./readystrip";
 import type { Item, StripAction, StripModel, Tone } from "./solvestrip";
+import { clipped, fitLevel, type FitLevel } from "./stripfit";
 import { About, allKeys, GatewayCard, ReadyStrip, SubmitCard } from "./views";
 import "./day.css";
 
@@ -16,7 +17,7 @@ export function Keys({ k }: { k: string }) {
   return <>{k.split(" ").map((x, i) => <span key={i}>{i > 0 && " "}<kbd>{x}</kbd></span>)}</>;
 }
 
-/** Text that shortens at narrow widths (the strip never drops an item, it shortens it). */
+/** Text that shortens when the strip is short of room (the strip never drops an item, it shortens it). */
 function Short({ text, short }: { text: string; short?: string }) {
   if (!short || short === text) return <>{text}</>;
   return <><span className="l">{text}</span><span className="s">{short}</span></>;
@@ -46,9 +47,10 @@ function ItemView({ it, onAction }: { it: Item; onAction: (a: StripAction) => vo
 /**
  * The solve strip: one sticky line, `day 07 │ [p1 ★] [p2 ·] p │ sent … │
  * next … │ [submit] s`. Lists that do not fit (wrong answers, problems)
- * open over the page under it, so the strip keeps its height; at narrow
- * widths items shorten and the button group wraps to its own line only if
- * it has to.
+ * open over the page under it, so the strip keeps its height. It fits its
+ * width by measurement (stripfit.ts): the full wording, else the short one,
+ * else wrong answers folded, else the button group on its own line. Text is
+ * never clipped.
  */
 export function SolveStrip(props: {
   m: StripModel;
@@ -61,16 +63,38 @@ export function SolveStrip(props: {
   const { m } = props;
   const [pop, setPop] = useState<"wrong" | "problems" | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  // The strip's height, for what sticks under it (the open run, the tabs).
+  const [fit, setFit] = useState<FitLevel>(0);
+  // Lay the strip out at each fit level in turn, before paint, and keep the
+  // lowest where neither the strip nor a segment clips its content. The
+  // width comes from the page, not the content, so a level never changes
+  // what is measured next: no loop, no flicker.
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const l = fitLevel((lv) => {
+      el.dataset.fit = String(lv);
+      const boxes = [el, ...Array.from(el.children)].map((b) => ({ scroll: b.scrollWidth, client: b.clientWidth }));
+      return !clipped(boxes);
+    });
+    el.dataset.fit = String(l);
+    setFit(l);
+  }, []);
+  useLayoutEffect(measure, [m, measure]);
+  // The strip's height, for what sticks under it (the open run, the tabs),
+  // and a new fit when its width changes.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let width = el.clientWidth;
     const set = () => document.documentElement.style.setProperty("--strip-h", `${el.offsetHeight}px`);
     set();
-    const ro = new ResizeObserver(set);
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== width) { width = el.clientWidth; measure(); }
+      set();
+    });
     ro.observe(el);
     return () => { ro.disconnect(); document.documentElement.style.removeProperty("--strip-h"); };
-  }, []);
+  }, [measure]);
   // A click elsewhere closes an open list.
   useEffect(() => {
     if (!pop) return;
@@ -86,7 +110,7 @@ export function SolveStrip(props: {
   const dd = <button className="link-btn dd" onClick={() => act("wrong")} aria-expanded={pop === "wrong"}>{m.wrong.length} wrong ▾</button>;
   return (
     <div className="sstrip-wrap">
-      <div className="sstrip" ref={ref} role="region" aria-label={`day ${m.day} solve strip`}>
+      <div className="sstrip" ref={ref} data-fit={fit} role="region" aria-label={`day ${m.day} solve strip`}>
         <div className="seg"><span className="day"><Short text={m.day} short={m.dayShort} /></span></div>
         <div className="seg parts">
           {m.parts.map((p) => (
@@ -103,10 +127,10 @@ export function SolveStrip(props: {
             ? m.sent.map((it, i) => <ItemView key={i} it={it} onAction={act} />)
             : m.fold ? dd : (
               <>
-                <span className="l sent-list">
+                <span className="wl sent-list">
                   {m.wrong.map((w, i) => <span key={i} className="sent-item"><span className="bad">{w.answer}</span> <span className="muted">{w.hint} {w.at}</span></span>)}
                 </span>
-                <span className="s">{dd}</span>
+                <span className="wd">{dd}</span>
               </>
             )}
           {m.marker && <span className="marker"><ItemView it={m.marker} onAction={act} /></span>}
