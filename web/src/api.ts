@@ -6,7 +6,9 @@ export interface UnlockRef { day: number; at: string }
 export interface FetchState { state: "queued" | "fetching" | "failed"; error?: string; at: string }
 export interface DayTile {
   day: number; unlock: string; locked: boolean; stars: number;
-  story_parts: number; input: boolean; best_wall_ns?: number; fetch?: FetchState;
+  story_parts: number; input: boolean; fetch?: FetchState;
+  /** The solved parts' times, timed ones only: the year overview's, so the blocks add up to the header total. */
+  times?: PartTime[];
 }
 export interface Ready {
   cookie: "stored" | "rejected" | "missing" | "off" | "locked" | "test" | "error"; store: "agent" | "file" | "none";

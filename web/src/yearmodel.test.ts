@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { DayTile, YearOverview } from "./api";
+import type { DayTile, PartTime, YearOverview } from "./api";
 import {
   aggregate, axisPos, basisText, calendarColumns, dayCommit, dayList, dayRows, langTile, logAxis, median, shortSolve,
-  solveBasis, starFill, stepDay, stripNext, tickLabel, tileStyle, tileSub, uncommittedDays,
+  solveBasis, starFill, stepDay, stripNext, tickLabel, tileStyle, tileSub, tileTime, uncommittedDays,
 } from "./yearmodel";
 
 const MS = 1e6;
 
 function tile(day: number, over: Partial<DayTile> = {}): DayTile {
   return { day, unlock: `2015-12-${String(day).padStart(2, "0")}T05:00:00Z`, locked: false, stars: 2, story_parts: 2, input: true, ...over };
+}
+
+function pt(part: number, ns: number, source: "bench" | "run" = "run"): PartTime {
+  return { day: 1, part, ns, source };
 }
 
 function overview(over: Partial<YearOverview> = {}): YearOverview {
@@ -30,7 +34,6 @@ describe("the calendar", () => {
   it("drops the status words but keeps times, countdowns and fetch reasons", () => {
     const now = Date.parse("2015-12-02T04:00:00Z");
     const sub = (t: DayTile, next = 2) => tileSub(t, next, now).text;
-    expect(sub(tile(1, { stars: 1, best_wall_ns: 5.6 * MS }))).toBe("5.6 ms");
     expect(sub(tile(1, { stars: 1 }))).toBe("");
     expect(sub(tile(1, { stars: 0 }))).toBe("");
     expect(sub(tile(1, { stars: 2 }))).toBe("solved");
@@ -55,11 +58,37 @@ describe("the calendar", () => {
       tile(1, { stars: 0, input: false }), tile(1, { stars: 0, story_parts: 0 }),
       tile(1, { stars: 0, fetch: { state: "queued", at: "" } }), tile(1, { stars: 0, fetch: { state: "fetching", at: "" } }),
       tile(1, { stars: 0, fetch: { state: "failed", at: "", error: "a long reason" } }),
-      tile(1, { stars: 2, best_wall_ns: 59.99 * 1000 * MS }), tile(1, { stars: 2, best_wall_ns: 59 * 60_000 * MS }),
+      tile(1, { stars: 2, times: [pt(1, 30 * 1000 * MS), pt(2, 29.99 * 1000 * MS)] }), tile(1, { stars: 2, times: [pt(1, 59 * 60_000 * MS), pt(2, MS)] }),
       tile(2, { locked: true, stars: 0 }), tile(25, { locked: true, stars: 0 }),
     ];
     for (const t of tiles) expect(tileSub(t, 2, now).text.length).toBeLessThanOrEqual(8);
+    for (const ns of [999e3, 9.99 * MS, 999 * MS, 59.99 * 1000 * MS, 59 * 60_000 * MS + 59e9]) {
+      const s = tileSub(tile(1, { stars: 1, times: [pt(1, ns)] }), 2, now);
+      expect(s.tag).toBe("p1");
+      expect(s.text.length).toBeLessThanOrEqual(6); // after the tag
+    }
     expect(tileSub(tile(2, { locked: true, stars: 0 }), 2, now - 99 * 86400_000).text.length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe("a block's time", () => {
+  it("is the sum of both parts' times, each with its source on hover", () => {
+    const s = tileTime(tile(1, { stars: 2, times: [pt(1, 1.5 * MS, "bench"), pt(2, 1.9 * MS)] }));
+    expect(s).toEqual({ text: "3.4 ms", why: "p1 1.5 ms (bench) · p2 1.9 ms (run) · sum 3.4 ms" });
+  });
+  it("is part 1's time with a p1 tag while only part 1 is solved", () => {
+    expect(tileTime(tile(1, { stars: 1, times: [pt(1, 21 * MS)] })))
+      .toEqual({ text: "21ms", tag: "p1", why: "p1 21 ms (run) · part 2 not solved" });
+  });
+  it("shows what is known when a solved part has no timed run, never a made-up sum", () => {
+    expect(tileTime(tile(1, { stars: 2, times: [pt(2, 1.9 * MS)] })))
+      .toEqual({ text: "1.9ms", tag: "p2", why: "p1 no timed run · p2 1.9 ms (run)" });
+    expect(tileTime(tile(1, { stars: 2 }))).toEqual({ text: "solved", why: "p1 no timed run · p2 no timed run" });
+    expect(tileTime(tile(1, { stars: 1 }))).toEqual({ text: "", why: "p1 no timed run · part 2 not solved" });
+  });
+  it("says when a benchmark is unreliable", () => {
+    expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), nondeterministic: true }] })).why)
+      .toBe("p1 1.0 ms (bench, unreliable) · part 2 not solved");
   });
 });
 

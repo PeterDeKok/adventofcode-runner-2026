@@ -8,6 +8,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
@@ -105,10 +106,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 		v.Commits, v.Unborn = days, unborn
 	}
 	for d := 1; d <= v.Days; d++ {
-		var local []bench.Version
-		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
-			local = bench.History(rs, 50)
-		}
+		local := localBench(a.DataDir(), year, d)
 		recs, _, _ := a.Runs.Read(year, d)
 		v.Runs[d-1] = len(recs)
 		if c, code := s.dayCode(year, d); c != nil && code {
@@ -125,18 +123,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 			if v.Commits != nil && v.Commits[d-1].Committed(p) == "" {
 				v.Uncommitted++
 			}
-			t := partTime{Day: d, Part: p}
-			for _, b := range local { // newest version first
-				if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
-					t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
-					break
-				}
-			}
-			if t.NS == 0 {
-				if best := bestWall(mainOnly(recs), a.Inputs, year, d, p); best != nil {
-					t.NS, t.Source = *best, "run"
-				}
-			}
+			t := solvedTime(local, recs, a.Inputs, year, d, p)
 			if t.NS == 0 {
 				v.Untimed = append(v.Untimed, t)
 				continue
@@ -160,6 +147,33 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	v.Part1, v.Part2, v.All = box(p1), box(p2), box(all)
 	v.Solves, v.RankWhy = s.yearSolves(year, v.Days, subs)
 	return v
+}
+
+// solvedTime is a solved part's time, the one the year overview, the
+// header's total and the calendar block all take: the main solution's
+// newest correct personal benchmark median, else its fastest correct
+// personal speed run (bestWall). NS 0: no timed run.
+func solvedTime(local []bench.Version, recs []runs.Record, st inputs.Store, year, d, p int) partTime {
+	t := partTime{Day: d, Part: p}
+	for _, b := range local { // newest version first
+		if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
+			t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
+			return t
+		}
+	}
+	if best := bestWall(mainOnly(recs), st, year, d, p); best != nil {
+		t.NS, t.Source = *best, "run"
+	}
+	return t
+}
+
+// localBench is the day's local benchmark versions, newest first, as the year overview reads them.
+func localBench(dataDir string, year, d int) []bench.Version {
+	rs, err := bench.ReadLocal(dataDir, year, d)
+	if err != nil {
+		return nil
+	}
+	return bench.History(rs, 50)
 }
 
 // mainOnly keeps the main solution's runs.

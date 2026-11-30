@@ -266,7 +266,7 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 		dv = r.waitFor(2, func(dv dayView) bool { return dv.Parts[part-1].Accepted != "" && len(dv.Articles) == 2 })
 	}
 	r.api("GET", "/api/state", nil, &st)
-	if st.Days[1].Stars != 2 || st.Stars != 2 || st.Days[1].BestWallNS == nil {
+	if st.Days[1].Stars != 2 || st.Stars != 2 || len(st.Days[1].Times) != 2 {
 		t.Fatalf("two stars: %+v", st.Days[1])
 	}
 	if dv.Runs[0].Verdict != "correct" || dv.Samples[0].Last == nil {

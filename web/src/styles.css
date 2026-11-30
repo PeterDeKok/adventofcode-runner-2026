@@ -435,6 +435,7 @@ table.runs.folds tr { cursor: pointer; }
 .cal36 .tile { padding: 4px 6px; }
 .cal36 .tile .row { font-size: 14px; align-items: baseline; }
 .cal36 .tile .sub { font-size: 12px; }
+.cal36 .tile .ptag { font-size: 10px; color: var(--muted); margin-right: 4px; } /* "p1 21ms": only part 1 is timed */
 .ystrip {
   display: flex; align-items: center; min-height: 42px; white-space: nowrap; overflow: hidden;
   background: var(--deep); border: 1px solid var(--line-2); font-size: 14px;
@@ -464,6 +465,7 @@ table.runs.folds tr { cursor: pointer; }
   .cal36 { gap: 4px; }
   .cal36 .tile { padding: 4px; }
   .cal36 .tile .sub { font-size: 11px; } /* 8 characters ("23:59:59", "no input") in a 960 px row of 13 */
+  .cal36 .tile .ptag { font-size: 9px; margin-right: 2px; } /* and "p1 12.35s" */
   .cal36 .tile.next .row span:last-child { font-size: 11px; } /* "08 locked" in a 960 px row of 12 */
 }
 .yearview { display: flex; flex-direction: column; gap: 18px; }

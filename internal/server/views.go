@@ -76,7 +76,9 @@ type dayTile struct {
 	Stars      int       `json:"stars"`
 	StoryParts int       `json:"story_parts"`
 	Input      bool      `json:"input"`
-	BestWallNS *int64    `json:"best_wall_ns,omitempty"`
+	// Times are the solved parts' times (solvedTime), timed ones only, so
+	// the blocks add up to the header's total.
+	Times []partTime `json:"times,omitempty"`
 	// Fetch is an on-demand fetch of this day: queued, fetching or failed.
 	Fetch *fetchState `json:"fetch,omitempty"`
 }
@@ -112,10 +114,19 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	cache := a.Cache()
 	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
 		t := dayTile{Day: d, Unlock: calendar.Unlock(year, d), Locked: !calendar.Unlocked(year, d, now)}
+		recs, _, _ := a.Runs.Read(year, d)
+		var local []bench.Version
 		for p := 1; p <= 2; p++ {
 			_, solved := a.Inputs.Solved(year, d, p)
-			if _, ok := submissions.AcceptedAt(subs, d, p); ok || solved {
-				t.Stars++
+			if _, ok := submissions.AcceptedAt(subs, d, p); !ok && !solved {
+				continue
+			}
+			t.Stars++
+			if local == nil {
+				local = localBench(a.DataDir(), year, d)
+			}
+			if pt := solvedTime(local, recs, a.Inputs, year, d, p); pt.NS > 0 {
+				t.Times = append(t.Times, pt)
 			}
 		}
 		v.Stars += t.Stars
@@ -124,9 +135,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 		_, t.Input, _ = a.Inputs.Personal(year, d)
 		t.Fetch = s.fetchStatus(year, d)
-		if recs, _, err := a.Runs.Read(year, d); err == nil {
-			t.BestWallNS = bestWall(recs, a.Inputs, year, d, 0)
-		}
 		v.Days = append(v.Days, t)
 	}
 	v.Ready = s.ready()
@@ -191,14 +199,14 @@ func (s *Server) ready() readyView {
 	return rv
 }
 
-// bestWall is the fastest correct personal run (part 0: either part) in
+// bestWall is the fastest correct personal run of a part in
 // speed: a debug or draw run's time includes its logging and drawing, so it
 // says nothing about the solution. Runs from before modes count as speed.
 func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
 	var best *int64
 	answers := map[string]inputs.Answers{}
 	for _, r := range recs {
-		if !r.Personal || (part != 0 && r.Part != part) || r.Metrics.WallNS == nil || contract.RunMode(r.Variant) != contract.ModeSpeed {
+		if !r.Personal || r.Part != part || r.Metrics.WallNS == nil || contract.RunMode(r.Variant) != contract.ModeSpeed {
 			continue
 		}
 		a, ok := answers[r.Input]

@@ -91,7 +91,7 @@ function Stars({ n }: { n: number }) {
   );
 }
 
-/** The day blocks: number and stars, then the best time, the countdown or why there is nothing yet. */
+/** The day blocks: number and stars, then the day's runtime (both parts summed), the countdown or why there is nothing yet. */
 export function Calendar(props: { days: DayTile[]; current: number; now: number; onPick: (d: number) => void }) {
   const nextLocked = props.days.find((d) => d.locked)?.day;
   return (
@@ -107,7 +107,7 @@ export function Calendar(props: { days: DayTile[]; current: number; now: number;
             title={t.locked ? undefined : `day ${t.day}: ${t.stars} of 2 stars${sub.why ? ` · ${sub.why}` : ""}`}>
             <div className="row"><span>{pad2(t.day)}</span><span>{right}</span></div>
             {/* Always two lines, so every block's number sits at the same height. */}
-            <div className="sub">{sub.text || "\u00a0"}</div>
+            <div className="sub">{sub.tag && <span className="ptag">{sub.tag}</span>}{sub.text || "\u00a0"}</div>
           </button>
         );
       })}

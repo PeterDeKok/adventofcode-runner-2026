@@ -20,6 +20,33 @@ export function starFill(y: YearRef): number {
   return Math.min(1, Math.max(0, y.stars / (2 * y.days)));
 }
 
+/** A block's second line: its text, a muted part tag before it ("p1"), the full story for the tooltip. */
+export interface TileSub { text: string; tag?: string; why?: string }
+
+/**
+ * A solved day's block time: the sum of both parts' times, each the one the
+ * year overview and the header total take (the server's times), so the
+ * blocks add up to that total. One part timed: its time, compact, with its
+ * part as the tag ("p1" + "21ms"). None: no number, only the tooltip.
+ */
+export function tileTime(t: DayTile): TileSub {
+  const solved = [1, 2].slice(0, t.stars); // part 2 opens only after part 1
+  const times = solved.map((p) => t.times?.find((x) => x.part === p));
+  const what = solved.map((p, i) => {
+    const pt = times[i];
+    if (!pt) return `p${p} no timed run`;
+    return `p${p} ${duration(pt.ns)} (${pt.source ?? "run"}${pt.nondeterministic ? ", unreliable" : ""})`;
+  });
+  if (t.stars === 1) what.push("part 2 not solved");
+  const timed = times.filter((x): x is PartTime => !!x);
+  if (timed.length === 0) return { text: t.stars === 2 ? "solved" : "", why: what.join(" · ") };
+  if (timed.length === 2) {
+    const sum = timed[0].ns + timed[1].ns;
+    return { text: duration(sum), why: [...what, `sum ${duration(sum)}`].join(" · ") };
+  }
+  return { text: duration(timed[0].ns).replace(" ", ""), tag: `p${timed[0].part}`, why: what.join(" · ") };
+}
+
 /** A fetch state as a block label, at most 8 characters to fit the block; fetchWhy has the full reason. */
 export function fetchLabel(f: FetchState): string {
   return f.state === "queued" ? "queued" : f.state === "fetching" ? "fetching" : "failed";
@@ -33,11 +60,11 @@ export function fetchWhy(f: FetchState): string {
 /**
  * A calendar block's second line. Status words ("part 1 open") are gone:
  * the stars say that. What is left is the best time, the unlock, and why
- * a day has nothing to show yet (its fetch). At most 8 characters, so it
- * fits the block at every width (13 blocks in a 960 px row, styles.css);
- * the reason in full is in why, for the tooltip.
+ * a day has nothing to show yet (its fetch). At most 8 characters (6 after
+ * a part tag), so it fits the block at every width (13 blocks in a 960 px
+ * row, styles.css); the reason in full is in why, for the tooltip.
  */
-export function tileSub(t: DayTile, nextLocked: number | undefined, now: number): { text: string; why?: string } {
+export function tileSub(t: DayTile, nextLocked: number | undefined, now: number): TileSub {
   if (t.locked) {
     if (t.day !== nextLocked) return { text: `Dec ${t.day}` };
     const left = Date.parse(t.unlock) - now;
@@ -45,7 +72,7 @@ export function tileSub(t: DayTile, nextLocked: number | undefined, now: number)
     if (left < 86400_000) return { text: countdown(left) };
     return { text: `${Math.floor(left / 86400_000)}d ${pad2(Math.floor(left / 3600_000) % 24)}h`, why: `unlocks in ${countdown(left)}` };
   }
-  if (t.stars > 0) return { text: t.best_wall_ns ? duration(t.best_wall_ns) : t.stars === 2 ? "solved" : "" };
+  if (t.stars > 0) return tileTime(t);
   if (t.fetch) return { text: fetchLabel(t.fetch), why: fetchWhy(t.fetch) };
   if (t.story_parts === 0) return { text: "no story", why: "story and input not fetched yet" };
   return t.input ? { text: "" } : { text: "no input", why: "input not fetched yet" };

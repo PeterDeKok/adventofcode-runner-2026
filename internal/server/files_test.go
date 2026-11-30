@@ -133,6 +133,13 @@ func TestYearOverview(t *testing.T) {
 		len(v.Untimed) != 1 || v.Untimed[0].Day != 2 || v.Part1 == nil || v.Part1.N != 1 || v.Part2 != nil || v.Slowest == nil {
 		t.Fatalf("overview: %+v", v)
 	}
+	// The calendar blocks take the same times, so they add up to the total.
+	var st stateView
+	r.api("GET", "/api/state", nil, &st)
+	if len(st.Days[0].Times) != 1 || st.Days[0].Times[0] != v.Times[0] || len(st.Days[1].Times) != 0 || st.Days[1].Stars != 1 ||
+		v.All == nil || st.Days[0].Times[0].NS != v.All.Total {
+		t.Fatalf("blocks: %+v %+v, overview %+v", st.Days[0], st.Days[1], v.Times)
+	}
 	recs, _, _ := a.Runs.Read(2026, 1)
 	if len(v.Runs) != v.Days || len(recs) == 0 || v.Runs[0] != len(recs) || v.Runs[1] != 0 || len(v.Langs) != v.Days {
 		t.Fatalf("runs per day: %+v", v.Runs)
