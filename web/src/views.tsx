@@ -397,22 +397,29 @@ export function DaySummary(props: { view: DayView }) {
   const wrong = view.parts.filter((p) => p.wrong_count > 0).map((p) => `${p.wrong_count} (part ${p.part})`);
   const code = codeRow(view);
   const fetchedAt = fetchedRow(view);
+  // Two columns, the parts left and the day's facts right; one column, parts
+  // first, below about 1100 px (day.css). Labels in a fixed column, values
+  // right after them.
   return (
-    <section className="card">
-      <div className="title">-- day {pad2(view.day)} --</div>
-      <div className="kv">
-        {view.parts.map((p) => <PartLine key={p.part} p={p} />)}
-        {view.solutions.length > 1 && (
-          <div><span>solutions</span><span>{view.solutions.map((s) => {
-            const best = view.parts.map((p) => p.best_by_solution?.[s]).filter((x): x is number => x !== undefined);
-            return `${s}${s === view.bench ? " (bench)" : ""}${best.length ? " " + best.map((b) => duration(b)).join(" / ") : ""}`;
-          }).join(" · ")}</span></div>
-        )}
-        <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
-        <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
-        {code && <div><span>code</span><span title={code.title}>{code.text}</span></div>}
-        {view.commit && <CommitLine s={view.commit} />}
-        <div><span>fetched</span><span><span className="nowrap">story {fetchedAt.story}</span> · <span className="nowrap">input <span className={view.input ? undefined : "warn"} title={view.input ? undefined : "not fetched"}>{fetchedAt.input}</span></span></span></div>
+    <section className="day-facts" aria-label={`day ${view.day} facts`}>
+      <div className="sec-head"><span>-- day {pad2(view.day)} --</span></div>
+      <div className="facts-cols">
+        <div className="facts">
+          {view.parts.map((p) => <PartLine key={p.part} p={p} />)}
+          {view.solutions.length > 1 && (
+            <div><span>solutions</span><span>{view.solutions.map((s) => {
+              const best = view.parts.map((p) => p.best_by_solution?.[s]).filter((x): x is number => x !== undefined);
+              return `${s}${s === view.bench ? " (bench)" : ""}${best.length ? " " + best.map((b) => duration(b)).join(" / ") : ""}`;
+            }).join(" · ")}</span></div>
+          )}
+        </div>
+        <div className="facts">
+          <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
+          <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
+          {code && <div><span>code</span><span title={code.title}>{code.text}</span></div>}
+          {view.commit && <CommitLine s={view.commit} />}
+          <div><span>fetched</span><span><span className="nowrap">story {fetchedAt.story}</span> · <span className="nowrap">input <span className={view.input ? undefined : "warn"} title={view.input ? undefined : "not fetched"}>{fetchedAt.input}</span></span></span></div>
+        </div>
       </div>
     </section>
   );
@@ -429,7 +436,7 @@ function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
     const st = p.star && starLine(p.star);
     return (
-      <div><span className="nowrap">part {p.part} <span className="gold">*</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}
+      <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}
         {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}
       </span></div>
     );
