@@ -144,7 +144,7 @@ describe("after both parts", () => {
     expect(m.state).toBe("commit");
     expect(m.sentLabel).toBe("solved");
     expect(texts(m.sent)).toBe("★ 0:12:08 ★ 0:34:40");
-    expect(texts(m.next)).toBe("commit part 2 · then b benchmark");
+    expect(texts(m.next)).toBe("commit part 2"); // benchmarks are not a step
     expect(m.button).toMatchObject({ kind: "commit", key: "C", disabled: false });
   });
   it("code changed after the commit goes back to the commit step, benchmarks stale", () => {

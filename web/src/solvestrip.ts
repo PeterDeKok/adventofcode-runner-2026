@@ -217,7 +217,6 @@ export function solveStrip(i: StripInput): StripModel {
         ? [{ text: `commit ${unc.length === 2 ? "parts 1 + 2" : `part ${unc[0]}`}`, tone: "" }]
         : [{ text: `~ ${dir} changed since commit`, short: "~ changed since commit", tone: "warn", title: "git status lists files of this day's code: C commits them" }];
       if (unc.length === 0 && bench !== "none") next.push({ text: "· bench", tone: "stale", stale: true, title: "the benchmarks were measured on the code before these changes" });
-      else if (bench !== "current") next.push({ text: "· then b benchmark", short: "· then b", tone: "muted" });
       return {
         ...base, sentLabel: "solved", sent: stars, next, state: "commit",
         button: { kind: "commit", label: "[commit]", key: "C", disabled: i.busy, why: i.busy ? "a command is running" : undefined },
