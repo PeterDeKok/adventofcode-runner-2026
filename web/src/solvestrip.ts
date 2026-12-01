@@ -4,7 +4,7 @@
 // before (submitflow.ts). Pure functions of the day's data, the answer box
 // and the time, so every state can be tested: nothing here guesses from
 // timing ("smart yes, magic no").
-import type { CommitStatus, DayView, Part, Preview, Sample, Submission } from "./api";
+import type { BenchVersion, CommitStatus, DayView, Part, Preview, Sample, Submission } from "./api";
 import { countdown, clock, pad2 } from "./format";
 import { mmss } from "./readystrip";
 import { solveTime } from "./solvetime";
@@ -132,29 +132,40 @@ function atSolution(commit: string | undefined, c: CommitStatus): boolean {
 }
 
 /**
- * A benchmark row measured on other code than a solution commit, or before
- * the day's code changed since (◷ in the stats tab). Without git there is
- * nothing to compare with: never stale.
+ * Whether a benchmark row is of the day's code now. By the code hash (the
+ * files the day's runs see) when both are known: a benchmark taken before
+ * the commit, on a dirty tree, is current once that code is committed
+ * unchanged. Without either hash (older results), by git: measured on a
+ * clean tree at a solution commit, nothing changed since; without git, by
+ * nothing (undefined).
  */
-export function benchRowStale(b: { commit?: string; dirty?: boolean }, c: CommitStatus | undefined): boolean {
-  if (!c) return false;
-  return !!c.changed || !!b.dirty || !atSolution(b.commit, c);
+function rowCurrent(b: Pick<BenchVersion, "code_hash" | "commit" | "dirty">, c: CommitStatus | undefined, codeHash: string | undefined): boolean | undefined {
+  if (codeHash && b.code_hash) return b.code_hash === codeHash;
+  if (!c) return undefined;
+  return !c.changed && !b.dirty && atSolution(b.commit, c);
 }
 
 /**
- * Whether the day's benchmarks are for the code as it is: "current" when a
- * benchmark of each accepted part was measured on a clean tree at one of
- * the day's solution commits and nothing changed since; "stale" when there
- * are benchmarks but not of this code; "none" without any.
+ * A benchmark row of other code than the day's now (◷ in the stats tab).
+ * Without the hashes or git there is nothing to compare with: never stale.
  */
-export function benchState(v: Pick<DayView, "benchmarks" | "commit" | "parts" | "bench">): "current" | "stale" | "none" {
+export function benchRowStale(b: Pick<BenchVersion, "code_hash" | "commit" | "dirty">, c: CommitStatus | undefined, codeHash?: string): boolean {
+  return rowCurrent(b, c, codeHash) === false;
+}
+
+/**
+ * Whether the day's benchmarks are for the code as it is: "current" when
+ * each accepted part has a benchmark of the bench solution on the day's
+ * code now (benchRowStale's rule; a row known by neither hash nor git does
+ * not count); "stale" when there are benchmarks but not of this code;
+ * "none" without any.
+ */
+export function benchState(v: Pick<DayView, "benchmarks" | "commit" | "parts" | "bench" | "code_hash">): "current" | "stale" | "none" {
   const all = v.benchmarks ?? [];
   if (all.length === 0) return "none";
-  const c = v.commit;
-  if (!c || c.changed) return "stale";
   const sol = v.bench || "main";
   const ok = v.parts.filter((p) => p.accepted).every((p) =>
-    all.some((b) => b.part === p.part && (b.solution || "main") === sol && !benchRowStale(b, c)));
+    all.some((b) => b.part === p.part && (b.solution || "main") === sol && rowCurrent(b, v.commit, v.code_hash) === true));
   return ok ? "current" : "stale";
 }
 
@@ -216,7 +227,7 @@ export function solveStrip(i: StripInput): StripModel {
       const next: Item[] = unc.length > 0
         ? [{ text: `commit ${unc.length === 2 ? "parts 1 + 2" : `part ${unc[0]}`}`, tone: "" }]
         : [{ text: `~ ${dir} changed since commit`, short: "~ changed since commit", tone: "warn", title: "git status lists files of this day's code: C commits them" }];
-      if (unc.length === 0 && bench !== "none") next.push({ text: "· bench", tone: "stale", stale: true, title: "the benchmarks were measured on the code before these changes" });
+      if (unc.length === 0 && bench === "stale") next.push({ text: "· bench", tone: "stale", stale: true, title: "the benchmarks were measured on the code before these changes" });
       return {
         ...base, sentLabel: "solved", sent: stars, next, state: "commit",
         button: { kind: "commit", label: "[commit]", key: "C", disabled: i.busy, why: i.busy ? "a command is running" : undefined },
@@ -225,9 +236,11 @@ export function solveStrip(i: StripInput): StripModel {
     const next: Item[] = [];
     if (c && committedAny) next.push({ text: "✓ committed", short: "✓", tone: "ok", title: `solution commit ${c.parts.filter(Boolean).join(" · ")}` });
     else if (!c) next.push({ text: v.code ? "no git repo: nothing to commit" : "no code here", short: v.code ? "no git" : "no code", tone: "muted" });
+    // Each item after the first carries its own "· " (the strip only spaces them).
+    const sep = next.length > 0 ? "· " : "";
     next.push(bench === "current"
-      ? { text: "bench ✓", tone: "ok", title: "benchmarked at this commit" }
-      : { text: bench === "stale" ? "bench ◷ — b" : "bench — b", short: "bench —", tone: "muted", title: bench === "stale" ? "the benchmarks are of other code: b measures this one" : "not benchmarked yet: b measures it" });
+      ? { text: `${sep}bench ✓`, tone: "ok", title: "benchmarked on this code" }
+      : { text: `${sep}${bench === "stale" ? "bench ◷ — b" : "bench — b"}`, short: `${sep}bench —`, tone: "muted", title: bench === "stale" ? "the benchmarks are of other code: b measures this one" : "not benchmarked yet: b measures it" });
     if (i.nextDay !== null) next.push({ text: `· day ${pad2(i.nextDay)} open`, short: `· d${pad2(i.nextDay)}`, tone: "link", action: "gonext", key: "g n" });
     return {
       ...base, sentLabel: "solved", sent: stars, next, state: "done",

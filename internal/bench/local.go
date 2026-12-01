@@ -144,7 +144,8 @@ func appendLocal(root string, r LocalResult) error {
 type Version struct {
 	Solution  string    `json:"solution"` // "main" for main
 	Part      int       `json:"part"`
-	Code      string    `json:"code"` // short commit, "+edits <tree>" when dirty
+	Code      string    `json:"code"`                // short commit, "+edits <tree>" when dirty
+	CodeHash  string    `json:"code_hash,omitempty"` // the day's code measured (LocalResult.Code): current when it is DayView.code_hash, however git stood (absent: older results)
 	Commit    string    `json:"commit,omitempty"`
 	Dirty     bool      `json:"dirty,omitempty"`
 	MedianNS  int64     `json:"median_ns,omitempty"`
@@ -206,6 +207,9 @@ func History(rs []LocalResult, n int) []Version {
 		}
 		if a.best == nil || (r.Personal && !a.best.Personal) {
 			a.best = r
+		}
+		if a.v.CodeHash == "" {
+			a.v.CodeHash = r.Code
 		}
 	}
 	sort.SliceStable(groups, func(i, j int) bool {

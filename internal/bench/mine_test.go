@@ -260,3 +260,25 @@ func TestMineCachedAndForce(t *testing.T) {
 		t.Fatalf("after force: %+v", sum)
 	}
 }
+
+// TestHistoryCodeHash: a version carries the hash of the day's code it
+// measured, so a benchmark taken before the commit (dirty, at the previous
+// HEAD) and the clean one after it both say which code they are of.
+func TestHistoryCodeHash(t *testing.T) {
+	rs := []LocalResult{
+		{Part: 1, Commit: "aaaa1111", Dirty: true, Tree: "tree0001", Code: "day-hash-1", Personal: true},
+		{Part: 1, Commit: "bbbb2222", Tree: "tree0001", Code: "day-hash-1", Personal: true},
+		{Part: 1, Commit: "cccc3333", Tree: "tree0002"}, // older result: no code hash
+	}
+	h := History(rs, 5)
+	if len(h) != 3 {
+		t.Fatalf("versions: %+v", h)
+	}
+	got := map[string]string{}
+	for _, v := range h {
+		got[v.Code] = v.CodeHash
+	}
+	if got["aaaa1111 +edits tree0001"] != "day-hash-1" || got["bbbb2222"] != "day-hash-1" || got["cccc3333"] != "" {
+		t.Fatalf("code hashes: %v", got)
+	}
+}

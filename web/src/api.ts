@@ -212,6 +212,7 @@ export interface YearOverview {
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {
   solution: string; part: number; code: string; commit?: string; dirty?: boolean;
+  code_hash?: string; // the day's code it measured: of the code now when it is DayView.code_hash (absent: older results)
   median_ns?: number; lo_ns?: number; hi_ns?: number; runs: number;
   verdict: string; reason?: string; canonical: boolean; team?: boolean; personal: boolean; at: string;
   nondeterministic?: boolean; differs?: string; // its runs printed different answers ("7291 ×8 · 7290 ×5"): times unreliable

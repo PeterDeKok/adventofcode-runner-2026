@@ -683,7 +683,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
                 <tr key={i} title={[b.reason, odd].filter(Boolean).join(" · ")}>
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
-                  <td><code>{b.code}</code>{benchRowStale(b, view.commit) && <span className="stale-mark" title="measured on other code than the day's solution commit, or the code changed since"> ◷</span>}</td>
+                  <td><code>{b.code}</code>{benchRowStale(b, view.commit, view.code_hash) && <span className="stale-mark" title="benchmarked on other code than the day's code now"> ◷</span>}</td>
                   <td className={`num${odd ? " unreliable" : ""}`}>{b.runs ? duration(b.median_ns) : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
@@ -695,7 +695,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ not this code (changed since, or not a solution commit){benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }
