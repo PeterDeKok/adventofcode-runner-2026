@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
@@ -44,7 +45,7 @@ func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no solutions repo for %d: %w", year, err)
 	}
-	g := commit.Git{Dir: c.Dir}
+	g := commit.Git{Dir: c.Dir, Env: a.gitEnv()}
 	st, err := g.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -365,4 +366,17 @@ func (a *App) MakeCommits(ctx context.Context, d *Draft) ([]commit.Made, error) 
 		made = append(made, m)
 	}
 	return made, nil
+}
+
+// gitEnv is git's environment for commits: the profile's agent socket, when
+// one is set, as SSH_AUTH_SOCK, so a signed commit asks the same agent the
+// cookie does. The daemon runs under systemd, whose SSH_AUTH_SOCK is often
+// another agent (GNOME keyring) without the signing key. nil: as is.
+func (a *App) gitEnv() []string {
+	sock := a.Config.Profile.Secret.AgentSocket
+	if sock == "" {
+		return nil
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SSH_AUTH_SOCK=") })
+	return append(env, "SSH_AUTH_SOCK="+sock)
 }

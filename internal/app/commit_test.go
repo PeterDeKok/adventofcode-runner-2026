@@ -394,3 +394,23 @@ func TestCatchUpUnbornRepo(t *testing.T) {
 		t.Fatalf("again: %+v %v", d.Plan, err)
 	}
 }
+
+// The daemon's SSH_AUTH_SOCK (systemd's) may be an agent without the signing
+// key: commits use the profile's agent, as the cookie does.
+func TestGitEnvUsesTheProfilesAgent(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "/elsewhere/agent")
+	a := &App{}
+	if env := a.gitEnv(); env != nil {
+		t.Fatalf("no agent in the profile: git's environment as is, got %d vars", len(env))
+	}
+	a.Config.Profile.Secret.AgentSocket = "/vault/agent.sock"
+	var socks []string
+	for _, kv := range a.gitEnv() {
+		if strings.HasPrefix(kv, "SSH_AUTH_SOCK=") {
+			socks = append(socks, kv)
+		}
+	}
+	if len(socks) != 1 || socks[0] != "SSH_AUTH_SOCK=/vault/agent.sock" {
+		t.Fatalf("SSH_AUTH_SOCK = %v, want only the profile's", socks)
+	}
+}
