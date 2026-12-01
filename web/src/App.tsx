@@ -833,7 +833,9 @@ export function App(props: { token: string }) {
         return;
       }
       if (help && e.key !== "?") { if (e.key === "Escape") setHelp(false); return; }
-      if (cmd !== null) return;
+      // The command bar's input handles its own esc; this one is for when it
+      // lost focus (alt-tab back, a click on the page).
+      if (cmd !== null) { if (e.key === "Escape") { e.preventDefault(); setCmd(null); } return; }
       const { st, action, wait } = handleKey(keyState.current, e.key, days);
       keyState.current = st;
       setJump(st.pending);
