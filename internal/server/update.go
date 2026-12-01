@@ -64,7 +64,7 @@ func (s *Server) updateView() (updateView, error) {
 			v.Waiting = d.Reason
 		}
 	}
-	if st.AppliedTo != "" && st.AppliedTo != u.Current && st.AppliedAt.After(s.started) {
+	if st.AppliedTo != "" && st.AppliedTo != u.Current && !st.AppliedAt.Before(s.startedApp) {
 		v.Restart = st.AppliedTo
 	}
 	return v, nil

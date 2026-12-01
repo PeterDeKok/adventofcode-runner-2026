@@ -52,6 +52,9 @@ type Server struct {
 	OnTeamNeedsUpdate func()
 
 	started time.Time
+	// startedApp is the start on the app's clock, for times the app's clock
+	// wrote (an update's applied_at): started is wall time, for the status.
+	startedApp time.Time
 
 	cmdMu   sync.Mutex  // guards running and watchRuns
 	running *runningCmd // the command in progress; commands run one at a time
@@ -88,7 +91,7 @@ func New(a *app.App, year int, static fs.FS) *Server {
 		panic(err)
 	}
 	s := &Server{App: a, Year: year, Token: hex.EncodeToString(b[:]), Static: static,
-		started: time.Now()}
+		started: time.Now(), startedApp: a.Clock.Now()}
 	a.AcceptedHook = s.queueSync
 	return s
 }
