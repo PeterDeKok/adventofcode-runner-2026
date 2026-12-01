@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api";
 import { DRAW_MAX, nearestX, parseData, sortedSeries, thinLine, ticks, type Frames, type Points } from "./viz";
 import { fileView } from "./runtab";
-import { fileNotes, frameCounter, FrameModel } from "./framemodel";
+import { fileNotes, frameCounter, FrameModel, type Shown } from "./framemodel";
+import { drawingGrids, exportBlocked, type ExportCtx } from "./exportmodel";
+import { heatStill, pixelStill, readTheme, textStill, type Movie, type Still } from "./exportdraw";
+import { ExportButtons } from "./exportdialog";
+import type { HeatLook } from "./heatview";
 import { autoMode, CharIndex, loadMode, saveMode, type DrawMode } from "./pixels";
 import { PixelView } from "./pixelview";
 import { HeatView } from "./heatview";
-import { frameGrid } from "./textgrid";
+import { frameGrid, type TextGrid } from "./textgrid";
 import { TextView } from "./textview";
 import { gridMasker } from "./publicmode";
 import { Covered, usePublic } from "./publicview";
@@ -43,7 +47,7 @@ export function useRunFiles(api: Api | undefined, day: number | undefined, id: s
  * text shows as text; anything else is reached through [open ↗] and the
  * copied path.
  */
-export function FileTab(props: { api: Api; day: number; id: string; name: string; list: FileList }) {
+export function FileTab(props: { api: Api; day: number; id: string; name: string; list: FileList; ctx?: ExportCtx }) {
   const { api, day, id, name, list } = props;
   const view = fileView(name);
   const big = (list.files.find((f) => f.name === name)?.size ?? 0) > DRAW_MAX;
@@ -72,7 +76,7 @@ export function FileTab(props: { api: Api; day: number; id: string; name: string
   if (!data) return <div className="muted">not a known shape: one JSON object per line, either {"{\"x\": 1, \"y\": 2, \"series\": \"name\"}"} or {"{\"frame\": [\"row\", …], \"label\": \"…\"}"}</div>;
   return (
     <div className="data-view">
-      {data.kind === "points" ? <Covered on={pub} what="a chart of values from your input"><PointsChart data={data} /></Covered> : <FramesPlayer data={data} name={name} />}
+      {data.kind === "points" ? <Covered on={pub} what="a chart of values from your input"><PointsChart data={data} /></Covered> : <FramesPlayer data={data} name={name} ctx={props.ctx} />}
       {data.skipped > 0 && <div className="muted">{data.skipped} line(s) skipped</div>}
     </div>
   );
@@ -163,13 +167,15 @@ export function PointsChart(props: { data: Points }) {
   );
 }
 
+const themeFg = () => readTheme().fg;
+
 /**
  * Frames (rows of text) played as an animation, rebuilt from the file's
  * compact lines as they are shown; as text, or as pixels (automatically
  * for big drawings; the choice is remembered per drawing name). A heat
  * file is numbers, not text: always the heat view, no text view.
  */
-export function FramesPlayer(props: { data: Frames; name?: string }) {
+export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportCtx }) {
   const { data, name } = props;
   const model = useMemo(() => new FrameModel(data), [data]);
   const index = useMemo(() => new CharIndex(data.chars), [data]);
@@ -192,6 +198,38 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
   const mask = useMemo(() => (pub ? gridMasker(pub) : null), [pub]);
   const grid = useMemo(() => (mask ? mask(frameGrid(f)) : frameGrid(f)), [f, mask]);
   const notes = useMemo(() => fileNotes(props.data), [props.data]);
+
+  // Export: the frame shown, in the view shown, and all frames at the player's pace.
+  // Text carries public mode's fakes (drawingGrids); pixels and heat are covered then, so not exported.
+  const view = data.heat ? "heat" : mode === "pixels" ? "pixels" : "text";
+  const blocked = exportBlocked(!!pub, view);
+  const heatLook = useRef<HeatLook | null>(null);
+  const exportCtx = useMemo(() => ({ ...props.ctx, name: name ?? "drawing" }), [props.ctx, name]);
+  const placeOf = (s: Shown): [string, string] => [frameCounter(s, count), `frame-${s.n ?? s.index + 1}`];
+  const stillOf = (s: Shown, g: TextGrid | null): Still => {
+    const [where, tag] = placeOf(s);
+    if (view === "text") return textStill(g ?? frameGrid(s), content, where, tag, themeFg);
+    if (view === "pixels") return pixelStill(s, index, content, where, tag);
+    return heatStill(s, () => heatLook.current, content, where, tag);
+  };
+  const still = useMemo(() => (blocked ? null : stillOf(f, grid)), [f, grid, view, blocked, index, content, count]);
+  const movie = useMemo(() => {
+    if (blocked || count < 2) return undefined;
+    return (): Movie => {
+      const m = new FrameModel(data);
+      const grids = drawingGrids(m, pub);
+      const ov = { current: null };
+      return {
+        times: Array.from({ length: count }, (_, k) => (k * 1000) / fps), last: 1000 / fps,
+        at(k) {
+          const s = m.frame(k);
+          if (view !== "text") return stillOf(s, null);
+          const [where, tag] = placeOf(s);
+          return textStill(grids(k), content, where, tag, themeFg, ov);
+        },
+      };
+    };
+  }, [blocked, count, data, pub, fps, view, index, content]);
   return (
     <div className="replay">
       <div className="tabs">
@@ -205,6 +243,7 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
           <button className={"link-btn" + (mode === "text" ? " on" : "")} onClick={() => setMode("text")} title="the frame as text">[text]</button>
           <button className={"link-btn" + (mode === "pixels" ? " on" : "")} onClick={() => setMode("pixels")} title="one cell per character, coloured">[pixels]</button>
         </>}
+        <ExportButtons still={still} movie={movie} ctx={exportCtx} blocked={blocked} />
         <span className="muted"><span className="replay-frame">{frameCounter(f, count)}</span>{f.label ? ` · ${pub ? pub.text(f.label) : f.label}` : ""}</span>
       </div>
       {notes.thinned && <div className="muted">{notes.thinned}</div>}
@@ -212,7 +251,7 @@ export function FramesPlayer(props: { data: Frames; name?: string }) {
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
       {data.heat ? (
-        <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} /></Covered>
+        <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} lookRef={heatLook} /></Covered>
       ) : mode === "pixels" ? (
         <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} /></Covered>
       ) : (

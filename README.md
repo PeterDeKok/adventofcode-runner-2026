@@ -527,6 +527,19 @@ yours, and aoc keeps it:
   points file, each under its file name (the output, logs and replay are
   where they were). `[draw]` next to a data file in the files list draws
   that one file on its own, as before.
+- **Export:** the replay and the frames players have `[save frame]`, which
+  saves the frame shown as a PNG at once, and `[export…]`, a dialog with a
+  preview: this frame or a video (where something moves), fit to content
+  (cropped to what is drawn, a margin round it, scaled by a whole number to
+  at least ~1200 px wide, at most 4096) or 1920×1080 (centred), a caption
+  line (`2026 · day 1 · p1 · replay · frame 12/40`), `[copy]` to the
+  clipboard where the browser can. A video plays the replay or drawing at
+  its own pace, or sped up to about 10 s (never slowed down), and records
+  it live: MP4 where the browser records it, else WebM (Firefox), with its
+  duration written in so players can seek. Keep the tab visible while it
+  records. The image uses the dashboard's colours on its page background,
+  and the choices are kept in this browser. In public mode the text views
+  export their fakes; the covered pixel and heat views do not export.
 - **Never for benchmarks:** benchmark runs are neither streamed nor
   recorded, and get no `$AOC_OUT`.
 

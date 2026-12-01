@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { Api, BenchVersion, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
@@ -208,6 +208,8 @@ function RunDetails(props: {
   const { r } = props;
   const { list, err } = useRunFiles(props.api, props.day, r.id, r.files ?? 0);
   const [copied, setCopied] = useState<string | null>(null);
+  // What an export of the replay or a drawing says it shows.
+  const exportCtx = useMemo(() => ({ year: r.year, day: r.day, part: r.part }), [r.year, r.day, r.part]);
   const extra = list ? fileLabels(list.files.map((f) => f.name)).map((f) => ({
     tab: fileTab(f.name), label: f.label, title: `${f.name} · ${list.files.find((x) => x.name === f.name)?.size ?? 0} bytes`,
   })) : [];
@@ -235,10 +237,10 @@ function RunDetails(props: {
       <div className="facts">{facts}</div>
       {err && <div className="bad">files: {err}</div>}
       {props.loadOutput && (
-        <RunOutput id={r.id} load={props.loadOutput} hasOutput={!!r.output} tab={props.tab} onTab={props.onTab} extra={extra}
+        <RunOutput id={r.id} load={props.loadOutput} hasOutput={!!r.output} tab={props.tab} onTab={props.onTab} extra={extra} ctx={exportCtx}
           renderExtra={(t) => {
             const name = tabFile(t);
-            return name && list && props.api && props.day ? <FileTab api={props.api} day={props.day} id={r.id} name={name} list={list} /> : null;
+            return name && list && props.api && props.day ? <FileTab api={props.api} day={props.day} id={r.id} name={name} list={list} ctx={exportCtx} /> : null;
           }}
           acts={(t) => {
             const name = tabFile(t);

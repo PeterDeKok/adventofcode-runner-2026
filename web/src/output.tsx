@@ -8,6 +8,9 @@ import { TextView } from "./textview";
 import type { Start } from "./zoompan";
 import { cutNote, hiddenNote, tail } from "./outtail";
 import { shownTab, STREAM_TABS, tabFile, type Tab } from "./runtab";
+import { replaySchedule, type ExportCtx } from "./exportmodel";
+import { readTheme, textStill, type Movie } from "./exportdraw";
+import { ExportButtons } from "./exportdialog";
 
 /** A style as inline CSS (undefined: plain). */
 export function css(s: Style): CSSProperties | undefined {
@@ -49,6 +52,8 @@ export function RunOutput(props: {
   extra: ExtraTab[]; renderExtra: (t: Tab) => ReactNode;
   /** The right side of the tab row (copy path, open, close). */
   acts?: (t: Tab) => ReactNode;
+  /** What an export says it shows (the run's year, day, part). */
+  ctx?: ExportCtx;
 }) {
   const [chunks, setChunks] = useState<Chunk[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -92,7 +97,7 @@ export function RunOutput(props: {
   else if (err) body = <div className="bad">output: {err}</div>;
   else if (!chunks) body = <div className="muted">loading output…</div>;
   else if (!hasOutput) body = <div className="muted">what it printed was not recorded</div>;
-  else if (tab === "replay") body = <Replay chunks={chunks} />;
+  else if (tab === "replay") body = <Replay chunks={chunks} ctx={props.ctx} />;
   else if (tab === "logs") {
     body = (
       <div className="logs">
@@ -153,13 +158,21 @@ function saveStart(s: Start) {
   try { localStorage.setItem(FIT_KEY, s === "fit" ? "1" : "0"); } catch { /* this tab remembers */ }
 }
 
+const themeFg = () => readTheme().fg;
+
+/** Where a replay is, for an export's caption and file name: ["frame 12/40", "frame-12"], or by write without frames. */
+function placeOf(frames: number[], pos: number, n: number): [string, string] {
+  const fa = frameAt(frames, pos, n);
+  return fa ? [`frame ${fa.frame}/${fa.of}`, `frame-${fa.frame}`] : [`write ${pos}/${n}`, `write-${pos}`];
+}
+
 /**
  * Replays what a run printed through a terminal emulator: the screen at any
  * point of the recording, played at its own pace (long pauses shortened),
  * or stepped write by write or frame by frame (a frame starts where the
  * cursor goes home or the screen is cleared).
  */
-export function Replay(props: { chunks: Chunk[] }) {
+export function Replay(props: { chunks: Chunk[]; ctx?: ExportCtx }) {
   const [streams, setStreams] = useState<"all" | "err" | "out">("all");
   // Steps: the writes, split at each frame start (one write often holds many).
   const writes = useMemo(() => splitFrames(props.chunks.filter((c) => (streams === "all" ? c.stream === "err" || c.stream === "out" : c.stream === streams))), [props.chunks, streams]);
@@ -221,6 +234,35 @@ export function Replay(props: { chunks: Chunk[] }) {
     setPos(before.length ? before[before.length - 1] : 0);
   };
   const fa = frameAt(frames, pos, writes.length);
+
+  // Export: the screen shown, and the whole replay at the pace picked (chunks
+  // are what the page was given: in public mode already faked, publicApi).
+  const exportCtx = useMemo(() => props.ctx ?? {}, [props.ctx]);
+  const still = useMemo(() => {
+    const [where, tag] = placeOf(frames, pos, writes.length);
+    return textStill(grid, content, where, tag, themeFg);
+  }, [grid, content, frames, pos, writes.length]);
+  const movie = useMemo(() => {
+    if (writes.length < 2) return undefined;
+    return (): Movie => {
+      const sched = replaySchedule(writes.length, (p) => step(times, frames, p, pace));
+      let term = new Term(size.cols, size.rows), applied = 0;
+      return {
+        times: sched.times, last: sched.last,
+        at(k) {
+          const target = sched.pos[k] ?? writes.length;
+          if (target < applied) { term = new Term(size.cols, size.rows); applied = 0; }
+          while (applied < target) term.write(writes[applied++].data);
+          const lines = term.view();
+          let w = 1;
+          for (const l of lines) if (l.length > w) w = l.length;
+          const [where, tag] = placeOf(frames, target, writes.length);
+          return textStill(screenGrid(lines), { w, h: Math.max(1, lines.length) }, where, tag, themeFg);
+        },
+      };
+    };
+  }, [writes, times, frames, pace, size]);
+
   const at = pos > 0 && writes.length ? writes[Math.min(pos, writes.length) - 1].at_ns : 0;
   if (writes.length === 0) return <div className="muted">nothing on this stream</div>;
   return (
@@ -237,6 +279,7 @@ export function Replay(props: { chunks: Chunk[] }) {
         <select aria-label="streams" value={streams} onChange={(e) => setStreams(e.target.value as "all" | "err" | "out")}>
           <option value="all">stdout + stderr</option><option value="err">stderr</option><option value="out">stdout</option>
         </select>
+        <ExportButtons still={still} movie={movie} ctx={exportCtx} />
         <span className="muted">
           {fa && <><span className="replay-frame">frame {fa.frame}/{fa.of}{fa.drawing ? " (drawing)" : ""}</span> · </>}
           write {pos}/{writes.length} · {(at / 1e9).toFixed(3)} s

@@ -116,9 +116,8 @@ function fillRows(grid: TextGrid, buf: Uint32Array, w: number, r0: number, r1: n
 
 interface Paint { grid: TextGrid; view: View; content: Size; box: Size; g: Cells; fg: string; fontGen: number }
 
-/** Draws the cells in sight; ov keeps the overview image between paints. */
-function paint(canvas: HTMLCanvasElement, p: Paint, ov: { current: Overview | null }) {
-  const dpr = window.devicePixelRatio || 1;
+/** Draws the cells in sight; ov keeps the overview image between paints. dpr: device pixels per CSS pixel (an export: 1). */
+function paint(canvas: HTMLCanvasElement, p: Paint, ov: { current: Overview | null }, dpr = window.devicePixelRatio || 1) {
   const W = Math.max(1, Math.round(p.box.w * dpr)), H = Math.max(1, Math.round(p.box.h * dpr));
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -224,16 +223,29 @@ function paint(canvas: HTMLCanvasElement, p: Paint, ov: { current: Overview | nu
   ctx.globalAlpha = 1;
 }
 
+// The font generation the views paint with (the ink cache is kept per generation): exports use the same.
+let fontGenNow = 0;
+
 /** Bumps when the page's fonts finish loading: text drawn before used a fallback. */
 function useFontGen(): number {
   const [gen, setGen] = useState(0);
   useEffect(() => {
     let live = true;
-    document.fonts?.ready.then(() => { if (live) setGen((x) => x + 1); }, () => { /* keep the fallback */ });
+    document.fonts?.ready.then(() => { if (live) setGen((x) => { fontGenNow = Math.max(fontGenNow, x + 1); return x + 1; }); }, () => { /* keep the fallback */ });
     return () => { live = false; };
   }, []);
   return gen;
 }
+
+/**
+ * A text grid drawn for an export (exportdraw.ts): into canvas, box CSS
+ * pixels at one device pixel each, as the view draws it (text cells, not
+ * squashed), in fg. ov: the overview image, kept across a video's frames.
+ */
+export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, content: Size, view: View, box: Size, fg: string, ov: { current: Overview | null }) {
+  paint(canvas, { grid, view: { ...view }, content, box, g: TEXT, fg, fontGen: fontGenNow }, ov, 1);
+}
+export type { Overview };
 
 /** A scale as a percentage of actual size. */
 function percent(s: number): string {

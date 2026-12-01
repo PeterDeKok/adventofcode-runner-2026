@@ -8,6 +8,7 @@ import type { Row, Shown } from "./framemodel";
 import { autoColours, autoShape, charLooks, contrast, countChars, escLook, levelFor, parseRgb, type CharIndex, type Look } from "./pixels";
 import { drawHeight, useViewport, ZoomBar } from "./zoompan";
 import { visibleCells, type Size, type View } from "./viewport";
+import { inkBounds, type Rect } from "./exportmodel";
 import type { Glyph } from "./viz";
 
 const TEXT = "#cccccc"; // --text: a palette entry with no colour of its own
@@ -90,9 +91,21 @@ export function scratchImage(w: number, h: number) {
 
 interface Paint { rows: readonly Row[]; index: CharIndex; looks: Look[]; view: View; content: Size; box: Size }
 
-/** Draws the cells in sight. */
-function paint(canvas: HTMLCanvasElement, p: Paint) {
-  const dpr = window.devicePixelRatio || 1;
+/** A cell's look: its character's, or its row's escapes' (one look per escape style). */
+function lookAtFn(looks: Look[]) {
+  const escLooks = new Map<Style, Look>();
+  return (row: Row, ci: Uint16Array, c: number): Look => {
+    const st = row.esc?.[c];
+    const plain = looks[ci[c]];
+    if (!st) return plain;
+    let l = escLooks.get(st);
+    if (!l) { l = escLook(st, plain, resolve, TEXT); escLooks.set(st, l); }
+    return l;
+  };
+}
+
+/** Draws the cells in sight. dpr: device pixels per CSS pixel (an export: 1). */
+function paint(canvas: HTMLCanvasElement, p: Paint, dpr = window.devicePixelRatio || 1) {
   const W = Math.max(1, Math.round(p.box.w * dpr)), H = Math.max(1, Math.round(p.box.h * dpr));
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -104,15 +117,7 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
   if (c1 <= c0 || r1 <= r0) return;
   const { rows, index, looks } = p;
   // Cells their row's escapes colour (Paint): a look per escape style.
-  const escLooks = new Map<Style, Look>();
-  const lookAt = (row: Row, ci: Uint16Array, c: number): Look => {
-    const st = row.esc?.[c];
-    const plain = looks[ci[c]];
-    if (!st) return plain;
-    let l = escLooks.get(st);
-    if (!l) { l = escLook(st, plain, resolve, TEXT); escLooks.set(st, l); }
-    return l;
-  };
+  const lookAt = lookAtFn(looks);
   const S = p.view.scale * dpr, X = p.view.x * dpr, Y = p.view.y * dpr;
   if (S < 4) {
     // Small cells: one pixel per cell, scaled (smoothly when shrinking).
@@ -205,6 +210,24 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
       ctx.fillText(ch, x + ww / 2, y + hh / 2);
     }
   }
+}
+
+/** A frame's looks: its characters' colours under its palette (indexing the rows first: it may add characters). */
+function looksOf(frame: Shown, index: CharIndex): Look[] {
+  for (const r of frame.rows) index.of(r);
+  return charLooks(index.chars, autoColours(index.chars), frame.palette, frame.glyphs, resolve, TEXT);
+}
+
+/** A frame drawn for an export (exportdraw.ts): into canvas, box pixels, as the view draws it at that scale. */
+export function drawPixelsExport(canvas: HTMLCanvasElement, frame: Shown, index: CharIndex, content: Size, view: View, box: Size) {
+  paint(canvas, { rows: frame.rows, index, looks: looksOf(frame, index), view, content, box }, 1);
+}
+
+/** A frame's drawn cells: those with a colour (background characters are not drawn). */
+export function pixelBounds(frame: Shown, index: CharIndex): Rect | null {
+  const lookAt = lookAtFn(looksOf(frame, index));
+  const cis = frame.rows.map((r) => index.of(r));
+  return inkBounds(frame.rows.length, (r) => cis[r].length, (r, c) => !!lookAt(frame.rows[r], cis[r], c).css);
 }
 
 /** A scale as pixels per cell, as short as reads well. */

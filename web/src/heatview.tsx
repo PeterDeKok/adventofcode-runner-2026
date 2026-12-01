@@ -6,7 +6,8 @@
 // file opens at once (coloured by the frame's own range until it is done).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Row, Shown } from "./framemodel";
-import { cellText, decodedRow, exactValue, frameStats, gradientCss, LUT, lutOf, norm, pickRange, scanRun, wholeRun, type Lut, type Range, type RunStats, type ZeroMode } from "./heat";
+import { cellText, decodedRow, exactValue, frameStats, gradientCss, LUT, lutOf, norm, pickRange, scanRun, wholeRun, type Lut, type Range, type RunStats, type Stats, type ZeroMode } from "./heat";
+import { inkBounds, type Rect } from "./exportmodel";
 import { contrast } from "./pixels";
 import { scaleLabel, scratchImage } from "./pixelview";
 import { visibleCells, type Size, type View } from "./viewport";
@@ -44,9 +45,8 @@ function useRunScan(data: Frames): { stats: RunStats | null; done: number } {
 
 interface Paint { rows: readonly Row[]; enc: string; range: Range | null; log: boolean; zero: ZeroMode; lut: Lut; view: View; content: Size; box: Size }
 
-/** Draws the cells in sight. */
-function paint(canvas: HTMLCanvasElement, p: Paint) {
-  const dpr = window.devicePixelRatio || 1;
+/** Draws the cells in sight. dpr: device pixels per CSS pixel (an export: 1). */
+function paint(canvas: HTMLCanvasElement, p: Paint, dpr = window.devicePixelRatio || 1) {
   const W = Math.max(1, Math.round(p.box.w * dpr)), H = Math.max(1, Math.round(p.box.h * dpr));
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -121,6 +121,32 @@ function paint(canvas: HTMLCanvasElement, p: Paint) {
   }
 }
 
+/** The heat view's choices, for an export: each frame is coloured as the view would colour it. */
+export interface HeatLook { log: boolean; perFrame: boolean; zeroPick: ZeroMode | null; run: Stats | null }
+
+/** How a frame is coloured under the view's choices: the header in force, its zero, range and scale. */
+function heatPaintOf(frame: Shown, look: HeatLook) {
+  const header = frame.heat;
+  const enc = frame.enc ?? "u1";
+  const zero: ZeroMode = look.zeroPick ?? header?.zero ?? "clear";
+  const range = pickRange({ header, zero, perFrame: look.perFrame, frame: frameStats(frame.rows, enc), run: look.run });
+  return { rows: frame.rows, enc, range, log: look.log, zero, lut: lutOf(header?.scale ?? "gyr") };
+}
+
+/** A frame drawn for an export (exportdraw.ts): into canvas, box pixels, as the view draws it at that scale. */
+export function drawHeatExport(canvas: HTMLCanvasElement, frame: Shown, look: HeatLook, content: Size, view: View, box: Size) {
+  paint(canvas, { ...heatPaintOf(frame, look), view, content, box }, 1);
+}
+
+/** A frame's drawn cells: those with a colour (clear zeros, NaN and Inf are not drawn). */
+export function heatBounds(frame: Shown, look: HeatLook): Rect | null {
+  const p = heatPaintOf(frame, look);
+  const range = p.range;
+  if (!range) return null;
+  const vals = p.rows.map((r) => decodedRow(r, p.enc).vals);
+  return inkBounds(vals.length, (r) => vals[r].length, (r, c) => !Number.isNaN(norm(vals[r][c], range, p.log, p.zero)));
+}
+
 /** A range end, short. */
 function endLabel(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(4)));
@@ -131,7 +157,7 @@ function endLabel(v: number): string {
  * range controls, the legend and the value under the pointer. content: the
  * file's largest frame in cells.
  */
-export function HeatView(props: { data: Frames; frame: Shown; content: Size }) {
+export function HeatView(props: { data: Frames; frame: Shown; content: Size; lookRef?: { current: HeatLook | null } }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { data, frame, content } = props;
   const vp = useViewport(content);
@@ -148,6 +174,11 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size }) {
   const range = pickRange({ header, zero, perFrame, frame: fstats, run });
   const lut = lutOf(header?.scale ?? "gyr");
   const rangeKey = range ? `${range.lo}:${range.hi}` : "";
+  // The choices, for an export of what is shown.
+  const lookRef = props.lookRef;
+  useLayoutEffect(() => {
+    if (lookRef) lookRef.current = { log, perFrame, zeroPick, run };
+  }, [lookRef, log, perFrame, zeroPick, run]);
   useLayoutEffect(() => {
     if (canvas.current && vp.box.w > 0) paint(canvas.current, { rows: frame.rows, enc, range, log, zero, lut, view: vp.view, content, box: vp.box });
     // range by value: a new object each render
