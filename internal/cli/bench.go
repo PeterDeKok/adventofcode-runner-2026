@@ -240,7 +240,7 @@ func readmeAfter(c *Ctx, a *app.App, year int) {
 	case err != nil:
 		fmt.Fprintf(c.Stderr, "warning: README stats: %v\n", err)
 	case changed:
-		c.Printf("README: stars and times updated in %s (not committed)\n", filepath.Join(a.Config.RepoFor(year, "", c.home()), "README.md"))
+		c.Printf("README: stars and times updated in %s (not committed yet: it rides along in your next solution, fix, perf or measure commit while nothing else in the README changed)\n", filepath.Join(a.Config.RepoFor(year, "", c.home()), "README.md"))
 	}
 }
 

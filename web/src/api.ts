@@ -144,7 +144,7 @@ export interface CommitStatus { day: number; parts: [string, string]; changed?: 
 /** GET /api/day/{day}/commit: what `aoc commit` would do with the dialog's choices (GET /api/commit/all: the catch-up, all set). */
 export interface CommitPlan {
   year: number; day: number; part: number; solution?: string; type: string; suggested: string; why: string;
-  choices: { path: string; status: CommitFile["status"]; shared?: boolean; repo?: boolean; excluded?: boolean }[];
+  choices: { path: string; status: CommitFile["status"]; shared?: boolean; repo?: boolean; stats?: boolean; excluded?: boolean }[];
   commits: PlannedCommit[]; others: { path: string; why: string }[];
   warnings: (Warning & { part?: number })[]; refusals: string[]; needs: string[];
   no_benchmark?: boolean; bench?: string; fingerprint: string;

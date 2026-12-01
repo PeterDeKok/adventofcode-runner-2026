@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
@@ -17,11 +18,13 @@ import (
 )
 
 // The README stats table: stars and benchmark medians per day, kept between
-// two markers in a year's README.md. Only that section is rewritten; aoc
-// never commits. Days link to their puzzles: no puzzle text in the repo.
+// two markers in a year's README.md (commit.StatsStart, commit.StatsEnd).
+// Only that section is rewritten; when nothing else in the README changed,
+// it rides along in the next solution, fix, perf or measure commit
+// (commit.StatsOnly). Days link to their puzzles: no puzzle text in the repo.
 const (
-	ReadmeStart = "<!-- aoc:stats: written by aoc (aoc readme); edits between these markers are replaced -->"
-	ReadmeEnd   = "<!-- /aoc:stats -->"
+	ReadmeStart = commit.StatsStart
+	ReadmeEnd   = commit.StatsEnd
 )
 
 // Starred reports whether a part has a star (an accepted answer, recorded
@@ -106,15 +109,9 @@ func (a *App) UpdateReadme(year int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	s, table := string(old), a.ReadmeTable(year)
-	if i := strings.Index(s, ReadmeStart); i >= 0 {
-		end := strings.Index(s[i:], ReadmeEnd)
-		if end < 0 {
-			return false, fmt.Errorf("%s: the stats section has no end marker (%s); fix or remove it", path, ReadmeEnd)
-		}
-		s = s[:i] + table + s[i+end+len(ReadmeEnd):]
-	} else {
-		s = strings.TrimRight(s, "\n") + "\n\n## Stars and times\n\n" + table + "\n"
+	s, err := commit.SpliceStats(string(old), a.ReadmeTable(year))
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
 	}
 	if s == string(old) {
 		return false, nil

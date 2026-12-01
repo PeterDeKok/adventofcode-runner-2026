@@ -318,7 +318,11 @@ of stars and benchmark medians per day, between `<!-- aoc:stats … -->`
 markers. aoc rewrites only that section, after an accepted submit and after
 your benchmarks (`aoc bench`, `b`); `aoc readme` does it by hand
 (`-print` shows it). Days link to their puzzles, so no puzzle text lands in
-the repo, and aoc never commits. With `github` set in the profile, new repos
+the repo. aoc commits the table only along with a commit of yours: when the
+README's only change since HEAD is that section, it rides along in the
+next `solution`, `fix`, `perf` or `measure` commit ([Committing a part](#committing-a-part));
+your own edits to the README keep it out of those, for a `repo` commit.
+With `github` set in the profile, new repos
 get the Go module path `github.com/<account>/<repo name>`.
 
 ### Several solutions per day
@@ -840,7 +844,7 @@ refused rather than made.
 | `draw(d03:p1)` | a visualisation | your summary | none |
 | `refactor(d03,d05)` | solutions adapted after a shared-code change | your summary; every changed day | none |
 | `lib` | shared code (`[shared] paths`) | your summary (`-lib`, or `-m` with `-type lib`) | none |
-| `measure(d03:p1)` | a part's numbers recorded after the fact; an empty commit, no files | the puzzle's title | the part's own (runtime set, solve times, wrong answers, `Solution`) |
+| `measure(d03:p1)` | a part's numbers recorded after the fact; an empty commit, no files (but the stats README) | the puzzle's title | the part's own (runtime set, solve times, wrong answers, `Solution`) |
 | `repo` | repo-level files: everything outside the days' directories and the `[shared] paths` (`aoc.toml`, `go.mod`, `.gitignore`, the README, a Makefile) | your summary (`-m`); `initial skeleton` in a repo without commits | none |
 
 The title is the only puzzle text that goes into a commit. `-m` is a
@@ -848,7 +852,8 @@ solution or measure commit's body, and the summary of every other type.
 `measure` is for numbers you did not commit when you could (part 1, say,
 when you started part 2 before committing it): it records the part as it
 measures now without rewriting history, takes no files (every change is
-listed as not included) and is never suggested.
+listed as not included; the stats README aside, below) and is never
+suggested.
 
 - **Suggested type** (pick another with `-type`), the first rule that
   holds: `solution` while the part has no solution commit in git history
@@ -866,6 +871,17 @@ listed as not included) and is never suggested.
   not included (`refactor` takes every changed day; `repo` takes the
   repo-level files, and only them). `-exclude PATH,…` (the dialog's ticks)
   leaves files out.
+- **The stats README rides along:** when the README's only change since
+  HEAD lies between the `aoc:stats` markers (HEAD's and the working copy
+  equal with the section cut out, or the section appended the first time
+  and nothing else touched), `solution`, `fix`, `perf` and `measure`
+  commits take it too: the types whose trailers record the stars and times
+  the table shows. It is a ticked file in the dialog (`· stats table`),
+  `-exclude README.md` leaves it out. Any other change to the README, or
+  a README HEAD does not have, keeps it out as before (`-type repo`).
+  `refactor`, `lib` and `draw` never take it. A token in it that equals an
+  answer is not warned about (the table is times, stars and puzzle
+  links); your input found verbatim still refuses.
 - **A repo without commits:** whatever the type, `repo: initial skeleton`
   goes first, by itself, with the repo-level files and the shared code
   (`lib` keeps its shared code); the day's commit follows.
@@ -913,7 +929,9 @@ alone. The trailers are the same (solve times, wrong answers, the Runtime
 of a benchmark or run of the code being committed). In a repo without
 commits the initial skeleton goes first; otherwise changed shared code
 goes first in a `lib` commit (`-lib`, or leave it out). Each day's commit
-takes only that day's files; repo-level files stay out (`-type repo`).
+takes only that day's files; repo-level files stay out (`-type repo`),
+but the stats README rides along in the newest day's commit, the last one
+made, so the table it commits covers every day of the run.
 Every commit is shown together, warnings name their day and part, and it
 is confirmed once (warnings: once more). On the dashboard, the line above
 the calendar has a `[commit N solved parts]` button while some wait (`+

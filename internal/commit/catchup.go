@@ -34,8 +34,11 @@ func Pending(parts map[int]Part) int {
 // committed). First, in a repo without commits, `repo: initial skeleton`
 // with the repo-level files and the shared code; else a lib commit when
 // shared code changed (r.Lib its summary). Each day's commit takes only
-// that day's files; repo-level files otherwise stay out. Warnings and
-// needs name their day, and are confirmed once for the whole plan.
+// that day's files; repo-level files otherwise stay out, except the
+// README when its only change is aoc's stats table (Facts.Stats): it rides
+// along in the newest day's commit, the last one made, since the table
+// then shows every day the run commits. Warnings and needs name their
+// day, and are confirmed once for the whole plan.
 func CatchUp(f Facts, days []DayFacts, r Request) Plan {
 	p := Plan{Year: f.Year, Type: TypeSolution, All: true, Days: []int{}, Choices: []Choice{}, Commits: []Commit{}, Others: []Other{}, Warnings: []Warning{}, Refusals: []string{}, Needs: []string{}}
 	if f.Busy != "" {
@@ -59,11 +62,12 @@ func CatchUp(f Facts, days []DayFacts, r Request) Plan {
 	}
 
 	// The days' plans see no shared or repo-level changes (taken above, or
-	// left out) and nothing staged (checked once, for the whole plan).
+	// left out; the stats README is the newest day's to take) and nothing
+	// staged (checked once, for the whole plan).
 	skip := append([]string{}, r.Exclude...)
 	clean := make([]Change, len(f.Changes))
 	for i, c := range f.Changes {
-		if a := f.Areas[c.Path]; !c.Outside && a.Day == 0 {
+		if a := f.Areas[c.Path]; !c.Outside && a.Day == 0 && c.Path != f.Stats {
 			skip = append(skip, c.Path)
 		}
 		c.Staged = false
@@ -71,12 +75,21 @@ func CatchUp(f Facts, days []DayFacts, r Request) Plan {
 	}
 	days = append([]DayFacts{}, days...)
 	sort.Slice(days, func(i, j int) bool { return days[i].Day < days[j].Day })
+	newest := 0
+	for _, d := range days {
+		if Pending(d.Parts) > 0 {
+			newest = d.Day
+		}
+	}
 	for _, d := range days {
 		part := Pending(d.Parts)
 		if part == 0 {
 			continue
 		}
 		df := Facts{Year: f.Year, Title: d.Title, Runner: f.Runner, Changes: clean, Areas: f.Areas, Parts: d.Parts}
+		if d.Day == newest && !f.Unborn {
+			df.Stats = f.Stats
+		}
 		dp := Build(df, Request{Day: d.Day, Part: part, Type: TypeSolution, Solution: r.Solution, Exclude: skip})
 		p.Days = append(p.Days, d.Day)
 		p.Commits = append(p.Commits, dp.Commits...)
@@ -109,6 +122,9 @@ func CatchUp(f Facts, days []DayFacts, r Request) Plan {
 			continue
 		}
 		p.Choices = append(p.Choices, Choice{Path: c.Path, Status: c.Status, Shared: a.Shared, Repo: isRepo, Excluded: slices.Contains(r.Exclude, c.Path)})
+	}
+	if ch, ok := statsChoice(f, TypeSolution, r.Exclude); ok && newest > 0 {
+		p.Choices = append(p.Choices, ch)
 	}
 	p.Others = left(f, r.Exclude, p.Commits)
 	if foreign := foreignStaged(f.Changes, p.Commits); len(foreign) > 0 {

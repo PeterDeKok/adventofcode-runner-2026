@@ -411,7 +411,7 @@ func Fields() []Field {
 		},
 		{
 			Key: "readme_stats", CLIOnly: true, Section: "Solutions", Title: "README table", Kind: KindBool,
-			Help:    "Keep a table of stars and benchmark times in each year's README.md, between <!-- aoc:stats --> markers; aoc updates it after an accepted submit and after your benchmarks, and never commits.",
+			Help:    "Keep a table of stars and benchmark times in each year's README.md, between <!-- aoc:stats --> markers; aoc updates it after an accepted submit and after your benchmarks; when nothing else in the README changed, it rides along in your next solution, fix, perf or measure commit.",
 			Options: boolOptions("aoc keeps the table up to date (aoc readme does it by hand too)", "the README is left alone"),
 			Get:     func(d *Draft) string { return yesNo(d.P.ReadmeStats) },
 			Set:     func(d *Draft, v string) error { d.P.ReadmeStats = v == "yes"; return nil },

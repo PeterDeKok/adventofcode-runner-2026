@@ -116,6 +116,7 @@ describe("the catch-up and the repo type", () => {
     expect(commitLine(plan({ type: "repo", day: 0 }), { type: "repo", note: "go 1.25", lib: "", exclude: [] })).toBe("commit -type repo -m 'go 1.25' -plan 0123456789ab -yes");
     expect(choiceNote({ path: "go.mod", status: "modified", repo: true })).toBe(" · repo");
     expect(choiceNote({ path: "lib/x.go", status: "modified", shared: true })).toBe(" · shared");
+    expect(choiceNote({ path: "README.md", status: "modified", repo: true, stats: true })).toBe(" · stats table");
   });
   it("label the button by what waits", () => {
     expect(catchUpLabel({ uncommitted: 3, commits: [] })).toBe("[commit 3 solved parts]");

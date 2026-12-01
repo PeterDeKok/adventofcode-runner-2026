@@ -99,9 +99,9 @@ export function filesNote(c: PlannedCommit): string {
   return c.type === "measure" ? "(no files: it only records the part's numbers)" : "(no files)";
 }
 
-/** Where a tickable path belongs, after its name ("" for the day's own). */
+/** Where a tickable path belongs, after its name ("" for the day's own); the README whose only change is aoc's table says so. */
 export function choiceNote(f: CommitPlan["choices"][number]): string {
-  return f.shared ? " · shared" : f.repo ? " · repo" : "";
+  return f.shared ? " · shared" : f.stats ? " · stats table" : f.repo ? " · repo" : "";
 }
 
 /** A part's commit state in one character: ✓ committed, ~ committed and the day's code changed since, – not committed. */

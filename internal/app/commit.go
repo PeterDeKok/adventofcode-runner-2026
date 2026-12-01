@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ type repoState struct {
 	st   commit.Status
 	hist []commit.Logged
 	subs []submissions.Record
+	// stats is the year's README.md (relative to the contract's directory)
+	// when only its stats section changed, else "" (commit.Facts.Stats).
+	stats string
 }
 
 func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
@@ -55,12 +59,20 @@ func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
 		return nil, err
 	}
 	subs, _, _ := a.Submissions.Read(year)
-	return &repoState{c: c, g: g, st: st, hist: hist, subs: subs}, nil
+	rs := &repoState{c: c, g: g, st: st, hist: hist, subs: subs}
+	// The README UpdateReadme writes, when it is inside the contract's
+	// directory.
+	if readme, err := filepath.Abs(filepath.Join(a.Config.RepoFor(year, "", a.home), "README.md")); err == nil {
+		if rel, err := filepath.Rel(c.Dir, readme); err == nil && filepath.IsLocal(rel) {
+			rs.stats = g.StatsReadme(ctx, st, filepath.ToSlash(rel))
+		}
+	}
+	return rs, nil
 }
 
 // facts are the repo's facts, without any day's.
 func (rs *repoState) facts(year int) commit.Facts {
-	f := commit.Facts{Year: year, Runner: version.Runner(), Changes: rs.st.Changes, Busy: rs.st.Busy, Unmerged: rs.st.Unmerged, Unborn: !rs.st.Born, Parts: map[int]commit.Part{}}
+	f := commit.Facts{Year: year, Runner: version.Runner(), Changes: rs.st.Changes, Busy: rs.st.Busy, Unmerged: rs.st.Unmerged, Unborn: !rs.st.Born, Parts: map[int]commit.Part{}, Stats: rs.stats}
 	f.Areas = commit.Classify(rs.c, rs.st.Changes)
 	return f
 }
@@ -341,6 +353,12 @@ func (a *App) scanSecrets(p *commit.Plan, dir string, f commit.Facts) {
 		}
 	}
 	for _, found := range commit.Scan(dir, paths, secrets) {
+		// The stats README is HEAD's outside aoc's table, and the table is
+		// times, stars and puzzle links: a token there that equals an
+		// answer is chance. A verbatim input still refuses.
+		if found.File == f.Stats && !found.Verbatim {
+			continue
+		}
 		if found.Verbatim {
 			p.Refusals = append(p.Refusals, found.String()+": inputs never go into a commit")
 			continue

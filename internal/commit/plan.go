@@ -51,6 +51,11 @@ type Facts struct {
 	// Unborn: the repo has no commits yet, so a `repo: initial skeleton`
 	// commit of the repo-level files and the shared code goes first.
 	Unborn bool
+	// Stats is the README (a repo-level path) whose only change since HEAD
+	// is aoc's stats section (StatsOnly), "" when there is none: it rides
+	// along in the commits that record numbers (RidesStats) instead of
+	// waiting for a repo commit.
+	Stats string
 }
 
 // Warning is something that asks for one more confirmation (as submit's
@@ -116,11 +121,14 @@ type Plan struct {
 
 // Choice is a path the dialog can untick.
 type Choice struct {
-	Path     string `json:"path"`
-	Status   string `json:"status"`
-	Shared   bool   `json:"shared,omitempty"`
-	Repo     bool   `json:"repo,omitempty"` // a repo-level file
-	Excluded bool   `json:"excluded,omitempty"`
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Shared bool   `json:"shared,omitempty"`
+	Repo   bool   `json:"repo,omitempty"` // a repo-level file
+	// Stats: the README whose only change is aoc's stats table, riding
+	// along (Facts.Stats).
+	Stats    bool `json:"stats,omitempty"`
+	Excluded bool `json:"excluded,omitempty"`
 }
 
 // Ready reports whether the plan can be made as it is.
@@ -195,6 +203,40 @@ func repoLevel(f Facts, exclude []string) []Change {
 	return out
 }
 
+// RidesStats reports whether a commit of type t takes the stats README
+// along: the types whose trailers record the part's numbers (solution,
+// fix, perf, measure), since the table shows those same stars and times.
+// lib, refactor and draw record none, and repo takes it as any
+// repo-level file.
+func RidesStats(t string) bool { return carriesRuntime(t) }
+
+// statsChange is the stats README's change when a commit of type t takes
+// it: it rides (RidesStats), it is in the changes and not unticked (in
+// an unborn repo the skeleton takes it, as any repo-level file).
+func statsChange(f Facts, t string, exclude []string) (Change, bool) {
+	if f.Stats == "" || f.Unborn || !RidesStats(t) || slices.Contains(exclude, f.Stats) {
+		return Change{}, false
+	}
+	for _, c := range f.Changes {
+		if c.Path == f.Stats && !c.Outside {
+			if a := f.Areas[c.Path]; a.Shared || a.Day != 0 {
+				return Change{}, false
+			}
+			return c, true
+		}
+	}
+	return Change{}, false
+}
+
+// statsChoice is the stats README as a tick of a commit of type t.
+func statsChoice(f Facts, t string, exclude []string) (Choice, bool) {
+	c, ok := statsChange(f, t, nil)
+	if !ok {
+		return Choice{}, false
+	}
+	return Choice{Path: c.Path, Status: c.Status, Repo: true, Stats: true, Excluded: slices.Contains(exclude, c.Path)}, true
+}
+
 func files(cs []Change) []File {
 	out := make([]File, len(cs))
 	for i, c := range cs {
@@ -207,9 +249,10 @@ func files(cs []Change) []File {
 // part (both parts in one day-scoped solution commit when part 2 is asked
 // and neither was ever committed), or one refactor commit for every
 // changed day; measure alone, with no files; repo alone, with the
-// repo-level files. In a repo without commits, `repo: initial skeleton`
-// goes first, with the repo-level files and the shared code (lib keeps
-// its shared code).
+// repo-level files. The README rides along in a solution, fix, perf or
+// measure commit when its only change is aoc's stats table (Facts.Stats).
+// In a repo without commits, `repo: initial skeleton` goes first, with the
+// repo-level files and the shared code (lib keeps its shared code).
 func Build(f Facts, r Request) Plan {
 	p := Plan{Year: f.Year, Day: r.Day, Part: r.Part, Solution: r.Solution, Choices: []Choice{}, Commits: []Commit{}, Others: []Other{}, Warnings: []Warning{}, Refusals: []string{}, Needs: []string{}}
 	if p.Solution == "main" {
@@ -246,6 +289,9 @@ func Build(f Facts, r Request) Plan {
 	}
 
 	if p.Type == TypeMeasure {
+		if ch, ok := statsChoice(f, p.Type, r.Exclude); ok {
+			p.Choices = append(p.Choices, ch)
+		}
 		p.Commits = append(p.Commits, measureCommit(f, r, &p))
 		p.Others = left(f, r.Exclude, p.Commits)
 		p.Fingerprint = fingerprint(p.Commits)
@@ -261,6 +307,9 @@ func Build(f Facts, r Request) Plan {
 			continue
 		}
 		p.Choices = append(p.Choices, Choice{Path: c.Path, Status: c.Status, Shared: a.Shared, Repo: isRepo, Excluded: slices.Contains(r.Exclude, c.Path)})
+	}
+	if ch, ok := statsChoice(f, p.Type, r.Exclude); ok {
+		p.Choices = append(p.Choices, ch)
 	}
 	if p.Type == "" {
 		p.Needs = append(p.Needs, "a type (-type): nothing suggests one")
@@ -347,7 +396,7 @@ func partCommits(f Facts, r Request, p *Plan, mine []Change, note string) []Comm
 	if p.Type != TypeSolution && len(mine) == 0 {
 		p.Needs = append(p.Needs, fmt.Sprintf("nothing changed in day %d's code", r.Day))
 	}
-	c := Commit{Type: p.Type, Scope: PartScope(r.Day, r.Part), Part: r.Part, Files: files(mine)}
+	c := Commit{Type: p.Type, Scope: PartScope(r.Day, r.Part), Part: r.Part, Files: withStats(f, p.Type, r.Exclude, files(mine))}
 	c.Empty = len(c.Files) == 0
 	if p.Type == TypeSolution {
 		c.Summary = titleOf(f, r, p)
@@ -372,7 +421,7 @@ func partCommits(f Facts, r Request, p *Plan, mine []Change, note string) []Comm
 // <title>`: each accepted part's trailers under its prefix (P1-, P2-), the
 // part-independent ones once, each part's warnings named by part.
 func dayCommit(f Facts, r Request, p *Plan, mine []Change) Commit {
-	c := Commit{Type: TypeSolution, Scope: DayScope(r.Day), Summary: titleOf(f, r, p), Body: strings.TrimSpace(r.Note), Files: files(mine)}
+	c := Commit{Type: TypeSolution, Scope: DayScope(r.Day), Summary: titleOf(f, r, p), Body: strings.TrimSpace(r.Note), Files: withStats(f, TypeSolution, r.Exclude, files(mine))}
 	c.Empty = len(c.Files) == 0
 	var parts []Part
 	for n := 1; n <= 2; n++ {
@@ -393,7 +442,8 @@ func dayCommit(f Facts, r Request, p *Plan, mine []Change) Commit {
 func measureCommit(f Facts, r Request, p *Plan) Commit {
 	pf := f.Parts[r.Part]
 	pf.Solution = p.Solution
-	c := Commit{Type: TypeMeasure, Scope: PartScope(r.Day, r.Part), Part: r.Part, Summary: titleOf(f, r, p), Body: strings.TrimSpace(r.Note), Files: []File{}, Empty: true}
+	c := Commit{Type: TypeMeasure, Scope: PartScope(r.Day, r.Part), Part: r.Part, Summary: titleOf(f, r, p), Body: strings.TrimSpace(r.Note), Files: withStats(f, TypeMeasure, r.Exclude, []File{})}
+	c.Empty = len(c.Files) == 0
 	c.Trailers = Trailers(TypeMeasure, pf, f.Runner)
 	if len(c.Trailers) == 0 {
 		p.Needs = append(p.Needs, fmt.Sprintf("something to record: part %d has no Runtime of this code, no solve time and no wrong answers", r.Part))
@@ -401,6 +451,14 @@ func measureCommit(f Facts, r Request, p *Plan) Commit {
 	p.Warnings = append(p.Warnings, partWarnings(pf, false, true)...)
 	noBenchmark(p, pf, r, true)
 	return c
+}
+
+// withStats is fs and, when a commit of type t takes it, the stats README.
+func withStats(f Facts, t string, exclude []string, fs []File) []File {
+	if c, ok := statsChange(f, t, exclude); ok {
+		fs = append(fs, File{Path: c.Path, Status: c.Status})
+	}
+	return fs
 }
 
 // titleOf is the subject of a solution or measure commit: the puzzle's

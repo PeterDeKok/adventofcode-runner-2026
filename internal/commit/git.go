@@ -168,6 +168,38 @@ func (g Git) History(ctx context.Context) ([]Logged, error) {
 	return ParseLog(out), nil
 }
 
+// HeadFile is path (relative to Dir, slash-separated) as HEAD has it; ok
+// false when HEAD has no such file (or there is no HEAD).
+func (g Git) HeadFile(ctx context.Context, path string) (string, bool) {
+	out, err := g.run(ctx, "", "cat-file", "blob", "HEAD:./"+path)
+	if err != nil {
+		return "", false
+	}
+	return out, true
+}
+
+// StatsReadme is readme (relative to Dir) when its only change since HEAD
+// is inside the stats section (StatsOnly), else "": the README the planner
+// lets ride along (Facts.Stats). It compares the working tree's file,
+// which is what a commit of it takes, with HEAD's.
+func (g Git) StatsReadme(ctx context.Context, st Status, readme string) string {
+	for _, c := range st.Changes {
+		if c.Outside || c.Path != readme || c.Status != "modified" {
+			continue
+		}
+		head, ok := g.HeadFile(ctx, readme)
+		if !ok {
+			return ""
+		}
+		work, err := os.ReadFile(filepath.Join(g.Dir, filepath.FromSlash(readme)))
+		if err != nil || !StatsOnly(head, string(work)) {
+			return ""
+		}
+		return readme
+	}
+	return ""
+}
+
 // Made is a commit that was made.
 type Made struct {
 	Hash    string `json:"hash"`
