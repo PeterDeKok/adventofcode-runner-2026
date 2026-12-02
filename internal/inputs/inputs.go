@@ -69,6 +69,9 @@ const (
 	HowDeclined = "declined" // a suggestion that is not a sample
 	HowDeleted  = "deleted"  // removed by the user (delete, drop, reject)
 	HowEdited   = "edited"   // replaced by an edited copy (ReplacedBy)
+	// HowWithdrawn is a suggestion the parser no longer makes (aoc samples
+	// suggest -refresh): out like a decline, but not the user's doing.
+	HowWithdrawn = "withdrawn"
 	// HowDropped is a sample left without answers by a drop from before
 	// declines were remembered: out all the same, never written as such.
 	HowDropped = "dropped"
@@ -76,15 +79,15 @@ const (
 
 // Decline records why and when a whole sample went out.
 type Decline struct {
-	How        string `toml:"how" json:"how" doc:"declined (a suggestion that is not a sample) | deleted (removed) | edited (replaced by an edited copy)"`
+	How        string `toml:"how" json:"how" doc:"declined (a suggestion that is not a sample) | deleted (removed) | edited (replaced by an edited copy) | withdrawn (a suggestion a newer parser no longer makes)"`
 	At         string `toml:"at,omitempty" json:"at,omitempty" doc:"when (RFC 3339)"`
-	Source     string `toml:"source,omitempty" json:"source,omitempty" doc:"declined: the raw AoC response the suggestion came from, relative to the data dir"`
+	Source     string `toml:"source,omitempty" json:"source,omitempty" doc:"declined, withdrawn: the raw AoC response the suggestion came from, relative to the data dir"`
 	ReplacedBy string `toml:"replaced_by,omitempty" json:"replaced_by,omitempty" doc:"edited: the ID of the sample with the edited text"`
 }
 
 // DeclinedPart is one part out on its own, with its answer as it was.
 type DeclinedPart struct {
-	How    string  `toml:"how" json:"how" doc:"declined | deleted"`
+	How    string  `toml:"how" json:"how" doc:"declined | deleted | withdrawn"`
 	At     string  `toml:"at,omitempty" json:"at,omitempty" doc:"when (RFC 3339)"`
 	Answer *Answer `toml:"answer,omitempty" json:"answer,omitempty" doc:"the part's answer as it was (its source: where a suggestion came from)"`
 }
@@ -119,6 +122,10 @@ A sample is never deleted from disk: declining, deleting or editing its text mar
 never suggested again, and aoc samples restore brings it back. Edited text is a new
 directory (its own hash) with edited_from; the old one gets declined.replaced_by. A sample
 left without p1 and p2 (a drop before declines were remembered) counts as out as it is.
+aoc samples suggest -refresh re-reads the page with the current parser: a part still
+"suggested" gets the answer the parser now gives, or goes out with how = "withdrawn" when
+the parser no longer suggests that text for that part (the whole sample when nothing of it
+is left in play); withdrawn is out like declined, and restorable the same way.
 All of these keys are optional: older files read as before.`,
 		Example: Answers{},
 	})

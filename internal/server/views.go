@@ -326,7 +326,7 @@ type declinedView struct {
 	ID         string         `json:"id"`
 	Short      string         `json:"short"`
 	Part       int            `json:"part,omitempty"` // 0: the whole sample
-	How        string         `json:"how"`            // declined | deleted | edited | dropped
+	How        string         `json:"how"`            // declined | deleted | edited | withdrawn | dropped
 	At         string         `json:"at,omitempty"`
 	ReplacedBy string         `json:"replaced_by,omitempty"` // edited: the new sample's short ID
 	P1         *inputs.Answer `json:"p1,omitempty"`          // the answers it had (a part: that one)

@@ -103,9 +103,9 @@ export interface Sample {
   /** An edited sample: the text it was first made from (the story finds its block by it). */
   original?: string;
 }
-/** A sample (part absent) or one part that is out: declined, deleted, replaced by an edit, or dropped before declines were remembered. */
+/** A sample (part absent) or one part that is out: declined, deleted, replaced by an edit, withdrawn by a newer parser (aoc samples suggest -refresh), or dropped before declines were remembered. */
 export interface DeclinedSample {
-  id: string; short: string; part?: number; how: "declined" | "deleted" | "edited" | "dropped"; at?: string;
+  id: string; short: string; part?: number; how: "declined" | "deleted" | "edited" | "withdrawn" | "dropped"; at?: string;
   replaced_by?: string; // edited: the new sample's short ID
   p1?: InputAnswer; p2?: InputAnswer; // the answers it had
   input: string; // its text, the first 4 KiB

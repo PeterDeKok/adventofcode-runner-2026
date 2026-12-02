@@ -11,8 +11,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/gateway"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
@@ -271,14 +273,18 @@ func init() {
 				},
 			},
 			{
-				Name: "suggest", Summary: "suggest samples again from cached stories (only adds new ones; never changes one you have)",
-				Usage: "[-year Y] [-day D]",
+				Name: "suggest", Summary: "suggest samples again from cached stories (only adds new ones; -refresh also redoes unconfirmed suggestions)",
+				Usage: "[-year Y] [-day D] [-refresh] [-dry-run]",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					day := fs.Int("day", 0, "puzzle day (default: every day with a cached story)")
-					dry := fs.Bool("dry-run", false, "list what would be added; change nothing")
+					dry := fs.Bool("dry-run", false, "list what would change; change nothing")
+					refresh := fs.Bool("refresh", false, "also treat suggestions not yet confirmed as fresh: update their answers, withdraw the ones the parser no longer makes")
 					return func(args []string) error {
 						if len(args) != 0 {
 							return usageErr("no arguments; pick a day with -day")
+						}
+						if *refresh {
+							return refreshSuggestions(c, *day, *dry)
 						}
 						return suggestAgain(c, *day, *dry)
 					}
@@ -543,6 +549,55 @@ func suggestAgain(c *Ctx, day int, dry bool) error {
 	if err != nil {
 		return err
 	}
+	total := 0
+	err = cachedDays(a, year, day, func(d int, page gateway.Response) error {
+		samples := puzzle.Parse(page.BodyBytes).Samples()
+		n := 0
+		if dry {
+			fresh, err := a.Inputs.NewSamples(year, d, samples)
+			if err != nil {
+				return err
+			}
+			for _, sm := range fresh {
+				c.Printf("day %d part %d: %s → %s\n", d, sm.Part, oneLine(sm.Input), sm.Answer)
+			}
+			n = len(fresh)
+		} else {
+			got, err := a.Inputs.SuggestNew(year, d, samples, page.Body, a.Clock.Now())
+			if err != nil {
+				return err
+			}
+			if n = len(got); n > 0 {
+				c.Printf("day %d: %d new sample suggestion%s\n", d, n, plural(n))
+			}
+		}
+		total += n
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if dry {
+		c.Printf("%d sample suggestion%s for %d would be added (nothing changed)\n", total, plural(total), year)
+		return nil
+	}
+	c.Printf("%d new sample suggestion%s for %d (confirm them with: aoc samples DAY)\n", total, plural(total), year)
+	return nil
+}
+
+// oneLine shows text (a sample, or an answer an older parser took for
+// one) on one line: newlines as ⏎, at most 40 characters.
+func oneLine(s string) string {
+	r := []rune(strings.ReplaceAll(strings.TrimSpace(s), "\n", "⏎"))
+	if len(r) > 40 {
+		r = append(r[:40], '…')
+	}
+	return string(r)
+}
+
+// cachedDays are the days suggest reads: day, or every day (0) with a
+// cached story, each with its newest page; fn's errors name the day.
+func cachedDays(a *app.App, year, day int, fn func(d int, page gateway.Response) error) error {
 	days := []int{day}
 	if day == 0 {
 		days = nil
@@ -550,7 +605,6 @@ func suggestAgain(c *Ctx, day int, dry bool) error {
 			days = append(days, d)
 		}
 	}
-	total := 0
 	for _, d := range days {
 		page, ok, err := a.Cache().Cached("puzzle", year, d)
 		if err != nil {
@@ -562,37 +616,72 @@ func suggestAgain(c *Ctx, day int, dry bool) error {
 			}
 			continue
 		}
+		if err := fn(d, page); err != nil {
+			return fmt.Errorf("day %d: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// refreshSuggestions is suggest -refresh: Store.Refresh brings every part
+// still only suggested in line with what the current parser reads from the
+// newest cached page (a new answer, or withdrawn when it no longer suggests
+// that text for that part), then new samples are added as without -refresh.
+// Confirmed, hand-added, edited and out samples are left alone.
+func refreshSuggestions(c *Ctx, day int, dry bool) error {
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	if day < 0 || day > 25 {
+		return usageErr("-day must be 1-25")
+	}
+	a, err := c.App()
+	if err != nil {
+		return err
+	}
+	var updated, withdrawn, added int
+	err = cachedDays(a, year, day, func(d int, page gateway.Response) error {
 		samples := puzzle.Parse(page.BodyBytes).Samples()
-		n := 0
-		if dry {
-			fresh, err := a.Inputs.NewSamples(year, d, samples)
-			if err != nil {
-				return fmt.Errorf("day %d: %w", d, err)
-			}
-			for _, sm := range fresh {
-				preview := []rune(strings.ReplaceAll(strings.TrimSpace(sm.Input), "\n", "⏎"))
-				if len(preview) > 40 {
-					preview = append(preview[:40], '…')
+		res, err := a.Inputs.Refresh(year, d, samples, page.Body, a.Clock.Now(), dry)
+		if err != nil {
+			return err
+		}
+		for _, ch := range res.Changes {
+			switch ch.What {
+			case inputs.RefreshUpdated:
+				updated++
+				c.Printf("day %d part %d: sample %s answer %s → %s\n", d, ch.Part, ch.Entry.Short(), oneLine(ch.Old), oneLine(ch.New))
+			case inputs.RefreshWithdrawn:
+				withdrawn++
+				whole := ""
+				if ch.Whole {
+					whole = " (nothing of it left: the sample is out)"
 				}
-				c.Printf("day %d part %d: %s → %s\n", d, sm.Part, string(preview), sm.Answer)
-			}
-			n = len(fresh)
-		} else {
-			got, err := a.Inputs.SuggestNew(year, d, samples, page.Body, a.Clock.Now())
-			if err != nil {
-				return fmt.Errorf("day %d: %w", d, err)
-			}
-			if n = len(got); n > 0 {
-				c.Printf("day %d: %d new sample suggestion%s\n", d, n, plural(n))
+				c.Printf("day %d part %d: sample %s withdrawn (was %s)%s\n", d, ch.Part, ch.Entry.Short(), oneLine(ch.Old), whole)
+			case inputs.RefreshAdded:
+				added++
+				c.Printf("day %d part %d: sample %s added part %d → %s\n", d, ch.Part, ch.Entry.Short(), ch.Part, oneLine(ch.New))
 			}
 		}
-		total += n
+		for _, sm := range res.NewSamples {
+			added++
+			c.Printf("day %d part %d: new sample %s → %s\n", d, sm.Part, inputs.ID([]byte(sm.Input))[:10], oneLine(sm.Answer))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if dry {
-		c.Printf("%d sample suggestion%s for %d would be added (nothing changed)\n", total, plural(total), year)
+		c.Printf("%d: %d would be updated, %d withdrawn, %d added (dry run: nothing changed)\n", year, updated, withdrawn, added)
 		return nil
 	}
-	c.Printf("%d new sample suggestion%s for %d (confirm them with: aoc samples DAY)\n", total, plural(total), year)
+	c.Printf("%d: %d updated, %d withdrawn, %d added", year, updated, withdrawn, added)
+	if withdrawn > 0 {
+		c.Printf("; withdrawn ones are out (aoc samples -all lists them, aoc samples restore brings one back)")
+	}
+	c.Printf("\n")
 	return nil
 }
 

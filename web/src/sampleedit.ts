@@ -97,7 +97,7 @@ export function editHint(start: EditFields, cur: EditFields): string {
 }
 
 const HOW: Record<DeclinedSample["how"], string> = {
-  declined: "declined", deleted: "deleted", edited: "edited", dropped: "dropped (all answers removed)",
+  declined: "declined", deleted: "deleted", edited: "edited", withdrawn: "withdrawn by a newer parser", dropped: "dropped (all answers removed)",
 };
 
 /** One row of the declined list: "sample 1a2b3c4d · p1 14 · declined 2026-12-01". */

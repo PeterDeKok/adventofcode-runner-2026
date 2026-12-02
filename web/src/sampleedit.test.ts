@@ -75,5 +75,7 @@ describe("declined list", () => {
     expect(declinedLine(d({ part: 2, how: "deleted", p2: { value: "9", provenance: "confirmed" } }))).toBe("part 2 of sample 1a2b3c4d5e · p2 9 · deleted");
     expect(declinedLine(d({ how: "edited", replaced_by: "ffff000011" }))).toBe("sample 1a2b3c4d5e · edited into ffff000011");
     expect(declinedLine(d({ how: "dropped" }))).toBe("sample 1a2b3c4d5e · dropped (all answers removed)");
+    expect(declinedLine(d({ part: 1, how: "withdrawn", p1: { value: "7", provenance: "suggested" }, at: "2026-12-02T05:00:00Z" })))
+      .toBe("part 1 of sample 1a2b3c4d5e · p1 7 · withdrawn by a newer parser 2026-12-02");
   });
 });

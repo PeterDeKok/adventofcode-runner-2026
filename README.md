@@ -220,6 +220,7 @@ aoc samples edit -day 3 [-input FILE|-] [-part P -answer X] ID   # new text is a
 aoc samples delete -day 3 [-part P] ID              # a sample, or one part's answer; remembered (reject -part P is the same)
 aoc samples restore -day 3 [-part P] ID             # undo a decline, delete or edit
 aoc samples suggest [-day 3] [-dry-run]   # after an upgrade: read cached stories again; only adds suggestions for content the day lacks
+aoc samples suggest -refresh [-day 3] [-dry-run]   # also redo unconfirmed suggestions: new answers, withdraw what the parser no longer suggests
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
 aoc run 3 -watch         # re-run on every save until ctrl-c (see below)
@@ -234,6 +235,22 @@ aoc commit -all          # catch up: a commit per day for every solved part not 
 aoc update               # install the latest release now (release binaries)
 aoc version
 ```
+
+`aoc samples suggest -refresh` treats every sample part that is still only
+*suggested* as if the current parser had just made it, from the newest
+cached page: a different answer for the same text and part replaces the
+suggested one (still suggested, with the new time and source), and a text
+the parser no longer suggests for that part is withdrawn: out like a
+decline (`how = "withdrawn"`), so it is not suggested again, listed by
+`aoc samples -all` and the dashboard's declined list as "withdrawn by a
+newer parser", and `aoc samples restore` brings it back. A sample left
+with nothing in play goes out as a whole. A sample made only of
+suggestions also gets a part the parser now gives it, unless a sample of
+the day has that part confirmed; then new samples are added as without
+`-refresh`. Confirmed parts, samples added by hand (they are confirmed),
+edited copies and everything declined, deleted or edited are never
+touched. Each change is printed per day (old → new answer, withdrawn,
+added), then the counts; `-dry-run` prints the same and writes nothing.
 
 ### Solve times
 
@@ -1056,8 +1073,8 @@ later fetch suggests it for; when the other part is a confirmed sample,
 only this part goes. `[drop]` removes one part's answer and `[delete]` the
 whole sample; both ask first, and both are remembered the same way. Under
 the samples, `N declined [show]` lists everything that is out (declined,
-deleted, edited, or emptied by an older version's drop) with `[restore]`
-each. Nothing is removed from disk (`aoc samples decline|delete|restore`;
+deleted, edited, withdrawn by a newer parser, or emptied by an older
+version's drop) with `[restore]` each. Nothing is removed from disk (`aoc samples decline|delete|restore`;
 `answers.toml` in `aoc formats`). Past runs of a sample follow its
 corrected answer: their verdict is judged again against it (the run log
 itself is not edited); the runs of a sample that went out stay, labelled

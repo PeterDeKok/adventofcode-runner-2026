@@ -159,7 +159,7 @@ func (s Store) Restore(e Entry, part int) error {
 type Retired struct {
 	Entry Entry
 	Part  int    // 0: the whole sample; 1 or 2: only that part
-	How   string // HowDeclined, HowDeleted, HowEdited or HowDropped
+	How   string // HowDeclined, HowDeleted, HowEdited, HowWithdrawn or HowDropped
 	At    string
 	// Source is where a declined suggestion came from; ReplacedBy the
 	// edited copy's ID.
