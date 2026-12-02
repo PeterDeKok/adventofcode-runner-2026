@@ -72,14 +72,26 @@ type Sample struct {
 // already shown. A block that repeats, redraws (same shape) or excerpts
 // (only lines of) an earlier block is not a new example; a redraw has the
 // same line lengths, or each line of the earlier block with something added.
-// Nor is a diagram (isDiagram), whatever introduces it. Each example's
-// answer is the last <code><em> before the next example that no inline
-// example (below) owns; taking the first instead would change 38 of the
-// samples measured on real pages, as answers often follow worked steps.
+// Nor is a diagram (isDiagram) or a walkthrough captioned "Initial state:"
+// and the like (isTrace), whatever introduces it. Each example's answer is
+// the last <code><em> before the next example that no inline example
+// (below) owns; taking the first instead would change 38 of the samples
+// measured on real pages, as answers often follow worked steps.
 // Part 2 starts on part 1's first example, so its answers pair with that
 // until part 2 introduces an example of its own. When nothing in part 1 is introduced as
 // an example, the first block after a mention of "example" (else the first
 // block) is the example and the article's last <code><em> its answer.
+//
+// Answers go to another example where the text says so. "The larger
+// example", "the smaller", "the first", "the second" (with "the", among at
+// least two examples: the part's own, else part 1's and then part 2's)
+// name one: an answer in that sentence is that example's, and so is a
+// block it introduces and every answer up to the next block (the larger
+// example's final state, then its answer). A block that shows an earlier
+// example again (shownAgain: the same, annotated, or mostly unchanged)
+// takes the answers after it, and the unnamed ones in the paragraph right
+// before it, for that example. An answer given where its example was named
+// or shown again outranks one it only got as the example under discussion.
 //
 // Measured on 2024-2025 real pages against 56 hand-curated samples
 // (TestRealSampleSuggestions in internal/inputs): 44 found, 8 suggestions
@@ -95,34 +107,69 @@ type Sample struct {
 func (p Page) Samples() []Sample {
 	var out []Sample
 	var earlier []string // every block so far, both parts
-	first := ""          // part 1's first example
+	var owners []string  // the example each of earlier shows ("" for none)
+	var p1ex []string    // part 1's examples
+	first := ""          // part 1's first example with an answer
 	for i, a := range p.Articles {
 		if i > 1 {
 			break
 		}
 		part := i + 1
-		cur, answer, mention, introduced := "", "", "", false
-		if part == 2 {
+		// cur is the example being discussed, owner the one the last block
+		// showed (cur, or an earlier one shown again).
+		cur, owner, mention, introduced := "", "", "", false
+		var own []string   // the examples this part introduces
+		var order []string // examples in the order they appear
+		see := func(in string) {
+			for _, o := range order {
+				if o == in {
+					return
+				}
+			}
+			order = append(order, in)
+		}
+		if part == 2 && first != "" {
 			cur = first
+			see(cur)
 		}
 		// Answers an inline example owns are not a block's too.
 		inline, claimed := inlineSamples(part, a)
 		intro, introClaimed := introSamples(part, a, claimed)
 		claimed = append(claimed, introClaimed...)
-		var segs []Sample
-		flush := func() {
-			if cur != "" && answer != "" {
-				segs = append(segs, Sample{Part: part, Input: cur, Answer: answer})
-			}
-		}
+		var given []answerAt
+		named, namedAt := "", 0 // the example a back-reference names, and where it ends
+		lastBlock := 0
+		strong := false // owner was named or shown again, not just discussed
 		for _, ix := range cueRe.FindAllStringSubmatchIndex(a, -1) {
 			m := submatches(a, ix)
+			if named != "" && !sameSentence(a[namedAt:ix[0]]) {
+				named = ""
+			}
 			switch {
 			case m[4] != "":
-				mention = strings.ToLower(m[4])
+				mention, named = strings.ToLower(m[4]), ""
+				if theBeforeRe.MatchString(Text(a[max(0, ix[0]-80):ix[0]])) {
+					if in := pickNamed(mention, candidates(part, p1ex, own)); in != "" {
+						// "The larger example from before …": what follows,
+						// up to the next block, is about that one.
+						mention, named, namedAt = "", in, ix[1]
+						owner, strong = in, true
+					}
+				}
 			case m[1] == "" && !strings.HasPrefix(m[0], "<pre"):
-				if !overlaps(claimed, ix[0], ix[1]) {
-					answer = strings.TrimSpace(Text(m[2] + m[3]))
+				if overlaps(claimed, ix[0], ix[1]) {
+					continue
+				}
+				g := answerAt{to: cur, answer: strings.TrimSpace(Text(m[2] + m[3])), at: ix[0]}
+				if owner != "" {
+					g.to, g.strong = owner, strong
+				}
+				if named != "" {
+					g.to, g.strong, g.named = named, true, true
+				}
+				if g.to != "" {
+					see(g.to)
+					given = append(given, g)
 				}
 			default:
 				in := blockText(m[1])
@@ -130,25 +177,63 @@ func (p Page) Samples() []Sample {
 					mention = "" // an illustration, never an example itself
 					continue
 				}
-				isNew := introducing[mention] && !derived(in, earlier)
-				mention = ""
-				earlier = append(earlier, in)
-				if isNew {
+				again := shownAgain(in, earlier)
+				of, sure := cur, false
+				switch {
+				case named != "":
+					of, sure = named, true // "in the second example, …:" shows that one again
+				case introducing[mention] && !derived(in, earlier) && !isTrace(in):
 					introduced = true
-					flush()
-					cur, answer = in, ""
+					cur, of = in, in
+					own = append(own, in)
+					see(in)
+				case again >= 0 && owners[again] != "":
+					of, sure = owners[again], true
 				}
+				if sure && of != cur {
+					// What the paragraph right before an earlier example shown
+					// again answers without naming one is about that example.
+					for k := range given {
+						g := &given[k]
+						if g.at > lastBlock && !g.named && !strings.Contains(a[g.at:ix[0]], "<p>") {
+							g.to, g.strong = of, true
+							see(of)
+						}
+					}
+				}
+				mention, named = "", ""
+				earlier = append(earlier, in)
+				owners = append(owners, of)
+				owner, strong, lastBlock = of, sure, ix[1]
 			}
 		}
-		flush()
+		// An example's answer is the last one given to it, preferring those
+		// given where it was named or shown again.
+		answers, sure := map[string]string{}, map[string]bool{}
+		for _, g := range given {
+			if g.strong || !sure[g.to] {
+				answers[g.to] = g.answer
+				sure[g.to] = sure[g.to] || g.strong
+			}
+		}
+		var segs []Sample
+		for _, in := range order {
+			if answers[in] != "" {
+				segs = append(segs, Sample{Part: part, Input: in, Answer: answers[in]})
+			}
+		}
 		if part == 1 && !introduced && len(intro) == 0 {
-			segs = nil
+			segs, own = nil, nil
 			if in := sampleInput(a); in != "" {
 				segs = []Sample{{Part: 1, Input: in, Answer: lastEm(a)}}
+				own = []string{in}
 			}
 		}
-		if part == 1 && len(segs) > 0 {
-			first = segs[0].Input
+		if part == 1 {
+			p1ex = own
+			if len(segs) > 0 {
+				first = segs[0].Input
+			}
 		}
 		out = append(out, segs...)
 		for _, s := range append(intro, inline...) {
@@ -158,6 +243,111 @@ func (p Page) Samples() []Sample {
 		}
 	}
 	return out
+}
+
+// answerAt is an emphasized answer at offset at of an article, given to
+// example to; named when its sentence names that example, strong when it
+// was named or shown again (not merely the one under discussion).
+type answerAt struct {
+	to, answer    string
+	at            int
+	named, strong bool
+}
+
+// shownAgain reports which earlier block a block shows again (-1 for none):
+// the same text, its lines with something added, or the same shape with at
+// least two thirds of it unchanged (marks drawn on it).
+func shownAgain(in string, earlier []string) int {
+	lines := strings.Split(strings.TrimRight(in, "\n"), "\n")
+	for i, e := range earlier {
+		if e == in {
+			return i
+		}
+		el := strings.Split(strings.TrimRight(e, "\n"), "\n")
+		if len(lines) < 2 {
+			continue
+		}
+		if extends(lines, el) {
+			return i
+		}
+		if sameShape(lines, el) {
+			same, all := 0, 0
+			for k := range lines {
+				for j := range lines[k] {
+					all++
+					if lines[k][j] == el[k][j] {
+						same++
+					}
+				}
+			}
+			if all > 0 && same*3 >= all*2 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+var (
+	theBeforeRe   = regexp.MustCompile(`(?i)\bthe\s+$`)
+	sentenceEndRe = regexp.MustCompile(`[.!?](\s|$)`)
+	// A walkthrough's caption line: "Initial state:", "After the first move:".
+	traceRe = regexp.MustCompile(`^[A-Z][a-z]+( [a-z]+)+:$`)
+)
+
+// candidates are the examples a back-reference in part can name: the
+// part's own when it has two or more, else part 1's followed by its own.
+func candidates(part int, p1ex, own []string) []string {
+	if part == 1 || len(own) >= 2 {
+		return own
+	}
+	return append(append([]string{}, p1ex...), own...)
+}
+
+// pickNamed resolves "the <word> example" among at least two examples:
+// first, second and third by order; larger, bigger and longer the longest,
+// smaller and shorter the shortest (when only one is). "" when word names
+// none of them.
+func pickNamed(word string, examples []string) string {
+	if len(examples) < 2 {
+		return ""
+	}
+	switch word {
+	case "first", "second", "third":
+		if n := map[string]int{"first": 0, "second": 1, "third": 2}[word]; n < len(examples) {
+			return examples[n]
+		}
+	case "larger", "bigger", "longer", "smaller", "shorter":
+		most := word == "larger" || word == "bigger" || word == "longer"
+		pick, tie := examples[0], false
+		for _, e := range examples[1:] {
+			switch {
+			case len(e) == len(pick):
+				tie = true
+			case (len(e) > len(pick)) == most:
+				pick, tie = e, false
+			}
+		}
+		if !tie {
+			return pick
+		}
+	}
+	return ""
+}
+
+// sameSentence reports whether between, the HTML from a mention to a cue,
+// stays within one sentence (a block may follow the paragraph's end).
+func sameSentence(between string) bool {
+	between = strings.TrimSpace(strings.TrimSuffix(between, "<pre><code>"))
+	between = strings.TrimSuffix(between, "</p>")
+	return !strings.Contains(between, "</p>") && !sentenceEndRe.MatchString(Text(between))
+}
+
+// isTrace reports whether a block is a walkthrough rather than an input: its
+// first line is a caption such as "Initial state:".
+func isTrace(in string) bool {
+	line, _, _ := strings.Cut(in, "\n")
+	return traceRe.MatchString(strings.TrimSpace(line))
 }
 
 // hasSample reports whether out already has a sample of s's part and input.
