@@ -55,6 +55,38 @@ type Answers struct {
 	Label    string  `toml:"label,omitempty" json:"label,omitempty" doc:"optional free-form name for the input itself, shown in the dashboard (set there or by hand)"`
 	P1       *Answer `toml:"p1,omitempty" json:"p1,omitempty" doc:"part 1 answer, if known"`
 	P2       *Answer `toml:"p2,omitempty" json:"p2,omitempty" doc:"part 2 answer, if known"`
+	// Samples only, all optional (files without them read as before).
+	EditedFrom string   `toml:"edited_from,omitempty" json:"edited_from,omitempty" doc:"samples: the ID of the sample this one is an edited copy of (its text finds the story block the sample came from)"`
+	Declined   *Decline `toml:"declined,omitempty" json:"declined,omitempty" doc:"samples: set when the whole sample is out: not run, not listed, never suggested again (p1/p2 stay, for a restore)"`
+	// One part out while the other stays: the part's answer moves here,
+	// so a restore can put it back.
+	DeclinedP1 *DeclinedPart `toml:"declined_p1,omitempty" json:"declined_p1,omitempty" doc:"samples: part 1 is out on its own (the other part stays); never suggested again for part 1"`
+	DeclinedP2 *DeclinedPart `toml:"declined_p2,omitempty" json:"declined_p2,omitempty" doc:"samples: part 2 is out on its own; never suggested again for part 2"`
+}
+
+// How a sample went out (Decline.How, DeclinedPart.How).
+const (
+	HowDeclined = "declined" // a suggestion that is not a sample
+	HowDeleted  = "deleted"  // removed by the user (delete, drop, reject)
+	HowEdited   = "edited"   // replaced by an edited copy (ReplacedBy)
+	// HowDropped is a sample left without answers by a drop from before
+	// declines were remembered: out all the same, never written as such.
+	HowDropped = "dropped"
+)
+
+// Decline records why and when a whole sample went out.
+type Decline struct {
+	How        string `toml:"how" json:"how" doc:"declined (a suggestion that is not a sample) | deleted (removed) | edited (replaced by an edited copy)"`
+	At         string `toml:"at,omitempty" json:"at,omitempty" doc:"when (RFC 3339)"`
+	Source     string `toml:"source,omitempty" json:"source,omitempty" doc:"declined: the raw AoC response the suggestion came from, relative to the data dir"`
+	ReplacedBy string `toml:"replaced_by,omitempty" json:"replaced_by,omitempty" doc:"edited: the ID of the sample with the edited text"`
+}
+
+// DeclinedPart is one part out on its own, with its answer as it was.
+type DeclinedPart struct {
+	How    string  `toml:"how" json:"how" doc:"declined | deleted"`
+	At     string  `toml:"at,omitempty" json:"at,omitempty" doc:"when (RFC 3339)"`
+	Answer *Answer `toml:"answer,omitempty" json:"answer,omitempty" doc:"the part's answer as it was (its source: where a suggestion came from)"`
 }
 
 // Answer is the expected answer for one part.
@@ -81,7 +113,13 @@ func init() {
 changes. answers.toml records what is known about it. Only accepted (and, per team setting,
 attested) answers make a run "correct"; there is no consensus fallback. Samples use the same
 layout with kind = "sample" and only gate personal runs once confirmed. Hand-placed inputs
-(e.g. shared privately by a teammate) are picked up as they are.`,
+(e.g. shared privately by a teammate) are picked up as they are.
+A sample is never deleted from disk: declining, deleting or editing its text marks it out
+([declined], or [declined_p1]/[declined_p2] for one part), so it is not run, not listed and
+never suggested again, and aoc samples restore brings it back. Edited text is a new
+directory (its own hash) with edited_from; the old one gets declined.replaced_by. A sample
+left without p1 and p2 (a drop before declines were remembered) counts as out as it is.
+All of these keys are optional: older files read as before.`,
 		Example: Answers{},
 	})
 	formats.Register(formats.Format{
@@ -131,6 +169,35 @@ func (a *Answers) SetPart(n int, v *Answer) {
 	case 2:
 		a.P2 = v
 	}
+}
+
+// DeclinedPart returns part 1 or 2's decline, if that part is out on its own.
+func (a *Answers) DeclinedPart(n int) *DeclinedPart {
+	switch n {
+	case 1:
+		return a.DeclinedP1
+	case 2:
+		return a.DeclinedP2
+	}
+	return nil
+}
+
+// SetDeclinedPart sets part 1 or 2's decline.
+func (a *Answers) SetDeclinedPart(n int, v *DeclinedPart) {
+	switch n {
+	case 1:
+		a.DeclinedP1 = v
+	case 2:
+		a.DeclinedP2 = v
+	}
+}
+
+// Out reports whether a sample is out of play: declined, deleted, replaced
+// by an edit, or left without any answer (a drop from before declines were
+// remembered). It is not run, not listed as a sample and never suggested
+// again; Restore brings it back.
+func (a *Answers) Out() bool {
+	return a.Kind == KindSample && (a.Declined != nil || (a.P1 == nil && a.P2 == nil))
 }
 
 // Entry is one stored input.
@@ -322,12 +389,13 @@ func (s Store) Personal(year, day int) (Entry, bool, error) {
 	return Entry{}, false, errors.Join(errs...)
 }
 
-// Samples returns the day's samples.
+// Samples returns the day's samples in play: the ones that run. Declined,
+// deleted and replaced ones are left out (Answers.Out; Retired lists them).
 func (s Store) Samples(year, day int) ([]Entry, error) {
 	all, errs := s.List(year, day)
 	var out []Entry
 	for _, e := range all {
-		if e.Answers.Kind == KindSample {
+		if e.Answers.Kind == KindSample && !e.Answers.Out() {
 			out = append(out, e)
 		}
 	}
@@ -335,15 +403,21 @@ func (s Store) Samples(year, day int) ([]Entry, error) {
 }
 
 // Suggest records scraped samples as suggestions. It never touches a part
-// that already has a confirmed sample. (A rejected suggestion can come back
-// when the page is fetched again after part 1 is accepted.)
+// that already has a confirmed sample, and never brings back what is out:
+// a sample declined, deleted or replaced by an edit (Answers.Out) is
+// skipped for every part, and a part declined on its own for that part.
 func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
-	existing, err := s.Samples(year, day)
-	if err != nil {
+	all, errs := s.List(year, day)
+	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
+	known := map[string]Answers{}
 	confirmedParts := map[int]bool{}
-	for _, e := range existing {
+	for _, e := range all {
+		known[e.ID] = e.Answers
+		if e.Answers.Kind != KindSample || e.Answers.Out() {
+			continue
+		}
 		for p := 1; p <= 2; p++ {
 			if a := e.Answers.Part(p); a != nil && a.Provenance == Confirmed {
 				confirmedParts[p] = true
@@ -355,13 +429,16 @@ func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, no
 		if sm.Answer == "" || confirmedParts[sm.Part] {
 			continue
 		}
+		if a, ok := known[ID([]byte(sm.Input))]; ok && a.Kind == KindSample && (a.Out() || a.DeclinedPart(sm.Part) != nil) {
+			continue
+		}
 		e, err := s.Add(year, day, []byte(sm.Input), Answers{Kind: KindSample})
 		if err != nil {
 			return out, err
 		}
 		err = s.Update(e, func(a *Answers, _ bool) error {
-			if a.Kind != KindSample {
-				return nil // identical to a real input; leave it alone
+			if a.Kind != KindSample || a.Declined != nil || a.DeclinedPart(sm.Part) != nil {
+				return nil // identical to a real input, or out; leave it alone
 			}
 			if cur := a.Part(sm.Part); cur == nil || cur.Provenance == Suggested {
 				a.SetPart(sm.Part, &Answer{Value: sm.Answer, Provenance: Suggested, At: now.UTC().Format(time.RFC3339), Source: source})
@@ -381,8 +458,8 @@ func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, no
 // SuggestNew records scraped samples as suggestions only where they are new:
 // for re-reading pages fetched before the parser learnt to see them (aoc
 // samples suggest). A sample whose content the day already has, as a sample
-// or an input in whatever state (suggested, confirmed, rejected, added by
-// hand), is left alone, so nothing there changes or comes back; as in
+// or an input in whatever state (suggested, confirmed, declined, deleted,
+// edited, added by hand), is left alone, so nothing there changes or comes back; as in
 // Suggest, a part that already has a confirmed sample gets none. It only
 // creates entries, each with unconfirmed suggestions (NewSamples says which).
 func (s Store) SuggestNew(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
@@ -424,7 +501,7 @@ func (s Store) NewSamples(year, day int, samples []puzzle.Sample) ([]puzzle.Samp
 	confirmedParts := map[int]bool{}
 	for _, e := range all {
 		have[e.ID] = true
-		if e.Answers.Kind != KindSample {
+		if e.Answers.Kind != KindSample || e.Answers.Out() {
 			continue
 		}
 		for p := 1; p <= 2; p++ {
@@ -443,7 +520,7 @@ func (s Store) NewSamples(year, day int, samples []puzzle.Sample) ([]puzzle.Samp
 }
 
 // Confirm confirms a sample's expected answer for a part; value overrides the
-// suggestion when non-empty.
+// suggestion when non-empty. A sample that was out comes back.
 func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {
 	if part != 1 && part != 2 {
 		return fmt.Errorf("part must be 1 or 2")
@@ -461,6 +538,10 @@ func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {
 			v = cur.Value
 		}
 		a.SetPart(part, &Answer{Value: v, Provenance: Confirmed, At: now.UTC().Format(time.RFC3339)})
+		// Confirming (or adding the same text again) is wanting it: a
+		// sample that was out is back in play.
+		a.Declined = nil
+		a.SetDeclinedPart(part, nil)
 		return nil
 	})
 }
@@ -486,17 +567,6 @@ func (s Store) SetNames(e Entry, label, owner string) error {
 			a.Kind = KindInput
 		}
 		a.Label, a.Owner = label, owner
-		return nil
-	})
-}
-
-// Reject drops a sample's suggestion for a part.
-func (s Store) Reject(e Entry, part int) error {
-	return s.Update(e, func(a *Answers, _ bool) error {
-		if a.Kind != KindSample {
-			return errors.New("not a sample")
-		}
-		a.SetPart(part, nil)
 		return nil
 	})
 }

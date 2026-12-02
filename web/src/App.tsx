@@ -4,7 +4,7 @@ import { Calendar, Header, Years } from "./top";
 import { YearView } from "./yearview";
 import { stepDay } from "./yearmodel";
 import { parseDash, scope, type DashCtx } from "./dashcmd";
-import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type State, type TeamView, type UpdateInfo } from "./api";
+import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type Sample, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
@@ -24,7 +24,7 @@ import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
 import { canCommit } from "./commitflow";
 import { Settings } from "./settings";
-import { dropPrompt, sampleConfirmLine, sampleRejectLine } from "./sampleedit";
+import { declinePrompt, deletePrompt, dropPrompt, sampleConfirmLine, sampleDeclineLine, sampleDeleteLine, sampleRestoreLine } from "./sampleedit";
 import { InputDrawer, InputsCard } from "./inputs";
 import { iTarget } from "./inputsmodel";
 import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
@@ -959,6 +959,11 @@ export function App(props: { token: string }) {
     ? { ...stripRaw, button: { ...stripRaw.button, label: "[Submit]", short: undefined, ack: false, disabled: true, why: `${OFF_TO("submit")}: the answer shown is a fake` } }
     : stripRaw;
   const cSample = view ? confirmTarget(storyOrder, view.samples) : null;
+  // [decline] (row, drawer, story badge): not a sample, asked first.
+  const declineSample = async (s: Sample) => {
+    if (pub || !view) return;
+    if (await ask(declinePrompt(s, view.samples))) void runCommand(sampleDeclineLine(view.day, s));
+  };
   const stripAction = (a: StripAction) => {
     switch (a) {
       case "edit": setSubmitOpen(true); break;
@@ -1035,6 +1040,7 @@ export function App(props: { token: string }) {
                     samples: view.samples, runs: view.runs, codeHash: view.code_hash,
                     cKey: cSample ? sampleKey(cSample) : null,
                     onConfirm: (s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); },
+                    onDecline: (s) => void declineSample(s),
                     onEdit: (s) => { if (!pub) { setDayTab("inputs"); setDrawer(s.id); setEditReq({ id: s.id, part: s.part, n: Date.now() }); } },
                     onUse: (input, answer) => { if (!pub) { setDayTab("inputs"); setPrefill({ input, answer, part: curPart, n: Date.now() }); } },
                     onOrder: setStoryOrder,
@@ -1049,17 +1055,27 @@ export function App(props: { token: string }) {
                   try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
                   catch (e) { return String(e instanceof Error ? e.message : e); }
                 }}
-                onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }} cTarget={cSample} prefill={prefill} />
+                onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }} cTarget={cSample} prefill={prefill}
+                onDecline={(s) => void declineSample(s)} declined={view.declined}
+                onRestore={(d) => { if (!pub) void runCommand(sampleRestoreLine(view.day, d)); }} />
               {drawer !== null ? (
                 <InputDrawer inline edit={editReq && editReq.id === drawer ? editReq : null} api={api} day={view.day} id={drawer} entries={view.inputs} samples={view.samples}
                   onPick={setDrawer} onClose={() => setDrawer(null)} onNamed={() => void loadDay(view.day)}
                   onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }}
-                  onEdit={async (s, answer) => {
+                  onDecline={(s) => void declineSample(s)}
+                  onEditSample={async (id, plan) => {
                     if (pub) return OFF_TO("edit a sample");
-                    const r = await runCommand(sampleConfirmLine(view.day, s, answer));
-                    return r && r.code === 0 ? null : (r?.stderr.trim().split("\n").pop() || "it did not save (: shows the output)");
+                    try {
+                      const r = await api.editSample(view.day, id, plan.input, plan.p1, plan.p2);
+                      await loadDay(view.day);
+                      if (r.replaced) setDrawer(r.id); // the new text is the new sample
+                      return null;
+                    } catch (e) { return String(e instanceof Error ? e.message : e); }
                   }}
-                  onDrop={async (s) => { if (!pub && await ask(dropPrompt(s))) void runCommand(sampleRejectLine(view.day, s)); }} />
+                  onDrop={async (s) => { if (!pub && await ask(dropPrompt(s, view.samples))) void runCommand(sampleDeleteLine(view.day, s.short, s.part)); }}
+                  onDelete={async (e) => {
+                    if (!pub && await ask(deletePrompt(e.index))) { setDrawer(null); void runCommand(sampleDeleteLine(view.day, e.short)); }
+                  }} />
               ) : (
                 <p className="empty">a row shows its text and facts here; <kbd>i</kbd> opens your input</p>
               )}

@@ -19,7 +19,7 @@ func TestSuggestNewOnlyAdds(t *testing.T) {
 	if err != nil || len(old) != 2 {
 		t.Fatal(old, err)
 	}
-	if err := s.Reject(old[0], 2); err != nil {
+	if _, err := s.Delete(old[0], 2, now); err != nil {
 		t.Fatal(err)
 	}
 	hand, _ := s.Add(2026, 4, []byte("h\n"), Answers{Kind: KindSample})

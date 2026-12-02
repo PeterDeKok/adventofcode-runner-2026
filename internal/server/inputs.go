@@ -31,11 +31,12 @@ type inputView struct {
 	P2       *inputs.Answer `json:"p2,omitempty"`
 }
 
-// sampleIndexes numbers a day's samples 1.. by ID (the runs list's "sample N").
+// sampleIndexes numbers a day's samples in play 1.. by ID (the runs list's
+// "sample N"); samples that are out get none.
 func sampleIndexes(all []inputs.Entry) map[string]int {
 	var ids []string
 	for _, e := range all {
-		if e.Answers.Kind == inputs.KindSample {
+		if e.Answers.Kind == inputs.KindSample && !e.Answers.Out() {
 			ids = append(ids, e.ID)
 		}
 	}
@@ -54,12 +55,16 @@ func toInputView(e inputs.Entry, idx map[string]int) inputView {
 }
 
 // dayInputs lists a day's entries: personal input first, other inputs, then
-// samples (inputs.Store.List's order).
+// samples (inputs.Store.List's order). Samples that are out are left out
+// (the day view's declined list has them).
 func dayInputs(st inputs.Store, year, day int) []inputView {
 	all, _ := st.List(year, day)
 	idx := sampleIndexes(all)
 	out := []inputView{}
 	for _, e := range all {
+		if e.Answers.Out() {
+			continue
+		}
 		out = append(out, toInputView(e, idx))
 	}
 	return out

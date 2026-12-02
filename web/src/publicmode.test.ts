@@ -212,6 +212,19 @@ describe("masking the API's answers", () => {
     expect(withAns.inputs[0].p1?.value).toBe(s.expected);
     expect(withAns.inputs[0].label).toBe("sample 1");
   });
+  it("fakes an edited sample's original text and the declined list like the samples", () => {
+    const f = fk();
+    const base = day();
+    const v = maskDay(f, {
+      ...base,
+      samples: [{ ...base.samples[0], original: "s0" }],
+      declined: [{ id: "d1", short: "d1", how: "declined", input: "s0", p1: { value: "4361", provenance: "suggested" } }],
+    });
+    expect(v.samples[0].original).toBe(f.text("s0"));
+    expect(v.declined?.[0].input).toBe(f.text("s0"));
+    expect(v.declined?.[0].p1?.value).toBe(f.answer("4361"));
+    expect(v.declined?.[0].p1?.value).not.toBe("4361");
+  });
   it("scales a day's timings and moves its moments, and hides its paths", () => {
     const f = fk();
     const v = maskDay(f, day());
@@ -404,6 +417,10 @@ describe("nothing faked goes back", () => {
     expect(blockedLine("samples confirm -day 3 -part 1 s1")).toBe("turn off public mode to confirm a sample");
     expect(blockedLine("samples reject -day 3 -part 1 s1")).toBe("turn off public mode to drop a sample's answer");
     expect(blockedLine("aoc samples add -day 3 -part 1")).toBe("turn off public mode to add a sample");
+    expect(blockedLine("samples decline -day 3 -part 1 s1")).toBe("turn off public mode to decline a sample");
+    expect(blockedLine("samples delete -day 3 s1")).toBe("turn off public mode to delete a sample");
+    expect(blockedLine("samples restore -day 3 s1")).toBe("turn off public mode to restore a sample");
+    expect(blockedLine("samples edit -day 3 -part 1 -answer=4 s1")).toBe("turn off public mode to edit a sample");
     expect(blockedLine("samples -day 3")).toMatch(/^turn off public mode to show the samples/);
     expect(blockedLine("samples show s1")).toMatch(/^turn off public mode to show the samples/);
     expect(blockedLine("story 3")).toMatch(/^turn off public mode to print the story/);

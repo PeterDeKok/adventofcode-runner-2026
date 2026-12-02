@@ -3,7 +3,8 @@
 // the block says (handoff item 11, sample confirm). The server suggests a
 // sample from a block's text (internal/puzzle Samples: the block's text with
 // a final newline), so a sample is found again by that text: no extra field
-// is needed. Pure functions of the story's blocks and emphasized answers, in
+// is needed. An edited sample has new text, so it is found by the text it
+// was first made from (Sample.original), and stays where it was. Pure functions of the story's blocks and emphasized answers, in
 // page order, and the day's samples and runs.
 import type { Run, Sample } from "./api";
 
@@ -49,10 +50,14 @@ export function mapStory(tokens: Token[], samples: Sample[]): StoryMap {
   const answerAt: Record<number, string> = {};
   const placed: { at: number; s: Sample }[] = [];
   for (const s of samples) {
-    const want = blockText(s.input);
-    const at = tokens.findIndex((t) => t.kind === "block" && blockText(t.text) === want);
+    const texts = sampleTexts(s);
+    let at = -1;
+    for (const want of texts) {
+      at = tokens.findIndex((t) => t.kind === "block" && blockText(t.text) === want);
+      if (at >= 0) break;
+    }
     if (at < 0) {
-      placeInline(tokens, s, byBlock, answerAt, placed);
+      for (const want of texts) if (placeInline(tokens, s, want, byBlock, answerAt, placed)) break;
       continue;
     }
     (byBlock[at] ??= []).push(s);
@@ -70,21 +75,29 @@ export function mapStory(tokens: Token[], samples: Sample[]): StoryMap {
   return { byBlock, answerAt, order: placed.map((p) => sampleKey(p.s)) };
 }
 
-/** mapStory for a sample no block has: its inline code, and its answer in the same group. */
-function placeInline(tokens: Token[], s: Sample, byBlock: Record<number, Sample[]>, answerAt: Record<number, string>, placed: { at: number; s: Sample }[]) {
-  const want = blockText(s.input);
-  if (want.indexOf("\n") !== want.length - 1) return; // inline examples are one line
+/** The texts a sample is looked for by: the one it was first made from (an edited sample), then its own. */
+export function sampleTexts(s: Pick<Sample, "input" | "original">): string[] {
+  const own = blockText(s.input);
+  if (!s.original) return [own];
+  const first = blockText(s.original);
+  return first === own ? [own] : [first, own];
+}
+
+/** mapStory for a sample no block has: its inline code (by text want), and its answer in the same group; false when not found. */
+function placeInline(tokens: Token[], s: Sample, want: string, byBlock: Record<number, Sample[]>, answerAt: Record<number, string>, placed: { at: number; s: Sample }[]): boolean {
+  if (want.indexOf("\n") !== want.length - 1) return false; // inline examples are one line
   const art = s.part - 1;
   // The same text may appear earlier as a plain mention (invented: "moves are
   // `+` and `-`" above "`+` gives `1`"): the example is the first one whose
   // own item or paragraph also holds its answer, else the first one.
   const found: { at: number; ans: number }[] = [];
   tokens.forEach((t, i) => { if (t.kind === "code" && t.article === art && blockText(t.text) === want) found.push({ at: i, ans: answerIn(i) }); });
-  if (found.length === 0) return;
+  if (found.length === 0) return false;
   const { at, ans } = found.find((f) => f.ans >= 0) ?? found[0];
   (byBlock[at] ??= []).push(s);
   placed.push({ at, s });
   if (ans >= 0) answerAt[ans] = sampleKey(s);
+  return true;
 
   // The first code or emphasized answer equal to the sample's after code i, in its group.
   function answerIn(i: number): number {

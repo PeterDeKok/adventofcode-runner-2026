@@ -15,7 +15,9 @@ export interface StorySamples {
   /** The sample c confirms (its key), to show the key beside it. */
   cKey: string | null;
   onConfirm: (s: Sample) => void;
-  /** [edit]: that sample's form in the inputs tab. */
+  /** [decline]: not a sample (asks first). */
+  onDecline: (s: Sample) => void;
+  /** [edit]: that sample's editor in the inputs tab. */
   onEdit: (s: Sample) => void;
   /** [use as sample]: the add-a-sample form, filled in. */
   onUse: (input: string, answer: string) => void;
@@ -104,8 +106,9 @@ export function StoryText(props: { articles: string[]; onGo: (year: number, day:
           <div key={k} className={`sample-badge ${b.tone}${hot === k ? " hot" : ""}`} onMouseEnter={() => setHot(k)} onMouseLeave={() => setHot(null)}>
             {b.tone === "pass" && "✓ "}{b.tone === "fail" && "✗ "}{b.stale && <span className="stale-mark" title="its latest run was on older code">◷ </span>}
             <span className="head">{b.head}</span> <span className="note">· {b.note}</span>
-            {s.provenance === "suggested" && <> · <button {...sendBtn(pub, "confirm a sample")} onClick={() => ss.onConfirm(s)}>[confirm]</button>{ss.cKey === k && <> <kbd>c</kbd></>}</>}
-            {" · "}<button {...sendBtn(pub, "edit a sample", "this sample's form in the inputs tab")} onClick={() => ss.onEdit(s)}>[edit]</button>
+            {s.provenance === "suggested" && <> · <button {...sendBtn(pub, "confirm a sample")} onClick={() => ss.onConfirm(s)}>[confirm]</button>{ss.cKey === k && <> <kbd>c</kbd></>}
+              {" · "}<button {...sendBtn(pub, "decline a sample", "not a sample: no longer run, never suggested again")} onClick={() => ss.onDecline(s)}>[decline]</button></>}
+            {" · "}<button {...sendBtn(pub, "edit a sample", "this sample's editor in the inputs tab")} onClick={() => ss.onEdit(s)}>[edit]</button>
           </div>
         );
       })}

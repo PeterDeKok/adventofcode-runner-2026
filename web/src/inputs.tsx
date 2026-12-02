@@ -3,12 +3,12 @@
 // sample) with facts about its text and a snapshot of its lines.
 // The logic is in inputsmodel.ts; this file only draws it.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import type { Api, InputDetail, InputEntry, InputLine, Sample } from "./api";
+import type { Api, DeclinedSample, InputDetail, InputEntry, InputLine, Sample } from "./api";
 import {
   answerFact, cardEntries, cellReadout, charLabel, colAt, displayText, entryName, entryTag, nextFrom, numbersLine,
   pickerOrder, rareLine, sampleFact, sectionsLine, shapeLine, thousands,
 } from "./inputsmodel";
-import { editAction, editHint } from "./sampleedit";
+import { declinedLine, editHint, editPlan, editStart, type EditFields, type EditPlan } from "./sampleedit";
 import { OFF_TO } from "./publicmode";
 import { sendBtn, usePublic } from "./publicview";
 
@@ -20,11 +20,16 @@ const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
 /**
  * The inputs card: your input first, then the samples, one compact row each
  * (label, answers / each part's result). A row opens the drawer, which also
- * has the other stored inputs, and sample [edit] / [drop].
+ * has the other stored inputs, and sample [edit] / [delete] / [drop].
+ * Below them, the declined samples ([show]) with [restore] each.
  */
 export function InputsCard(props: {
   entries: InputEntry[]; samples: Sample[]; part: number; open: string | null;
   onOpen: (id: string) => void; onConfirm: (s: Sample) => void;
+  /** [decline]: not a sample (asks first). */
+  onDecline: (s: Sample) => void;
+  /** The samples that are out, and [restore] for one. */
+  declined?: DeclinedSample[]; onRestore: (d: DeclinedSample) => void;
   onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
   /** The sample c confirms (App: the first unconfirmed one in story order). */
   cTarget?: Sample | null;
@@ -39,6 +44,8 @@ export function InputsCard(props: {
   const [answer, setAnswer] = useState("");
   const [addPart, setAddPart] = useState(props.part);
   const [err, setErr] = useState<string | null>(null);
+  const [showDeclined, setShowDeclined] = useState(false);
+  const declined = props.declined ?? [];
   const pf = props.prefill;
   useEffect(() => {
     if (!pf || pub) return;
@@ -66,12 +73,13 @@ export function InputsCard(props: {
             <span className="muted">{answerFact(2, e.p2)}</span>
             <kbd>i</kbd>
           </>
-        ) : parts.length === 0 ? <span className="muted">no expected answers: not run</span> : parts.map((s) => {
+        ) : parts.map((s) => {
           const f = sampleFact(s);
           return (
             <span key={s.part} className={`fact${s.part === props.part ? "" : " other"}`}>
               <span className={f.tone}>[{f.tag}]</span> <span className="muted">{f.text}</span>
-              {s.provenance === "suggested" && <> <button {...sendBtn(pub, "confirm a sample")} onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{cTarget && s.id === cTarget.id && s.part === cTarget.part && <> <kbd>c</kbd></>}</>}
+              {s.provenance === "suggested" && <> <button {...sendBtn(pub, "confirm a sample")} onClick={(ev) => { stop(ev); props.onConfirm(s); }}>[confirm]</button>{cTarget && s.id === cTarget.id && s.part === cTarget.part && <> <kbd>c</kbd></>}
+                {" "}<button {...sendBtn(pub, "decline a sample", "not a sample: no longer run, never suggested again")} onClick={(ev) => { stop(ev); props.onDecline(s); }}>[decline]</button></>}
             </span>
           );
         })}
@@ -108,7 +116,23 @@ export function InputsCard(props: {
         {!rows.some((e) => e.kind === "sample") && <div className="empty">no samples yet</div>}
       </div>
       {others > 0 && <div className="hint">{others} other {others === 1 ? "input" : "inputs"} stored: in the drawer's picker</div>}
-      {pub && <div className="hint">public mode: the samples show as fakes · {OFF_TO("add, confirm, edit or drop a sample")}</div>}
+      {declined.length > 0 && (
+        <div className="hint declined-head">
+          {declined.length} declined{" "}
+          <button className="link-btn" aria-expanded={showDeclined} onClick={() => setShowDeclined(!showDeclined)}>{showDeclined ? "[hide]" : "[show]"}</button>
+        </div>
+      )}
+      {showDeclined && declined.length > 0 && (
+        <div className="list declined-list">
+          {declined.map((d) => (
+            <div key={`${d.id}/${d.part ?? 0}`} className="input-row declined" title={d.input}>
+              <span className="muted">{declinedLine(d)}</span>
+              <button {...sendBtn(pub, "restore a sample", "bring it back: it runs again")} onClick={() => props.onRestore(d)}>[restore]</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {pub && <div className="hint">public mode: the samples show as fakes · {OFF_TO("add, confirm, decline, edit, delete or restore a sample")}</div>}
     </section>
   );
 }
@@ -117,13 +141,17 @@ export function InputDrawer(props: {
   api: Api; day: number; id: string; entries: InputEntry[]; samples: Sample[];
   onPick: (id: string) => void; onClose: () => void;
   onConfirm: (s: Sample) => void;
-  // [edit]: confirm with this answer (null: saved, else why not); [drop]: remove the part's answer.
-  onEdit: (s: Sample, answer: string) => Promise<string | null>;
+  /** [decline] on a suggested part (asks first). */
+  onDecline: (s: Sample) => void;
+  /** The editor's save: null when saved, else why not. */
+  onEditSample: (id: string, plan: Extract<EditPlan, { kind: "save" }>) => Promise<string | null>;
+  /** [drop]: remove the part's answer (asks first); [delete]: the whole sample. */
   onDrop: (s: Sample) => void;
+  onDelete: (e: InputEntry) => void;
   onNamed: () => void;
   /** In the inputs tab, in the page (else the overlay drawer). */
   inline?: boolean;
-  /** The story's [edit]: open this part's edit box (n: a new request). */
+  /** The story's [edit]: open the editor at this part's answer (n: a new request). */
   edit?: { part: number; n: number } | null;
 }) {
   const { api, day, id } = props;
@@ -136,10 +164,13 @@ export function InputDrawer(props: {
   const [cell, setCell] = useState<{ line: number; col: number } | null>(null);
   const [cellW, setCellW] = useState(0);
   const measure = useRef<HTMLSpanElement>(null);
+  // The sample editor: what it opened with (the whole text from raw), and the part to focus.
+  const [editing, setEditing] = useState<{ start: EditFields; part?: number } | null>(null);
+  const pub = !!usePublic();
 
   useEffect(() => {
     let live = true;
-    setDetail(null); setLines([]); setErr(null); setNote(null); setCell(null);
+    setDetail(null); setLines([]); setErr(null); setNote(null); setCell(null); setEditing(null);
     api.input(day, id, 0, STRETCH).then((d) => { if (live) { setDetail(d); setLines(d.lines); } }, (e) => { if (live) setErr(errText(e)); });
     return () => { live = false; };
   }, [api, day, id]);
@@ -166,6 +197,17 @@ export function InputDrawer(props: {
 
   const st = detail?.stats;
   const mine = props.samples.filter((s) => s.id === id);
+  const openEditor = async (part?: number) => {
+    if (pub) { setNote({ ok: false, text: OFF_TO("edit a sample") }); return; }
+    try {
+      const text = await api.inputRaw(day, id);
+      setEditing({ start: editStart(text, mine), part });
+    } catch (e) { setNote({ ok: false, text: `could not open the editor: ${errText(e)}` }); }
+  };
+  const editN = props.edit?.n;
+  useEffect(() => {
+    if (editN !== undefined && entry?.kind === "sample") void openEditor(props.edit?.part);
+  }, [editN, id]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <aside className={props.inline ? "input-panel" : "drawer"} role={props.inline ? "region" : "dialog"} aria-label="input">
       <div className="sec-head">
@@ -189,9 +231,18 @@ export function InputDrawer(props: {
       {entry && entry.kind === "input" && <div className="line drawer-answers muted">{answerFact(1, entry.p1)}<span>{answerFact(2, entry.p2)}</span></div>}
       {entry && entry.kind === "sample" && (
         <div className="list drawer-samples">
-          {mine.length === 0 ? <div className="empty">no expected answers: this sample is not run</div>
-            : mine.map((s) => <SamplePart key={s.part} s={s} onConfirm={props.onConfirm} onEdit={props.onEdit} onDrop={props.onDrop}
-              start={props.edit?.part === s.part ? props.edit.n : undefined} />)}
+          {editing ? (
+            <SampleEditor key={id} start={editing.start} focusPart={editing.part} suggested={mine.some((s) => s.provenance === "suggested")}
+              onClose={() => setEditing(null)} onSave={(plan) => props.onEditSample(id, plan)} />
+          ) : (
+            <>
+              {mine.map((s) => <SamplePart key={s.part} s={s} onConfirm={props.onConfirm} onDecline={props.onDecline} onDrop={props.onDrop} />)}
+              <div className="line">
+                <button {...sendBtn(pub, "edit a sample", "its text and expected answers")} onClick={() => void openEditor()}>[edit]</button>
+                <button {...sendBtn(pub, "delete a sample", "no longer run, never suggested again; [restore] in the declined list undoes it")} onClick={() => props.onDelete(entry)}>[delete]</button>
+              </div>
+            </>
+          )}
         </div>
       )}
       {err && <div className="bad">{err}</div>}
@@ -280,59 +331,70 @@ function Names(props: { entry: InputEntry; save: (label: string, owner: string) 
   );
 }
 
-/** A sample's part: its facts, [confirm] when suggested, and [edit] / [drop]. */
-function SamplePart(props: {
-  s: Sample; onConfirm: (s: Sample) => void;
-  onEdit: (s: Sample, answer: string) => Promise<string | null>; onDrop: (s: Sample) => void;
-  /** A request to open the edit box (the story's [edit]). */
-  start?: number;
-}) {
+/** A sample's part: its facts, [confirm] / [decline] when suggested, and [drop]. */
+function SamplePart(props: { s: Sample; onConfirm: (s: Sample) => void; onDecline: (s: Sample) => void; onDrop: (s: Sample) => void }) {
   const { s } = props;
-  const pub = !!usePublic(); // the expected answer shown is a fake: saving it would save the fake
-  const [ed, setEd] = useState<{ value: string; err: string | null; saving: boolean } | null>(null);
-  useEffect(() => {
-    if (props.start !== undefined && !pub) setEd({ value: s.expected, err: null, saving: false });
-  }, [props.start]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pub = !!usePublic();
   const f = sampleFact(s);
-  const save = async () => {
-    if (!ed || ed.saving) return;
-    if (pub) { setEd({ ...ed, err: OFF_TO("edit a sample") }); return; }
-    const act = editAction(s, ed.value);
-    if (!act) { setEd(null); return; }
-    setEd({ ...ed, saving: true, err: null });
-    const e = await props.onEdit(s, act === "save" ? ed.value.trim() : "");
-    setEd((cur) => (cur ? (e ? { ...cur, saving: false, err: e } : null) : cur));
-  };
-  if (ed) {
-    // Typing here never reaches the normal-mode keys (App ignores keys
-    // aimed at an input); enter and esc are handled by the box itself.
-    return (
-      <div className="sample-edit">
-        <div className="line">
-          <span className={f.tone}>[{f.tag}]</span>
-          <span>part {s.part}</span>
-          <span className="muted">expected</span>
-          <input aria-label={`expected answer of sample ${s.index} part ${s.part}`} value={ed.value} autoFocus disabled={ed.saving}
-            autoComplete="off" spellCheck={false}
-            onChange={(e) => setEd({ ...ed, value: e.target.value, err: null })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") { e.preventDefault(); void save(); }
-              if (e.key === "Escape") { e.preventDefault(); setEd(null); }
-            }} />
-          <button className="link-btn" disabled={ed.saving} onClick={() => void save()}>[save]</button>
-          <button className="link-btn" disabled={ed.saving} onClick={() => setEd(null)}>[cancel]</button>
-        </div>
-        <div className="hint">{ed.saving ? "saving…" : editHint(s)}{ed.err && <span className="bad"> · {ed.err}</span>}</div>
-      </div>
-    );
-  }
   return (
     <div className="line">
       <span className={f.tone}>[{f.tag}]</span>
       <span className="muted">{f.text}</span>
-      {s.provenance === "suggested" && <button {...sendBtn(pub, "confirm a sample")} onClick={() => props.onConfirm(s)}>[confirm]</button>}
-      <button {...sendBtn(pub, "edit a sample", "correct the expected answer")} onClick={() => setEd({ value: s.expected, err: null, saving: false })}>[edit]</button>
-      <button {...sendBtn(pub, "drop a sample's answer", "remove this part's answer: the sample is no longer run for it")} onClick={() => props.onDrop(s)}>[drop]</button>
+      {s.provenance === "suggested" && <>
+        <button {...sendBtn(pub, "confirm a sample")} onClick={() => props.onConfirm(s)}>[confirm]</button>
+        <button {...sendBtn(pub, "decline a sample", "not a sample: no longer run, never suggested again")} onClick={() => props.onDecline(s)}>[decline]</button>
+      </>}
+      <button {...sendBtn(pub, "drop a sample's answer", "remove this part's answer: the sample is no longer run for it (remembered)")} onClick={() => props.onDrop(s)}>[drop]</button>
+    </div>
+  );
+}
+
+/**
+ * The sample editor: its text (exact newlines; stored with one final
+ * newline) and each part's expected answer. New text is saved as a new
+ * sample and this one goes out (sampleedit.ts editPlan).
+ */
+function SampleEditor(props: {
+  start: EditFields; suggested: boolean; focusPart?: number;
+  onSave: (plan: Extract<EditPlan, { kind: "save" }>) => Promise<string | null>; onClose: () => void;
+}) {
+  const pub = !!usePublic(); // the text and answers shown are fakes: saving them would save the fakes
+  const [cur, setCur] = useState<EditFields>(props.start);
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving) return;
+    if (pub) { setErr(OFF_TO("edit a sample")); return; }
+    const plan = editPlan(props.start, cur, props.suggested);
+    if (plan.kind === "none") { props.onClose(); return; }
+    if (plan.kind === "error") { setErr(plan.why); return; }
+    setSaving(true); setErr(null);
+    const e = await props.onSave(plan);
+    setSaving(false);
+    if (e) setErr(e); else props.onClose();
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); props.onClose(); }
+    // In a textarea enter is a newline: ctrl+enter saves there.
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "INPUT")) { e.preventDefault(); void save(); }
+  };
+  const set = (k: keyof EditFields) => (e: { target: { value: string } }) => { setCur({ ...cur, [k]: e.target.value }); setErr(null); };
+  return (
+    <div className="sample-edit sample-editor" onKeyDown={keys}>
+      <label className="field-label" htmlFor="sample-edit-text">sample input</label>
+      <textarea id="sample-edit-text" value={cur.text} onChange={set("text")} rows={Math.min(16, Math.max(4, cur.text.split("\n").length + 1))}
+        spellCheck={false} disabled={saving} autoFocus={!props.focusPart} />
+      <div className="field">
+        <span className="muted">part 1</span>
+        <input aria-label="expected answer of part 1" placeholder="none" value={cur.p1} onChange={set("p1")} disabled={saving}
+          autoComplete="off" spellCheck={false} autoFocus={props.focusPart === 1} />
+        <span className="muted">part 2</span>
+        <input aria-label="expected answer of part 2" placeholder="none" value={cur.p2} onChange={set("p2")} disabled={saving}
+          autoComplete="off" spellCheck={false} autoFocus={props.focusPart === 2} />
+        <button className="link-btn" disabled={saving} onClick={() => void save()}>[save]</button>
+        <button className="link-btn" disabled={saving} onClick={props.onClose}>[cancel]</button>
+      </div>
+      <div className="hint">{saving ? "saving…" : `enter (ctrl+enter in the text) saves · ${editHint(props.start, cur)}`}{err && <span className="bad"> · {err}</span>}</div>
     </div>
   );
 }

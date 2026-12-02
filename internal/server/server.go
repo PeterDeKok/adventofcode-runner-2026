@@ -119,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/day/{day}/inputs/{id}", s.handleInput)
 	api.HandleFunc("GET /api/day/{day}/inputs/{id}/raw", s.handleInputRaw)
 	api.HandleFunc("POST /api/day/{day}/inputs/{id}/names", s.handleInputNames)
+	api.HandleFunc("POST /api/day/{day}/inputs/{id}/edit", s.handleEditSample)
 	api.HandleFunc("POST /api/day/{day}/fetch", s.handleFetchDay)
 	api.HandleFunc("POST /api/day/{day}/code/skip", s.handleSkipCode)
 	api.HandleFunc("POST /api/day/{day}/start", s.handleStart)
@@ -285,12 +286,13 @@ func (s *Server) year(r *http.Request) int {
 
 // Commands the dashboard may not run: they block or need a terminal.
 var notFromDashboard = map[string]string{
-	"serve":       "the daemon is already running",
-	"daemon":      "manage the daemon from a terminal",
-	"dev":         "developer tools are CLI-only",
-	"setup":       "it asks questions and writes the profile; run it in a terminal",
-	"import":      "it reads files from your disk; run it in a terminal",
-	"samples add": "it reads a file from your disk; run it in a terminal",
+	"serve":        "the daemon is already running",
+	"daemon":       "manage the daemon from a terminal",
+	"dev":          "developer tools are CLI-only",
+	"setup":        "it asks questions and writes the profile; run it in a terminal",
+	"import":       "it reads files from your disk; run it in a terminal",
+	"samples add":  "it reads a file from your disk; run it in a terminal",
+	"samples edit": "it reads a file from your disk; the inputs drawer's [edit] does it here",
 	// Two-word keys refuse one subcommand.
 }
 

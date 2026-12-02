@@ -237,7 +237,10 @@ type dayView struct {
 	Samples  []sampleView `json:"samples"`
 	// Inputs are every stored entry of the day (inputs.go): the personal
 	// input first, other inputs, then samples.
-	Inputs      []inputView          `json:"inputs"`
+	Inputs []inputView `json:"inputs"`
+	// Declined are the samples (or parts) that are out: declined, deleted,
+	// replaced by an edit (inputs.Store.Retired), for [show] and [restore].
+	Declined    []declinedView       `json:"declined"`
 	Runs        []runView            `json:"runs"` // newest first
 	Submissions []submissions.Record `json:"submissions"`
 	Parts       []partView           `json:"parts"`
@@ -305,14 +308,49 @@ func (s *Server) autoFetch(year, day int, now time.Time, story, input bool) *aut
 }
 
 type sampleView struct {
-	ID         string   `json:"id"`
-	Short      string   `json:"short"`
-	Index      int      `json:"index"` // 1-based, stable by ID
-	Part       int      `json:"part"`
-	Expected   string   `json:"expected"`
-	Provenance string   `json:"provenance"`
-	Input      string   `json:"input"`
-	Last       *runView `json:"last,omitempty"`
+	ID         string `json:"id"`
+	Short      string `json:"short"`
+	Index      int    `json:"index"` // 1-based, stable by ID
+	Part       int    `json:"part"`
+	Expected   string `json:"expected"`
+	Provenance string `json:"provenance"`
+	Input      string `json:"input"`
+	// Original is the text of the sample an edited one was first made
+	// from (inputs.Store.Origin): the story finds its block by it.
+	Original string   `json:"original,omitempty"`
+	Last     *runView `json:"last,omitempty"`
+}
+
+// declinedView is one sample (Part 0) or one part that is out.
+type declinedView struct {
+	ID         string         `json:"id"`
+	Short      string         `json:"short"`
+	Part       int            `json:"part,omitempty"` // 0: the whole sample
+	How        string         `json:"how"`            // declined | deleted | edited | dropped
+	At         string         `json:"at,omitempty"`
+	ReplacedBy string         `json:"replaced_by,omitempty"` // edited: the new sample's short ID
+	P1         *inputs.Answer `json:"p1,omitempty"`          // the answers it had (a part: that one)
+	P2         *inputs.Answer `json:"p2,omitempty"`
+	Input      string         `json:"input"` // its text, the first 4 KiB
+}
+
+func toDeclinedView(r inputs.Retired) declinedView {
+	v := declinedView{ID: r.Entry.ID, Short: r.Entry.Short(), Part: r.Part, How: r.How, At: r.At}
+	if len(r.ReplacedBy) >= 10 {
+		v.ReplacedBy = r.ReplacedBy[:10]
+	}
+	a := r.Entry.Answers
+	if r.Part == 0 {
+		v.P1, v.P2 = a.P1, a.P2
+	} else if d := a.DeclinedPart(r.Part); d != nil {
+		if r.Part == 1 {
+			v.P1 = d.Answer
+		} else {
+			v.P2 = d.Answer
+		}
+	}
+	v.Input, _ = readCapped(r.Entry.InputPath(), 4096)
+	return v
 }
 
 type runView struct {
@@ -371,7 +409,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	s.watchEdits(year) // a year the dashboard shows is one the daemon serves
 	now := a.Clock.Now()
 	v := dayView{Year: year, Day: day, Unlock: calendar.Unlock(year, day), Locked: !calendar.Unlocked(year, day, now),
-		Articles: []string{}, Samples: []sampleView{}, Inputs: []inputView{}, Runs: []runView{}, Submissions: []submissions.Record{}}
+		Articles: []string{}, Samples: []sampleView{}, Inputs: []inputView{}, Declined: []declinedView{}, Runs: []runView{}, Submissions: []submissions.Record{}}
 	base := gateway.RealBaseURL
 	if a.BaseURL != "" {
 		base = a.BaseURL
@@ -454,6 +492,13 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			rv.Label = "personal"
 		case rec.InputKind == inputs.KindSample && sampleIdx[rec.Input] > 0:
 			rv.Label = "sample " + strconv.Itoa(sampleIdx[rec.Input])
+		case rec.InputKind == inputs.KindSample && ans.Out():
+			// A sample since declined, deleted or edited: its runs stay.
+			how := inputs.HowDropped
+			if ans.Declined != nil {
+				how = ans.Declined.How
+			}
+			rv.Label = "sample " + rec.Input[:6] + " (" + how + ")"
 		default:
 			rv.Label = "input " + rec.Input[:6]
 		}
@@ -484,6 +529,9 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sv := sampleView{ID: e.ID, Short: e.Short(), Index: sampleIdx[e.ID], Part: p, Expected: x.Value, Provenance: x.Provenance, Input: b}
+			if o, ok := a.Inputs.Origin(e); ok {
+				sv.Original, _ = readCapped(o.InputPath(), 4096)
+			}
 			for i := len(views) - 1; i >= 0; i-- {
 				if views[i].Input == e.ID && views[i].Part == p {
 					last := views[i]
@@ -495,6 +543,11 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Inputs = dayInputs(a.Inputs, year, day)
+	if out, err := a.Inputs.Retired(year, day); err == nil {
+		for _, r := range out {
+			v.Declined = append(v.Declined, toDeclinedView(r))
+		}
+	}
 
 	for _, sub := range subs {
 		if sub.Day == day {

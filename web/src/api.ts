@@ -100,6 +100,15 @@ export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut";
 export interface Sample {
   id: string; short: string; index: number; part: number; expected: string;
   provenance: "suggested" | "confirmed"; input: string; last?: Run;
+  /** An edited sample: the text it was first made from (the story finds its block by it). */
+  original?: string;
+}
+/** A sample (part absent) or one part that is out: declined, deleted, replaced by an edit, or dropped before declines were remembered. */
+export interface DeclinedSample {
+  id: string; short: string; part?: number; how: "declined" | "deleted" | "edited" | "dropped"; at?: string;
+  replaced_by?: string; // edited: the new sample's short ID
+  p1?: InputAnswer; p2?: InputAnswer; // the answers it had
+  input: string; // its text, the first 4 KiB
 }
 /** An input's known answer for a part (answers.toml; internal/inputs Answer). */
 export interface InputAnswer { value: string; provenance: "accepted" | "attested" | "suggested" | "confirmed"; at?: string }
@@ -173,7 +182,8 @@ export interface DayStart { at: string; trigger: "dashboard" | "new" | "run" | "
 export interface DayView {
   year: number; day: number; unlock: string; locked: boolean; title: string;
   articles: string[]; input: boolean; samples: Sample[]; runs: Run[];
-  inputs: InputEntry[]; // every stored entry: your input, other inputs, samples
+  inputs: InputEntry[]; // every stored entry: your input, other inputs, samples (not the ones that are out)
+  declined?: DeclinedSample[]; // the samples that are out, for [restore]
   submissions: Submission[]; parts: Part[];
   solutions: string[]; bench?: string; fetch?: FetchState;
   benchmarks: BenchVersion[]; bench_job?: "queued" | "running";
@@ -408,6 +418,10 @@ export class Api {
   }
   addSample(day: number, part: number, input: string, answer: string): Promise<{ id: string; short: string }> {
     return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer }) });
+  }
+  /** Edits a sample's text and answers ("": none for that part); new text is a new sample (replaced). */
+  editSample(day: number, id: string, input: string, p1: string, p2: string): Promise<{ id: string; short: string; replaced: boolean }> {
+    return this.call(`/api/day/${day}/inputs/${encodeURIComponent(id)}/edit${this.q()}`, { method: "POST", body: JSON.stringify({ input, p1, p2 }) });
   }
   /** An entry for the drawer: lines [from, from + n), with the stats unless stats is false. */
   input(day: number, id: string, from: number, n: number, stats = true): Promise<InputDetail> {

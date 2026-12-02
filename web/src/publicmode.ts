@@ -604,7 +604,8 @@ export function maskDay(f: Faker, v: DayView): DayView {
     title: f.title(v.title),
     articles: v.articles.map((a) => maskStory(f, a)),
     // The samples are the story's examples: faked the same way, so the story still shows where each came from.
-    samples: v.samples.map((s) => ({ ...s, input: f.text(s.input), expected: f.answer(s.expected), last: s.last && maskRun(f, s.last) })),
+    samples: v.samples.map((s) => ({ ...s, input: f.text(s.input), original: s.original && f.text(s.original), expected: f.answer(s.expected), last: s.last && maskRun(f, s.last) })),
+    declined: v.declined?.map((d) => ({ ...d, input: f.text(d.input), p1: inputAnswer(f, d.p1), p2: inputAnswer(f, d.p2) })),
     inputs: v.inputs.map((e) => maskEntry(f, e)),
     submissions: v.submissions.map((s) => submission(f, s)),
     benchmarks: (v.benchmarks ?? []).map((b) => bench(f, b, y, d)),
@@ -699,7 +700,10 @@ export function maskResult(f: Faker, r: CommandResult): CommandResult {
 }
 
 const BLOCKED: Record<string, string> = { submit: "submit", commit: "commit", story: "print the story (the story tab shows it faked)" };
-const SAMPLE_SENDS: Record<string, string> = { add: "add a sample", confirm: "confirm a sample", reject: "drop a sample's answer" };
+const SAMPLE_SENDS: Record<string, string> = {
+  add: "add a sample", confirm: "confirm a sample", reject: "drop a sample's answer", decline: "decline a sample",
+  delete: "delete a sample", restore: "restore a sample", edit: "edit a sample",
+};
 
 /**
  * A command line refused in public mode, and why (null: it may run): one
@@ -743,6 +747,7 @@ export function publicApi(api: Api, f: Faker): Api {
   o.inputRaw = (d, id) => api.inputRaw(d, id).then((t) => f.text(t));
   o.inputNames = () => refuse("name an input");
   o.addSample = () => refuse("add a sample");
+  o.editSample = () => refuse("edit a sample");
   o.team = () => api.team().then((t) => maskTeam(f, t));
   o.teamSync = () => api.teamSync().then((t) => maskTeam(f, t));
   o.bench = () => api.bench().then((b) => maskBench(f, b));

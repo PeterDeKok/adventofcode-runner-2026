@@ -20,6 +20,38 @@ type addSampleRequest struct {
 	Answer string `json:"answer"`
 }
 
+type editSampleRequest struct {
+	Input string `json:"input"`
+	P1    string `json:"p1"` // "": no answer for part 1
+	P2    string `json:"p2"`
+}
+
+// handleEditSample edits a sample's text and expected answers, as `aoc
+// samples edit` does (inputs.Store.Edit): new text makes a new sample and
+// retires the old one. It answers with the sample as it is now.
+func (s *Server) handleEditSample(w http.ResponseWriter, r *http.Request) {
+	day, e, _, _, ok := s.dayEntry(w, r, false)
+	if !ok {
+		return
+	}
+	var req editSampleRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSample+4096)).Decode(&req); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(req.Input) > maxSample {
+		apiError(w, http.StatusBadRequest, errors.New("the sample is larger than 1 MiB"))
+		return
+	}
+	ne, err := s.App.Inputs.Edit(e, []byte(req.Input), [3]string{"", req.P1, req.P2}, s.App.Clock.Now())
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.Notify(day)
+	writeJSON(w, map[string]any{"id": ne.ID, "short": ne.Short(), "replaced": ne.ID != e.ID})
+}
+
 // maxSample bounds a pasted sample.
 const maxSample = 1 << 20
 

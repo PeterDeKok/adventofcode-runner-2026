@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -77,11 +78,12 @@ func init() {
 		},
 	})
 	register(&Command{
-		Name: "samples", Summary: "list, add, confirm or reject a day's samples",
-		Usage: "[-year Y] DAY | samples add|confirm|reject|show ...",
+		Name: "samples", Summary: "list, add, confirm, edit, decline or delete a day's samples",
+		Usage: "[-year Y] [-all] DAY | samples add|confirm|decline|edit|delete|restore|show ...",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
-			return func(args []string) error { return listSamples(c, *day, args) }
+			all := fs.Bool("all", false, "also list the samples that are out (declined, deleted, edited)")
+			return func(args []string) error { return listSamples(c, *day, *all, args) }
 		},
 		Sub: []*Command{
 			{
@@ -173,7 +175,42 @@ func init() {
 				},
 			},
 			{
-				Name: "reject", Summary: "drop a sample's answer for a part",
+				Name: "decline", Summary: "decline a suggestion: not a sample; remembered, so it is never suggested again",
+				Usage: "[-year Y] -day D [-part P] ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "only this part, when the other part is a confirmed sample (default: the whole sample)")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							whole, err := a.store.Decline(a.e, *part, a.now)
+							if err != nil {
+								return err
+							}
+							if whole {
+								c.Printf("declined sample %s: not run, never suggested again (aoc samples restore -day %d %s undoes it)\n", a.e.Short(), a.e.Day, a.e.Short())
+							} else {
+								c.Printf("declined sample %s part %d (the other part is confirmed and stays); never suggested again for part %d\n", a.e.Short(), *part, *part)
+							}
+							return nil
+						})
+					}
+				},
+			},
+			{
+				Name: "delete", Summary: "delete a sample, or one part's answer; remembered, so a suggestion never brings it back",
+				Usage: "[-year Y] -day D [-part P] ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "only this part's answer (default: the whole sample)")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							return deleteSample(c, a, *part)
+						})
+					}
+				},
+			},
+			{
+				Name: "reject", Summary: "drop a sample's answer for a part (as delete -part P; remembered)",
 				Usage: "[-year Y] -day D -part P ID",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					day := fs.Int("day", 0, "puzzle day")
@@ -183,11 +220,52 @@ func init() {
 							if *part != 1 && *part != 2 {
 								return usageErr("-part must be 1 or 2")
 							}
-							if err := a.store.Reject(a.e, *part); err != nil {
+							return deleteSample(c, a, *part)
+						})
+					}
+				},
+			},
+			{
+				Name: "restore", Summary: "bring back a sample that is out (declined, deleted, edited), or one part of it",
+				Usage: "[-year Y] -day D [-part P] ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					part := fs.Int("part", 0, "only this part (default: every part that went)")
+					return func(args []string) error {
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							if err := a.store.Restore(a.e, *part); err != nil {
 								return err
 							}
-							c.Printf("rejected sample %s part %d\n", a.e.Short(), *part)
+							if *part != 0 {
+								c.Printf("restored sample %s part %d\n", a.e.Short(), *part)
+							} else {
+								c.Printf("restored sample %s\n", a.e.Short())
+							}
 							return nil
+						})
+					}
+				},
+			},
+			{
+				Name: "edit", Summary: "edit a sample's text and/or expected answer; new text makes a new sample (confirmed) and retires the old one",
+				Usage: "[-year Y] -day D [-input FILE|-] [-part P -answer X] ID",
+				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+					day := fs.Int("day", 0, "puzzle day")
+					input := fs.String("input", "", "the new text: a file, or - for stdin (default: the text stays)")
+					part := fs.Int("part", 0, "the part whose expected answer -answer sets")
+					answer := fs.String("answer", "", "the part's expected answer (default: as it is)")
+					return func(args []string) error {
+						if (*part != 0) != (*answer != "") {
+							return usageErr("-part and -answer go together")
+						}
+						if *part != 0 && *part != 1 && *part != 2 {
+							return usageErr("-part must be 1 or 2")
+						}
+						if *input == "" && *part == 0 {
+							return usageErr("nothing to change: pass -input and/or -part P -answer X")
+						}
+						return sampleAction(c, *day, args, func(a sampleCtx) error {
+							return editSample(c, a, *input, *part, *answer)
 						})
 					}
 				},
@@ -372,6 +450,61 @@ type sampleCtx struct {
 	now   time.Time
 }
 
+// deleteSample is samples delete (and reject): a part's answer, or the
+// whole sample when that was its last part or part is 0.
+func deleteSample(c *Ctx, a sampleCtx, part int) error {
+	whole, err := a.store.Delete(a.e, part, a.now)
+	if err != nil {
+		return err
+	}
+	undo := fmt.Sprintf("aoc samples restore -day %d %s undoes it", a.e.Day, a.e.Short())
+	if whole {
+		c.Printf("deleted sample %s: not run, never suggested again (%s)\n", a.e.Short(), undo)
+	} else {
+		c.Printf("deleted sample %s part %d's answer: not run for it, never suggested again for it (%s)\n", a.e.Short(), part, undo)
+	}
+	return nil
+}
+
+// editSample is samples edit: new text and/or one part's answer.
+func editSample(c *Ctx, a sampleCtx, input string, part int, answer string) error {
+	var body []byte
+	var err error
+	switch input {
+	case "":
+		body, err = readFile(a.e.InputPath())
+	case "-":
+		body, err = io.ReadAll(io.LimitReader(c.Stdin, 1<<20+1))
+		if err == nil && len(body) > 1<<20 {
+			err = errors.New("the sample on stdin is larger than 1 MiB")
+		}
+	default:
+		body, err = readFile(input)
+	}
+	if err != nil {
+		return err
+	}
+	var answers [3]string
+	for p := 1; p <= 2; p++ {
+		if x := a.e.Answers.Part(p); x != nil {
+			answers[p] = x.Value
+		}
+	}
+	if part != 0 {
+		answers[part] = answer
+	}
+	ne, err := a.store.Edit(a.e, body, answers, a.now)
+	if err != nil {
+		return err
+	}
+	if ne.ID == a.e.ID {
+		c.Printf("edited sample %s (answers confirmed)\n", ne.Short())
+	} else {
+		c.Printf("edited sample %s: its new text is sample %s (answers confirmed); %s is out, past runs stay as they were\n", a.e.Short(), ne.Short(), a.e.Short())
+	}
+	return nil
+}
+
 func sampleAction(c *Ctx, flagDay int, args []string, fn func(sampleCtx) error) error {
 	year, d, rest, err := c.dayArg(flagDay, args)
 	if err != nil {
@@ -463,7 +596,7 @@ func suggestAgain(c *Ctx, day int, dry bool) error {
 	return nil
 }
 
-func listSamples(c *Ctx, flagDay int, args []string) error {
+func listSamples(c *Ctx, flagDay int, all bool, args []string) error {
 	year, d, _, err := c.dayArg(flagDay, args)
 	if err != nil {
 		return err
@@ -473,26 +606,61 @@ func listSamples(c *Ctx, flagDay int, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
+	out, err := a.Inputs.Retired(year, d)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 && (!all || len(out) == 0) {
 		c.Printf("no samples for day %d yet\n", d)
+		if len(out) > 0 {
+			c.Printf("%d out (declined, deleted or edited); aoc samples -all %d lists them\n", len(out), d)
+		}
 		return nil
+	}
+	preview := func(e inputs.Entry) string {
+		b, _ := readFile(e.InputPath())
+		p := []rune(strings.ReplaceAll(strings.TrimSpace(string(b)), "\n", "⏎"))
+		if len(p) > 40 {
+			p = append(p[:40], '…')
+		}
+		return string(p)
 	}
 	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tPART\tEXPECTED\tSTATE\tINPUT")
 	for _, e := range list {
-		b, _ := readFile(e.InputPath())
-		preview := strings.ReplaceAll(strings.TrimSpace(string(b)), "\n", "⏎")
-		if len(preview) > 40 {
-			preview = preview[:40] + "…"
-		}
 		for p := 1; p <= 2; p++ {
 			if x := e.Answers.Part(p); x != nil {
-				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", e.Short(), p, x.Value, x.Provenance, preview)
+				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", e.Short(), p, x.Value, x.Provenance, preview(e))
+			}
+		}
+	}
+	if all {
+		for _, r := range out {
+			state := r.How
+			if r.ReplacedBy != "" {
+				state += " → " + r.ReplacedBy[:min(10, len(r.ReplacedBy))]
+			}
+			for p := 1; p <= 2; p++ {
+				var x *inputs.Answer
+				if r.Part == 0 {
+					x = r.Entry.Answers.Part(p)
+				} else if d := r.Entry.Answers.DeclinedPart(p); p == r.Part && d != nil {
+					x = d.Answer
+				}
+				if x != nil {
+					fmt.Fprintf(tw, "%s\t%d\t%s\tout: %s\t%s\n", r.Entry.Short(), p, x.Value, state, preview(r.Entry))
+				} else if r.Part == 0 && p == 1 && r.Entry.Answers.P2 == nil {
+					fmt.Fprintf(tw, "%s\t-\t-\tout: %s\t%s\n", r.Entry.Short(), state, preview(r.Entry))
+				}
 			}
 		}
 	}
 	tw.Flush()
+	if !all && len(out) > 0 {
+		c.Printf("\n%d out (declined, deleted or edited) not listed; aoc samples -all %d lists them\n", len(out), d)
+	}
 	c.Printf("\nconfirm with: aoc samples confirm -day %d ID   (add -part P -answer X to correct one)\n", d)
+	c.Printf("not a sample: aoc samples decline -day %d ID   (undo: aoc samples restore -day %d ID)\n", d, d)
 	return nil
 }
 

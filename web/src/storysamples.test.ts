@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run, Sample } from "./api";
-import { answerAfter, badge, blockText, confirmTarget, mapStory, sampleKey, type Token } from "./storysamples";
+import { answerAfter, badge, blockText, confirmTarget, mapStory, sampleKey, sampleTexts, type Token } from "./storysamples";
 
 const sample = (over: Partial<Sample>): Sample => ({ id: "a", short: "a", index: 1, part: 1, expected: "14", provenance: "suggested", input: "3\n1\n4\n", ...over });
 const run = (over: Partial<Run>): Run => ({ id: "r", at: "", year: 2026, day: 2, part: 1, input: "a", input_kind: "sample", verdict: "correct", mode: "native", metrics: {}, measurement_version: 1, seq: 1, label: "sample 1", code: "c1", answer: "14", ...over });
@@ -131,5 +131,30 @@ describe("use as sample", () => {
     expect(answerAfter(tokens, 0)).toBe("8");
     expect(answerAfter(tokens, 2)).toBe("14");
     expect(answerAfter([{ kind: "block", article: 0, text: "1" }, { kind: "block", article: 0, text: "2" }, { kind: "em", article: 0, text: "3" }], 0)).toBe("");
+  });
+});
+
+describe("an edited sample in the story", () => {
+  it("keeps its badge at the block it was first made from", () => {
+    const edited = sample({ id: "e", input: "3\n1\n5\n", original: "3\n1\n4\n" });
+    const m = mapStory(tokens, [edited]);
+    expect(m.byBlock[0].map((s) => s.id)).toEqual(["e"]);
+    expect(m.answerAt).toEqual({ 3: sampleKey(edited) });
+  });
+  it("falls back to its own text when the original is not in the story", () => {
+    const edited = sample({ id: "e", input: "x\ny\n", original: "gone\n" });
+    expect(mapStory(tokens, [edited]).byBlock[2].map((s) => s.id)).toEqual(["e"]);
+    expect(sampleTexts({ input: "a", original: "a\n\n" })).toEqual(["a\n"]);
+    expect(sampleTexts({ input: "b", original: "a" })).toEqual(["a\n", "b\n"]);
+  });
+  it("an edited inline example stays at its inline code", () => {
+    const inline: Token[] = [
+      { kind: "code", article: 0, text: "++", group: 0 },
+      { kind: "code", article: 0, text: "2", group: 0 },
+    ];
+    const edited = sample({ id: "e", input: "+++\n", original: "++\n", expected: "2" });
+    const m = mapStory(inline, [edited]);
+    expect(m.byBlock[0].map((s) => s.id)).toEqual(["e"]);
+    expect(m.answerAt).toEqual({ 1: sampleKey(edited) });
   });
 });

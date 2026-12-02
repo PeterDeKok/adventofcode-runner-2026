@@ -82,7 +82,7 @@ func TestSuggestConfirmReject(t *testing.T) {
 	if all[0].Answers.P2.Value != "20" {
 		t.Fatal("override not applied")
 	}
-	if err := s.Reject(all[0], 2); err != nil {
+	if _, err := s.Delete(all[0], 2, now); err != nil {
 		t.Fatal(err)
 	}
 	all, _ = s.Samples(2026, 3)
@@ -107,7 +107,7 @@ func TestAnswersHistoryIsReplayable(t *testing.T) {
 	if err := st.Confirm(e, 1, "", now); err != nil { // no change: no snapshot
 		t.Fatal(err)
 	}
-	if err := st.Reject(e, 1); err != nil {
+	if _, err := st.Delete(e, 1, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Confirm(e, 1, "4", now); err != nil {
@@ -128,8 +128,9 @@ func TestAnswersHistoryIsReplayable(t *testing.T) {
 			trail = append(trail, "-")
 		}
 	}
-	// Add (no answer yet), suggest, confirm, reject, confirm with a value.
-	if got, want := strings.Join(trail, " "), "- suggested:3 confirmed:3 - confirmed:4"; got != want {
+	// Add (no answer yet), suggest, confirm, delete (the answer stays, for a
+	// restore), confirm with a value (back in play).
+	if got, want := strings.Join(trail, " "), "- suggested:3 confirmed:3 confirmed:3 confirmed:4"; got != want {
 		t.Fatalf("history %q, want %q", got, want)
 	}
 	cur, _ := st.Find(2026, 1, e.ID)

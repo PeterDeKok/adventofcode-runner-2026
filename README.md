@@ -213,9 +213,12 @@ and `aoc run` for another day meanwhile starts with `note: day 2 unlocks in
 aoc status               # every day: locked/countdown, story, input, samples, stars, solve times; near an unlock, what is in the way
 aoc fetch 3              # fetch day 3 now (refuses before unlock; cached forever)
 aoc story 3              # print the story from the local cache
-aoc samples 3            # list scraped sample suggestions
+aoc samples 3            # list the samples (-all: also the ones that are out: declined, deleted, edited)
 aoc samples confirm -day 3 ID [-part P -answer X]   # -answer also corrects a confirmed or added sample
-aoc samples reject -day 3 -part P ID                 # drop a part's answer: the sample no longer runs for it
+aoc samples decline -day 3 [-part P] ID             # not a sample: no longer run, never suggested again
+aoc samples edit -day 3 [-input FILE|-] [-part P -answer X] ID   # new text is a new (confirmed) sample; the old one goes out
+aoc samples delete -day 3 [-part P] ID              # a sample, or one part's answer; remembered (reject -part P is the same)
+aoc samples restore -day 3 [-part P] ID             # undo a decline, delete or edit
 aoc samples suggest [-day 3] [-dry-run]   # after an upgrade: read cached stories again; only adds suggestions for content the day lacks
 aoc run 3                # build, samples (confirmed ones gate), then your input
 aoc run 3 -samples       # samples only
@@ -1037,13 +1040,28 @@ loads the next 50). "more" has facts about the text only: the grid size
 and where rare characters are, blank-line sections, numbers, and parsing
 traps (tabs, CRLF, trailing spaces, non-ASCII, no final newline, uneven
 lines). Esc closes it. Inputs only go to this dashboard. For a sample the
-drawer also has `[edit]`, which turns the expected answer into a box:
-enter saves it (`aoc samples confirm -answer X`, so editing a suggestion
-also confirms it), esc cancels, and the dashboard's keys stay quiet while
-you type; and `[drop]`, which asks first, then removes that part's answer
-(`aoc samples reject`). Past runs of a sample follow its corrected answer:
-their verdict is judged again against it (the run log itself is not
-edited); after a drop they keep the verdict they had.
+drawer also has `[edit]`, an editor for the sample's text (exact newlines;
+stored with one final newline, as a story block is) and each part's
+expected answer (empty: none for that part). Enter in an answer box, or
+ctrl+enter in the text, saves (the answers are then confirmed: they gate
+your runs), esc cancels, and the dashboard's keys stay quiet while you
+type. The ID is the text's hash, so new text is saved as a new sample (its
+label and owner carried over, `edited_from` the old ID) and the old one
+goes out as edited (`replaced_by`); text equal to another sample is
+refused, text equal to one that is out (the text before an edit) brings
+that one back. An edited sample keeps its story badge where the original
+was. A suggested part has `[decline]` (row, drawer and story badge): not a
+sample, so it is no longer run and never suggested again, whichever part a
+later fetch suggests it for; when the other part is a confirmed sample,
+only this part goes. `[drop]` removes one part's answer and `[delete]` the
+whole sample; both ask first, and both are remembered the same way. Under
+the samples, `N declined [show]` lists everything that is out (declined,
+deleted, edited, or emptied by an older version's drop) with `[restore]`
+each. Nothing is removed from disk (`aoc samples decline|delete|restore`;
+`answers.toml` in `aoc formats`). Past runs of a sample follow its
+corrected answer: their verdict is judged again against it (the run log
+itself is not edited); the runs of a sample that went out stay, labelled
+`sample <id> (declined)` and the like.
 
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
@@ -1122,7 +1140,7 @@ passes.
 It is this browser's view only: the server, the recorded data and the CLI do
 not change, and the footer says `public` while it is on. Whatever would send
 a shown value back is off meanwhile, and says so: submitting, committing,
-adding, confirming, editing or dropping a sample (the buttons, `c`, and
+adding, confirming, declining, editing, dropping, deleting or restoring a sample (the buttons, `c`, and
 `samples …` in the command bar), naming an input, saving settings, a
 benchmark for chosen members. `story` and `samples` in the command bar,
 which would print the story or a sample as written, are refused as well.
