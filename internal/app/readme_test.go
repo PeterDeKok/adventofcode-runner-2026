@@ -53,3 +53,37 @@ func TestReadmeTableSolveTimes(t *testing.T) {
 		t.Fatalf("mixed:\n%s", table)
 	}
 }
+
+// The stats table shows the benchmark of the day's code as it is now, even
+// when an old checkout was benchmarked after it; with no benchmark of the
+// current code, the newest one.
+func TestReadmeTableCurrentCode(t *testing.T) {
+	c := newCommitEnv(t)
+	if c.hash == "" || c.a.DayCodeHash(2026, 3) != c.hash {
+		t.Fatalf("day hash %q, DayCodeHash %q", c.hash, c.a.DayCodeHash(2026, 3))
+	}
+	path := filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl")
+	at := calendar.Unlock(2026, 3).Add(time.Hour)
+	add := func(at time.Time, commit, code string, wall int64) {
+		store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
+			Verdict: runs.Correct, Bench: "canonical", Commit: commit, Code: code, WallNS: []int64{wall, wall, wall}, Measurement: runs.MeasurementVersion})
+	}
+	row := func(want string) {
+		t.Helper()
+		if table := c.a.ReadmeTable(2026); !strings.Contains(table, "| ★☆ | "+want+" | – |") {
+			t.Fatalf("want %s:\n%s", want, table)
+		}
+	}
+
+	// Fallback: only another code's benchmark (and one without a code hash).
+	add(at, "aaaa", "", 5_000_000)
+	row("5.0 ms")
+	add(at.Add(time.Minute), "bbbb", "other-code", 4_000_000)
+	row("4.0 ms")
+
+	// The current code, then an old checkout benchmarked later.
+	add(at.Add(2*time.Minute), "cccc", c.hash, 3_000_000)
+	row("3.0 ms")
+	add(at.Add(3*time.Minute), "dddd", "old-code", 2_000_000)
+	row("3.0 ms")
+}

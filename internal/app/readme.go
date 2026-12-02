@@ -75,25 +75,40 @@ func (a *App) ReadmeTable(year int) string {
 		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
 			local = bench.History(rs, 50)
 		}
+		// A part shows the newest benchmark of the day's code as it is now,
+		// so benchmarking an old checkout does not replace it; with none
+		// (or only results from before code hashes), the newest benchmark.
+		hash := a.DayCodeHash(year, d)
 		for p := 1; p <= 2; p++ {
-			for _, v := range local { // newest version first
-				if v.Solution == contract.Main && v.Part == p && v.Personal && v.Verdict == runs.Correct && v.MedianNS > 0 {
-					c := &cell{text: readmeDur(v.MedianNS), solve: v.Timing == runs.TimingHarness}
-					if !v.Canonical {
-						c.text += " ≈"
-						approx = true
-					}
-					if c.solve {
-						solves++
-					} else {
-						processes++
-					}
-					cells[p] = c
-					totals[p] += v.MedianNS
-					timed[p]++
+			var v *bench.Version
+			for i, w := range local { // newest version first
+				if w.Solution != contract.Main || w.Part != p || !w.Personal || w.Verdict != runs.Correct || w.MedianNS <= 0 {
+					continue
+				}
+				if v == nil {
+					v = &local[i]
+				}
+				if hash != "" && w.CodeHash == hash {
+					v = &local[i]
 					break
 				}
 			}
+			if v == nil {
+				continue
+			}
+			c := &cell{text: readmeDur(v.MedianNS), solve: v.Timing == runs.TimingHarness}
+			if !v.Canonical {
+				c.text += " ≈"
+				approx = true
+			}
+			if c.solve {
+				solves++
+			} else {
+				processes++
+			}
+			cells[p] = c
+			totals[p] += v.MedianNS
+			timed[p]++
 		}
 		rows = append(rows, struct {
 			day, stars int
