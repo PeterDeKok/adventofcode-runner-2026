@@ -57,6 +57,32 @@ export function commitStep(plan: CommitPlan | null, acked: string | null, benchi
   return "commit";
 }
 
+/**
+ * The parts whose Runtime in the plan is not a benchmark of this code
+ * (both, in a day commit where neither has one); [] when every one is.
+ * A server that does not name them meant the part asked for.
+ */
+export function benchParts(plan: CommitPlan | null): number[] {
+  if (!plan?.no_benchmark) return [];
+  return plan.bench_parts?.length ? plan.bench_parts : [plan.part];
+}
+
+/** The part a benchmark of these parts is asked for: one part, or 0 for both (one job, aoc bench's default). */
+export function benchTarget(parts: number[]): number {
+  return parts.length === 1 ? parts[0] : 0;
+}
+
+/** benchTarget's part as words: "part 1", "parts 1 and 2" (0). */
+export function benchPartsName(part: number): string {
+  return part > 0 ? `part ${part}` : "parts 1 and 2";
+}
+
+/** What the warning says has no benchmark: "part 1's code", "parts 1 and 2's code". */
+export function benchOf(parts: number[]): string {
+  if (parts.length === 0) return "this code";
+  return `${benchPartsName(benchTarget(parts))}'s code`;
+}
+
 /** The button's label for commitStep's state. */
 export function commitButton(plan: CommitPlan | null, acked: string | null, benching: boolean): { label: string; ack: boolean } {
   const step = commitStep(plan, acked, benching);

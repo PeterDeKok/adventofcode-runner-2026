@@ -107,9 +107,14 @@ type Plan struct {
 	Refusals []string `json:"refusals"`
 	// Needs are what the request lacks (a summary, something to commit).
 	Needs []string `json:"needs"`
-	// NoBenchmark: Runtime is not a benchmark of this code; Bench is the
-	// command that makes one (`aoc bench 3 -p 1`).
+	// NoBenchmark: a Runtime the commits carry is not a benchmark of this
+	// code. BenchParts are the parts whose is not (both, in a day commit
+	// where neither has one), and Bench is the command that benchmarks
+	// exactly those (`aoc bench 3 -p 1`, or `aoc bench 3` for both). A
+	// catch-up spans days, so it names no parts: Bench is its first day's
+	// command, and the warnings say which days and parts.
 	NoBenchmark bool   `json:"no_benchmark,omitempty"`
+	BenchParts  []int  `json:"bench_parts,omitempty"`
 	Bench       string `json:"bench,omitempty"`
 	// Fingerprint names the commits and their files: the dashboard sends
 	// back the one it showed, and a plan that changed since is not made.
@@ -413,7 +418,7 @@ func partCommits(f Facts, r Request, p *Plan, mine []Change, note string) []Comm
 	}
 	c.Trailers = Trailers(p.Type, pf, f.Runner)
 	p.Warnings = append(p.Warnings, partWarnings(pf, false, carriesRuntime(p.Type))...)
-	noBenchmark(p, pf, r, carriesRuntime(p.Type))
+	noBenchmark(p, r.Part, pf, r, carriesRuntime(p.Type))
 	return []Commit{c}
 }
 
@@ -431,7 +436,7 @@ func dayCommit(f Facts, r Request, p *Plan, mine []Change) Commit {
 		// A part left out of the trailers (not accepted) has no Runtime
 		// to miss.
 		p.Warnings = append(p.Warnings, partWarnings(pf, true, pf.Accepted)...)
-		noBenchmark(p, pf, r, pf.Accepted)
+		noBenchmark(p, n, pf, r, pf.Accepted)
 	}
 	c.Trailers = DayTrailers(parts, f.Runner)
 	return c
@@ -449,7 +454,7 @@ func measureCommit(f Facts, r Request, p *Plan) Commit {
 		p.Needs = append(p.Needs, fmt.Sprintf("something to record: part %d has no Runtime of this code, no solve time and no wrong answers", r.Part))
 	}
 	p.Warnings = append(p.Warnings, partWarnings(pf, false, true)...)
-	noBenchmark(p, pf, r, true)
+	noBenchmark(p, r.Part, pf, r, true)
 	return c
 }
 
@@ -472,15 +477,22 @@ func titleOf(f Facts, r Request, p *Plan) string {
 }
 
 // noBenchmark marks a plan whose Runtime for the part is not a benchmark
-// of this code, with the command that makes one (the part asked first).
-func noBenchmark(p *Plan, pf Part, r Request, runtime bool) {
+// of this code: the part joins BenchParts, and Bench benchmarks all of
+// them (one part, or both: aoc bench's default).
+func noBenchmark(p *Plan, part int, pf Part, r Request, runtime bool) {
 	if !runtime || (pf.Runtime != nil && pf.Runtime.Method == MethodBenchmark) {
 		return
 	}
 	p.NoBenchmark = true
-	if p.Bench == "" || pf.Part == r.Part {
-		p.Bench = BenchCommand(r.Day, pf.Part, p.Solution)
+	if !slices.Contains(p.BenchParts, part) {
+		p.BenchParts = append(p.BenchParts, part)
+		slices.Sort(p.BenchParts)
 	}
+	which := 0 // both
+	if len(p.BenchParts) == 1 {
+		which = p.BenchParts[0]
+	}
+	p.Bench = BenchCommand(r.Day, which, p.Solution)
 }
 
 // foreignStaged are the paths staged in the index that none of the
@@ -506,9 +518,29 @@ func carriesRuntime(t string) bool {
 	return t == TypeSolution || t == TypeFix || t == TypePerf || t == TypeMeasure
 }
 
-// BenchCommand is the benchmark that would give a part a real Runtime.
+// BenchOf names the code a plan's BenchParts lack a benchmark of: "part
+// 1's code", "parts 1 and 2's code" ("this code" when none are named).
+func BenchOf(parts []int) string {
+	switch len(parts) {
+	case 0:
+		return "this code"
+	case 1:
+		return fmt.Sprintf("part %d's code", parts[0])
+	}
+	names := make([]string, len(parts))
+	for i, n := range parts {
+		names[i] = fmt.Sprint(n)
+	}
+	return fmt.Sprintf("parts %s and %s's code", strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
+}
+
+// BenchCommand is the benchmark that would give a part a real Runtime
+// (part 0: both parts).
 func BenchCommand(day, part int, solution string) string {
-	s := fmt.Sprintf("aoc bench %d -p %d", day, part)
+	s := fmt.Sprintf("aoc bench %d", day)
+	if part > 0 {
+		s += fmt.Sprintf(" -p %d", part)
+	}
 	if solution != "" && solution != "main" {
 		s += " -s " + solution
 	}

@@ -931,11 +931,13 @@ suggested.
   `solution` commit for a part: `part 1 already has a solution commit
   (abc1234): this is probably a fix, perf, refactor, draw or measure`),
   `contains_answer` (below).
-- **No benchmark of this code:** `no benchmark of this code: run `aoc bench
-  3 -p 1` first for a real Runtime, or commit with the fastest run`. aoc
-  never benchmarks by itself; the dialog's `[benchmark first] b` runs the
-  normal benchmark, waits (nothing can be committed meanwhile) and
-  refreshes the trailers.
+- **No benchmark of this code:** `no benchmark of part 1's code: run `aoc
+  bench 3 -p 1` first for a real Runtime, or commit with the fastest run`.
+  It names every part the commit carries a Runtime of without a benchmark
+  (a day commit where neither has one: `parts 1 and 2's code`, `aoc bench
+  3`). aoc never benchmarks by itself; the dialog's `[benchmark first] b`
+  runs the normal benchmark of exactly those parts (both in one job),
+  waits (nothing can be committed meanwhile) and refreshes the trailers.
 - **Inputs and answers in a file:** every file to be committed is searched
   for your input and accepted answers (the day's, and each day a refactor
   touches); what is found names the file, the line and the kind, never the

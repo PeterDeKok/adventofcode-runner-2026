@@ -104,6 +104,8 @@ func CatchUp(f Facts, days []DayFacts, r Request) Plan {
 		for _, n := range dp.Needs {
 			p.Needs = append(p.Needs, fmt.Sprintf("day %d: %s", d.Day, n))
 		}
+		// BenchParts stays empty: parts of different days are no list
+		// one benchmark could take (a benchmark is of one day).
 		if dp.NoBenchmark {
 			p.NoBenchmark = true
 			if p.Bench == "" {

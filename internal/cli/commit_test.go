@@ -75,7 +75,7 @@ func TestCommitCommand(t *testing.T) {
 		"1/1 solution(d03:p1): Invented Puzzle 3", "    A d03/main.go", "    Language: go", "    Runner: aoc ",
 		"not included: notes.txt (repo)",
 		"⚠ not_accepted: part 1 is not accepted yet",
-		"no benchmark of this code: run `aoc bench 3 -p 1` first for a real Runtime, or commit with the fastest run",
+		"no benchmark of part 1's code: run `aoc bench 3 -p 1` first for a real Runtime, or commit with the fastest run",
 		"not committed",
 	} {
 		if !strings.Contains(out, want) {

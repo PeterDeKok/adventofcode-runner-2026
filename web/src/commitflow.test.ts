@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommitPlan } from "./api";
-import { canCommit, catchUpLabel, choiceNote, commitAckKey, commitButton, commitLine, commitMark, commitRow, commitStep, filesNote, noteLabel, subject, suggestion, toggle, typeForKey, wantsLib } from "./commitflow";
+import { benchOf, benchParts, benchPartsName, benchTarget, canCommit, catchUpLabel, choiceNote, commitAckKey, commitButton, commitLine, commitMark, commitRow, commitStep, filesNote, noteLabel, subject, suggestion, toggle, typeForKey, wantsLib } from "./commitflow";
 import { handleKey } from "./keys";
 
 function plan(p: Partial<CommitPlan>): CommitPlan {
@@ -138,5 +138,34 @@ describe("the commit status", () => {
     expect(commitMark(changed, 1)).toBe("~");
     expect(commitRow(changed)).toEqual({ text: "p1 ✓ 3b9a1c2 · p2 – · changed since", changed: true });
     expect(commitRow({ day: 4, parts: ["", ""], changed: true }).changed).toBe(false);
+  });
+});
+
+describe("the dialog's benchmark", () => {
+  it("names and queues exactly the parts without a benchmark of this code", () => {
+    const both = plan({ part: 2, no_benchmark: true, bench_parts: [1, 2], bench: "aoc bench 3" });
+    expect(benchParts(both)).toEqual([1, 2]);
+    expect(benchTarget(benchParts(both))).toBe(0); // one job, both parts
+    expect(`no benchmark of ${benchOf(benchParts(both))}`).toBe("no benchmark of parts 1 and 2's code");
+    expect(benchPartsName(benchTarget(benchParts(both)))).toBe("parts 1 and 2");
+
+    // A day commit asked as part 2 where only part 1 lacks one: part 1, not the part asked.
+    const one = plan({ part: 2, no_benchmark: true, bench_parts: [1], bench: "aoc bench 3 -p 1" });
+    expect(benchTarget(benchParts(one))).toBe(1);
+    expect(`no benchmark of ${benchOf(benchParts(one))}`).toBe("no benchmark of part 1's code");
+    expect(benchPartsName(1)).toBe("part 1");
+  });
+  it("is nothing when every Runtime is a benchmark", () => {
+    expect(benchParts(plan({}))).toEqual([]);
+    expect(benchParts(null)).toEqual([]);
+    expect(benchOf([])).toBe("this code");
+  });
+  it("falls back to the part asked when the server names no parts", () => {
+    expect(benchParts(plan({ part: 2, no_benchmark: true }))).toEqual([2]);
+  });
+  it("blocks the commit while benchmarking, whatever it measures", () => {
+    const both = plan({ part: 2, no_benchmark: true, bench_parts: [1, 2] });
+    expect(commitStep(both, null, true)).toBe("blocked");
+    expect(commitStep(both, null, false)).toBe("commit");
   });
 });

@@ -220,7 +220,7 @@ func printCommits(c *Ctx, p commit.Plan) {
 	if p.NoBenchmark && p.All {
 		c.Printf("no benchmark of some days' code (the no_benchmark warnings): their Runtime is the fastest run; `%s` and the like first for a real one\n", p.Bench)
 	} else if p.NoBenchmark {
-		c.Printf("no benchmark of this code: run `%s` first for a real Runtime, or commit with the fastest run\n", p.Bench)
+		c.Printf("no benchmark of %s: run `%s` first for a real Runtime, or commit with the fastest run\n", commit.BenchOf(p.BenchParts), p.Bench)
 	}
 	for _, r := range p.Refusals {
 		c.Printf("✗ refused: %s\n", r)

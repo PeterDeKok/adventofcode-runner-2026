@@ -3,7 +3,7 @@ import type { Api, CommandResult, CommitPlan, DayView } from "./api";
 import type { ReactNode } from "react";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
-import { choiceNote, commitAckKey, commitButton, commitLine, commitStep, emptyChoice, filesNote, noteLabel, statusLetter, subject, suggestion, toggle, typeForKey, wantsLib, type CommitChoice } from "./commitflow";
+import { benchOf, benchParts, benchTarget, choiceNote, commitAckKey, commitButton, commitLine, commitStep, emptyChoice, filesNote, noteLabel, statusLetter, subject, suggestion, toggle, typeForKey, wantsLib, type CommitChoice } from "./commitflow";
 
 /**
  * The commit dialog (C): the plan `aoc commit` would make for the day and
@@ -17,7 +17,7 @@ export function CommitDialog(props: {
   api: Api; view: DayView; part: number; solution: string;
   onClose: () => void;
   onCommand: (line: string) => Promise<CommandResult | null>;
-  onBench: (day: number, part: number) => void;
+  onBench: (day: number, part: number) => void; // part 0: both
 }) {
   const { api, view, part, solution } = props;
   const [choice, setChoice] = useState<CommitChoice>(emptyChoice);
@@ -54,7 +54,12 @@ export function CommitDialog(props: {
     const lines = (res?.stderr || res?.stdout || "the commit failed").trim().split("\n");
     setError(lines[lines.length - 1].replace(/^aoc commit: /, ""));
   }, [busy, choice, plan, props, pub, step]);
-  const bench =useCallback(() => { if (plan?.no_benchmark && !benching) props.onBench(view.day, plan.part); }, [benching, plan, props, view.day]);
+  // b benchmarks exactly the parts without one: one part, or both in one job.
+  const missing = benchParts(plan);
+  const bench = useCallback(() => {
+    const parts = benchParts(plan);
+    if (parts.length > 0 && !benching) props.onBench(view.day, benchTarget(parts));
+  }, [benching, plan, props, view.day]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -112,7 +117,7 @@ export function CommitDialog(props: {
               </>
             )}
             <PlanDetails plan={plan} onToggle={(path) => setChoice((c) => ({ ...c, exclude: toggle(c.exclude, path) }))}
-              noBenchmark={benching ? "benchmarking… the trailers follow when it is done" : <>no benchmark of this code · <button className="link-btn" onClick={bench}>[benchmark first]</button> <kbd>b</kbd></>} />
+              noBenchmark={benching ? "benchmarking… the trailers follow when it is done" : <>no benchmark of {benchOf(missing)} · <button className="link-btn" onClick={bench}>[benchmark first]</button> <kbd>b</kbd></>} />
           </>
         )}
         <div className="actions">

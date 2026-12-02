@@ -96,7 +96,7 @@ func TestCatchUp(t *testing.T) {
 		t.Fatalf("others: %+v", p.Others)
 	}
 	if !p.Ready() || len(p.Warnings) == 0 || p.Warnings[0].Text != "day 1 part 1: no benchmark and no correct speed run of this code: no Runtime" ||
-		p.Warnings[2].Text != "day 2 part 2: no benchmark and no correct speed run of this code: no Runtime" || !p.NoBenchmark || p.Bench != "aoc bench 1 -p 2" {
+		p.Warnings[2].Text != "day 2 part 2: no benchmark and no correct speed run of this code: no Runtime" || !p.NoBenchmark || p.Bench != "aoc bench 1" || p.BenchParts != nil {
 		t.Fatalf("warnings: %+v %v", p.Warnings, p.Needs)
 	}
 

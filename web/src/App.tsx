@@ -22,7 +22,7 @@ import {
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
-import { canCommit } from "./commitflow";
+import { benchPartsName, canCommit } from "./commitflow";
 import { Settings } from "./settings";
 import { declinePrompt, deletePrompt, dropPrompt, sampleConfirmLine, sampleDeclineLine, sampleDeleteLine, sampleRestoreLine } from "./sampleedit";
 import { InputDrawer, InputsCard } from "./inputs";
@@ -653,14 +653,15 @@ export function App(props: { token: string }) {
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
 
-  // b: benchmark your own code for this day and part (the benchmark worker
+  // b: benchmark your own code for this day and part (0: both, the commit
+  // dialog's b when neither part has a benchmark; the benchmark worker
   // runs it; the day view follows it through bench events). B (force)
   // measures it even if this exact code was measured already.
   const benchMine = useCallback(async (d: number, p: number, force = false) => {
     try {
       const j = await api.benchMine(d, p, curSol, force);
       benchQueued.current = j.id;
-      setToast({ ok: true, text: `benchmark queued${force ? " (measured again)" : ""}: day ${d} part ${p}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
+      setToast({ ok: true, text: `benchmark queued${force ? " (measured again)" : ""}: day ${d} ${benchPartsName(p)}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
       await loadDay(d);
     } catch (e) {
       setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });

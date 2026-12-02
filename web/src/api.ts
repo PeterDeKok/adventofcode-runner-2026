@@ -156,7 +156,7 @@ export interface CommitPlan {
   choices: { path: string; status: CommitFile["status"]; shared?: boolean; repo?: boolean; stats?: boolean; excluded?: boolean }[];
   commits: PlannedCommit[]; others: { path: string; why: string }[];
   warnings: (Warning & { part?: number })[]; refusals: string[]; needs: string[];
-  no_benchmark?: boolean; bench?: string; fingerprint: string;
+  no_benchmark?: boolean; bench_parts?: number[]; bench?: string; fingerprint: string;
   all?: boolean; days?: number[];
   repo: string; types: { name: string; use: string }[];
 }
@@ -453,7 +453,7 @@ export class Api {
   benchJob(members: string[], days: number[], force: boolean): Promise<BenchJob> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ members, days, force }) });
   }
-  /** Benchmarks your own code (the profile's repo) for one day. */
+  /** Benchmarks your own code (the profile's repo) for one day: part 1, 2, or 0 for both (one job). */
   benchMine(day: number, part: number, solution: string, force = false): Promise<BenchJob> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, days: [day], part, solution, force }) });
   }

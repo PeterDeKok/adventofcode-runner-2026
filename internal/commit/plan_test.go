@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -205,6 +206,44 @@ func TestWarnings(t *testing.T) {
 	}
 	if got := p.Unacknowledged([]string{WarnNoBenchmark, WarnNondeterministic}); len(got) != 0 {
 		t.Fatalf("acknowledged: %+v", got)
+	}
+}
+
+// BenchParts are exactly the parts the commits carry a Runtime of that is
+// not a benchmark of this code, and Bench benchmarks all of them.
+func TestBenchParts(t *testing.T) {
+	benched := &Runtime{NS: 5, Method: MethodBenchmark}
+	fastest := &Runtime{NS: 5, Method: MethodFastest}
+	cases := []struct {
+		name   string
+		p1, p2 *Runtime
+		req    Request
+		parts  string
+		bench  string
+	}{
+		{"day commit, both missing", nil, fastest, Request{Day: 3, Part: 2}, "[1 2]", "aoc bench 3"},
+		{"day commit, both missing, a solution", nil, nil, Request{Day: 3, Part: 2, Solution: "fast"}, "[1 2]", "aoc bench 3 -s fast"},
+		{"day commit, only part 1 missing", fastest, benched, Request{Day: 3, Part: 2}, "[1]", "aoc bench 3 -p 1"},
+		{"day commit, only part 2 missing", benched, nil, Request{Day: 3, Part: 2}, "[2]", "aoc bench 3 -p 2"},
+		{"day commit, none missing", benched, benched, Request{Day: 3, Part: 2}, "[]", ""},
+		// A part commit carries its own part's Runtime only.
+		{"part 2 commit, only part 1 missing", fastest, benched, Request{Day: 3, Part: 2, Type: TypeSolution}, "[]", ""},
+		{"part 1 commit, part 1 missing", nil, nil, Request{Day: 3, Part: 1}, "[1]", "aoc bench 3 -p 1"},
+	}
+	for _, c := range cases {
+		f := facts("d03/main.go")
+		f.Parts[1] = Part{Part: 1, Accepted: true, Runtime: c.p1}
+		f.Parts[2] = Part{Part: 2, Accepted: true, Runtime: c.p2}
+		if strings.HasPrefix(c.name, "part 2 commit") {
+			f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234", Runtime: c.p1}
+		}
+		p := Build(f, c.req)
+		if fmt.Sprint(p.BenchParts) != c.parts || p.Bench != c.bench || p.NoBenchmark != (c.bench != "") {
+			t.Errorf("%s: parts %v bench %q no_benchmark %v", c.name, p.BenchParts, p.Bench, p.NoBenchmark)
+		}
+	}
+	if got := BenchOf(nil) + " | " + BenchOf([]int{1}) + " | " + BenchOf([]int{1, 2}); got != "this code | part 1's code | parts 1 and 2's code" {
+		t.Fatalf("BenchOf: %s", got)
 	}
 }
 
