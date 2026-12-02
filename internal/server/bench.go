@@ -15,6 +15,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
@@ -393,6 +394,11 @@ func (s *Server) workBench(ctx context.Context) error {
 		s.bench.note = "waiting for the VM images being built"
 		s.bench.mu.Unlock()
 		return nil
+	}
+	// The VMs boot the guest agent of this aoc (one from before make
+	// install has no solve times for the timing harness).
+	if err := cli.SyncVMAgent(s.App); err != nil {
+		s.App.Log.Warn("VM guest agent: refresh failed", "err", err)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})

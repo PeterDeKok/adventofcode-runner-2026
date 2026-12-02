@@ -137,8 +137,12 @@ type Result struct {
 	HasSelf  bool // the solution reported its own timing
 	// Solve is the solve time the timing harness reported on its private
 	// channel (Spec.Report); HasSolve says it did.
-	Solve        time.Duration
-	HasSolve     bool
+	Solve    time.Duration
+	HasSolve bool
+	// SolveNote says why a run that asked for a solve time (Spec.Report)
+	// got none, when the executor knows: a VM guest agent whose hello
+	// lacks the report capability. "" otherwise.
+	SolveNote    string
 	Instructions *int64 // user-space instructions (VM executors with a working PMU)
 	// MetricsNote says why a metric is missing, when that is worth showing.
 	MetricsNote string

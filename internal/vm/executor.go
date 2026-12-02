@@ -321,6 +321,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 	}
 	r = toResult(res, wall)
 	r.Solve, r.HasSolve = report.Parse(res.Report, o.Report)
+	r.SolveNote = reportNote(v.sess.Hello, o.Report, r.HasSolve)
 	if x.OutDir != "" {
 		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, o.Files); err != nil {
 			return r, err
@@ -361,6 +362,20 @@ func toResult(a agent.Result, wall time.Duration) executor.Result {
 	}
 	r.Self, r.HasSelf = executor.SelfTiming(r.Stderr)
 	return r
+}
+
+// reportNote says why a run that asked for a solve time (token) got none
+// when its guest agent is the reason: the agent's hello lacks the report
+// capability (agent.CapReport), so the run says plainly that its agent is
+// too old rather than leaving the host to guess. The token is sent all the
+// same (agents ignore what they do not know, and the first agents with the
+// report channel predate the capability), so this is only said when no
+// solve time came back.
+func reportNote(h agent.Hello, token string, got bool) string {
+	if token == "" || got || h.Has(agent.CapReport) {
+		return ""
+	}
+	return "timing harness: the VM's guest agent (from " + h.BuildName() + ") does not report solve times; timed as a process. aoc refreshes the agent from the aoc-agent next to it (make install) before the next VM boots"
 }
 
 // putAux adds a build's aux files (executor.Spec.Aux) to the VM's /work.

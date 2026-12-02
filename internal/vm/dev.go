@@ -60,6 +60,21 @@ type devVM struct {
 	executor  string
 	repo      string
 	syncedFor string // the build key /work was last synced for
+	// agentDisk is the guest agent's boot disk as it was when the VM
+	// booted (nil: none, an image with the agent inside); agentChanged
+	// compares it with the one there now.
+	agentDisk os.FileInfo
+}
+
+// agentChanged reports whether the assets' guest agent boot disk is
+// another file than the one the VM booted (SyncAgent replaces it by
+// rename): the VM runs an older agent and is replaced between runs.
+func (v *devVM) agentChanged(assets string) bool {
+	fi, err := os.Stat(AgentDiskPath(assets))
+	if v.agentDisk == nil {
+		return err == nil
+	}
+	return err == nil && !os.SameFile(v.agentDisk, fi)
 }
 
 // ErrDevBusy means another process holds an executor's dev VM.
@@ -246,6 +261,11 @@ func (d *Dev) boot(ctx context.Context, executorName, repo string) (*devVM, erro
 		case <-bctx.Done():
 		}
 	}()
+	// Before Start: a disk swapped between this and QEMU opening it only
+	// costs one more reboot (agentChanged), never a stale agent unnoticed.
+	if fi, err := os.Stat(AgentDiskPath(d.Assets)); err == nil {
+		v.agentDisk = fi
+	}
 	v.sess, err = Start(bctx, SessionOptions{
 		Assets: d.Assets, Executor: executorName, CPUs: or(d.CPUs, 4), MemoryMB: or(d.MemoryMB, 4096),
 		CacheDisk: cachePath, ProxyCmd: append(append([]string{}, pipe...), v.px.Sock),
@@ -303,6 +323,7 @@ func (d *Dev) idle() []*devVM {
 // dropped and a fresh one booted, instead of failing every step with "VM
 // stopped" (a watch run cancelled by r did exactly that).
 func (d *Dev) held(ctx context.Context, executorName, repo string) (*devVM, error) {
+	renewed := false
 	for attempt := 0; ; attempt++ {
 		v, err := d.get(ctx, executorName, repo)
 		if err != nil {
@@ -316,19 +337,38 @@ func (d *Dev) held(ctx context.Context, executorName, repo string) (*devVM, erro
 		select {
 		case <-v.sess.exited:
 		default:
-			return v, nil
+			if renewed || !v.agentChanged(d.Assets) {
+				return v, nil
+			}
+			// A new guest agent since it booted (SyncAgent): replace the
+			// VM now, between runs (v.mu is held: it runs nothing), so
+			// this run gets the agent this aoc installed. Once per run.
+			renewed = true
+			if d.Log != nil {
+				fmt.Fprintf(d.Log, "dev VM (%s): a new guest agent is installed, restarting it\n", executorName)
+			}
+			d.forget(executorName, v)
+			v.mu.Unlock()
+			v.close()
+			attempt--
+			continue
 		}
 		why := v.sess.why()
 		v.mu.Unlock()
 		if attempt > 0 {
 			return nil, fmt.Errorf("VM stopped: %s", why)
 		}
-		d.mu.Lock()
-		if d.vms[devKey(executorName)] == v {
-			delete(d.vms, devKey(executorName))
-		}
-		d.mu.Unlock()
+		d.forget(executorName, v)
 		v.close()
+	}
+}
+
+// forget takes v out of the pool (when it is still the executor's VM).
+func (d *Dev) forget(executorName string, v *devVM) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.vms[devKey(executorName)] == v {
+		delete(d.vms, devKey(executorName))
 	}
 }
 
@@ -405,6 +445,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 	}
 	r = toResult(res, wall)
 	r.Solve, r.HasSolve = report.Parse(res.Report, s.Report)
+	r.SolveNote = reportNote(v.sess.Hello, s.Report, r.HasSolve)
 	if x.OutDir != "" {
 		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, s.Files); err != nil {
 			return r, err

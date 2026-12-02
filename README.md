@@ -486,12 +486,27 @@ of its own:
   runtime (the runs list `⏱`, best times, benchmark medians, the year
   overview, commit trailers, the README table) it is the solve time when the
   run has one, else the process time, and it says which.
+- **Best times never mix the two.** A part's best (the day's part line, per
+  solution, the year overview and its totals) is a solve time wherever the
+  part has one, from a run or else a benchmark median (labelled `bench`); a
+  process time only when it has none, and then without `⏱`. A total or
+  median over solve and process times together is marked `~` (mixed).
+- **Fallbacks say so:** a speed run or benchmark that asked for the harness
+  and got process timing is marked `~` with the reason (`aoc run` prints it
+  under the run, `aoc bench` under the row, the dashboard on hover).
 - **Speed only:** debug and draw runs (samples by default) are about output
-  and are timed as a process, as before. Benchmarks are always speed.
-- **VMs:** the report needs the guest agent of this aoc version (the one
-  `make install` puts next to aoc, which aoc moves into the VM assets
-  itself; images are not rebuilt). An older agent runs the harness all the
-  same, and the run is labelled process-timed.
+  and are timed as a process, as before; they are only marked quietly
+  (`[debug, process-timed]`, a muted `p`). Benchmarks are always speed.
+- **VMs:** the report needs the guest agent of this aoc version, which says
+  so in its hello (capability `report`). aoc refreshes the VM assets' copy
+  from the `aoc-agent` that `make install` puts next to it by itself: before
+  a command boots a VM, when the daemon starts (and every minute after),
+  before a watch run and before the benchmark worker starts; images are not
+  rebuilt. It never waits for or races an image build (the assets' build
+  lock), and never changes a running guest (the boot disk is replaced by
+  rename; the warm dev VM is restarted between runs). An agent without the
+  capability runs the harness all the same; when no solve time comes back,
+  the run says plainly that its agent does not report solve times.
 
 ## Where runs happen
 

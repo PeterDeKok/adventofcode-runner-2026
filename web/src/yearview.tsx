@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import type { BoxStats, DayTile, PartTime, Solve, UnlockRef, YearOverview } from "./api";
 import { duration, pad2 } from "./format";
 import { timeMark } from "./determinism";
+import { boxTimingMark } from "./timingmark";
 import { catchUpLabel } from "./commitflow";
 import { solveCell } from "./solvetime";
 import {
@@ -62,7 +63,7 @@ function YearStrip(props: YearViewProps & { rows: DayRow[] }) {
         <span className="ys-long">solved in </span>p1 <b>{shortSolve(s1?.median ?? null)}</b> · p2 <b>{shortSolve(s2?.median ?? null)}</b>
       </span>
       <span className="ys-sec" title="runtime: total · median of every solved part's time">
-        <span className="ys-long">runtime </span>{v.all ? <><b>{duration(v.all.total)}</b> · <b>{duration(v.all.median)}</b></> : <span className="muted">no timed parts</span>}
+        <span className="ys-long">runtime </span>{v.all ? <><b>{duration(v.all.total)}</b> · <b>{duration(v.all.median)}</b><TimingMarkSpan b={v.all} /></> : <span className="muted">no timed parts</span>}
       </span>
       <span className="ys-sec ys-next">
         next{" "}
@@ -123,12 +124,18 @@ function Grid({ ticks, ax }: { ticks: number[]; ax: { lo: number; hi: number } }
   return <>{ticks.map((tk) => <span key={tk} className="yo-grid" style={{ left: pct(axisPos(tk, ax)) }} />)}</>;
 }
 
+/** ⏱ after times that are all solve times; a warning ~ when solve and process times are added together. */
+function TimingMarkSpan({ b }: { b: BoxStats | null }) {
+  const m = boxTimingMark(b);
+  return m && <span className={m.quiet ? "muted" : "warn"} title={m.title}> {m.mark}</span>;
+}
+
 function BoxRow(props: { label: string; box: BoxStats | null; color: string; pts: PartTime[]; ax: { lo: number; hi: number; ticks: number[] }; onOpen: (d: number) => void }) {
   const { box: b, ax } = props;
   return (
     <tr className="bprow">
       <td colSpan={7} className="lbl">
-        {b ? <><b>{props.label}</b> · n {b.n} · median {duration(b.median)} · total {duration(b.total)}</> : <><b>{props.label}</b> <span className="muted">· no timed parts</span></>}
+        {b ? <><b>{props.label}</b> · n {b.n} · median {duration(b.median)} · total {duration(b.total)}<TimingMarkSpan b={b} /></> :<><b>{props.label}</b> <span className="muted">· no timed parts</span></>}
       </td>
       <td className="barcell">
         <div className="yo-plot">

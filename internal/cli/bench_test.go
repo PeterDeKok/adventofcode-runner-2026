@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 // A benchmark whose runs printed different answers keeps its numbers, but
@@ -25,5 +26,43 @@ func TestLocalTableMarksNondeterministic(t *testing.T) {
 		lines[4] != "  ⚠ nondeterministic: its runs printed different answers (7291 ×8 · 7290 ×5); the times are unreliable" ||
 		!strings.Contains(out, "! unreliable: the code did different work between runs") || strings.Contains(lines[2], "!") {
 		t.Fatalf("odd:\n%s", out)
+	}
+}
+
+// A benchmark that wanted the harness and got process timing says so
+// under its row, with the reason; a harness one is marked ⏱.
+func TestLocalTableMarksTimingFallback(t *testing.T) {
+	at := time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
+	solved := bench.Version{Solution: "main", Part: 1, Code: "abc", MedianNS: 23_000, LoNS: 20_000, HiNS: 30_000, Runs: 10, Verdict: "correct", Canonical: true, Personal: true, At: at, Timing: runs.TimingHarness}
+	fell := solved
+	fell.Part, fell.MedianNS, fell.Timing, fell.TimingNote = 2, 2e6, runs.TimingProcess, "timing harness: no func solve in d01; timed as a process"
+	out := localTable([]bench.Version{solved, fell})
+	lines := strings.Split(out, "\n")
+	if !strings.Contains(lines[2], "23µs ⏱") || !strings.Contains(lines[3], "2ms ~") ||
+		lines[4] != "  ~ timing harness: no func solve in d01; timed as a process" ||
+		!strings.Contains(out, "~ the timing harness was asked for, but this is the process's time") {
+		t.Fatalf("\n%s", out)
+	}
+	if out := localTable([]bench.Version{solved}); strings.Contains(out, "~") {
+		t.Fatalf("no fallback:\n%s", out)
+	}
+}
+
+// A run's line: a speed run that fell back says why, plainly; a debug run
+// in a harness repo only says it is process-timed.
+func TestMetricsLineTimingFallback(t *testing.T) {
+	r := runs.Record{Variant: "speed", Timing: runs.TimingProcess, TimingNote: "timing harness: the VM's guest agent (from an older aoc) does not report solve times; timed as a process",
+		Metrics: runs.Metrics{WallNS: runs.I64(2e6)}}
+	if s := metricsLine(r); !strings.Contains(s, "\n  ⚠ timing harness: the VM's guest agent") {
+		t.Fatalf("speed: %q", s)
+	}
+	r.Variant, r.TimingNote = "debug", "debug"+runs.DebugTimingNote
+	if s := metricsLine(r); !strings.Contains(s, "[debug, process-timed]") || strings.Contains(s, "⚠") || strings.Contains(s, "speed runs only") {
+		t.Fatalf("debug: %q", s)
+	}
+	r.Variant, r.Timing, r.TimingNote = "speed", runs.TimingHarness, ""
+	r.Metrics.SolveNS = runs.I64(1500)
+	if s := metricsLine(r); strings.Contains(s, "⚠") || strings.Contains(s, "process-timed") {
+		t.Fatalf("harness: %q", s)
 	}
 }

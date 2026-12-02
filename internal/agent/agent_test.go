@@ -66,7 +66,7 @@ func execute(t *testing.T, c *Conn, x Exec) Result {
 
 func TestPutExecGet(t *testing.T) {
 	c, h := serveRig(t)
-	if h.Perf || h.CPUs < 1 {
+	if h.Perf || h.CPUs < 1 || !h.Has(CapReport) || !strings.HasPrefix(h.Build, "aoc ") {
 		t.Fatalf("hello: %+v", h)
 	}
 	work := t.TempDir()

@@ -44,6 +44,18 @@ const (
 	TimingHarness = "harness"
 )
 
+// DebugTimingNote ends the timing note of a debug or draw run in a repo
+// with timing = "harness" (after the mode: "debug mode: ..."): expected,
+// so the views mark it quietly rather than as a fallback (DebugTiming).
+const DebugTimingNote = " mode: timed as a process (the timing harness times speed runs only)"
+
+// DebugTiming reports whether a run fell back to process timing because it
+// is a debug or draw run (expected: marked quietly), rather than a speed
+// run that wanted the harness and did not get it (worth a warning).
+func DebugTiming(r Record) bool {
+	return r.Timing == TimingProcess && (r.Variant == "debug" || r.Variant == "draw")
+}
+
 // Headline is what a run's runtime is shown as: the solve time when the
 // timing harness measured it (TimingHarness), else the process wall time
 // (TimingProcess). ok is false when the run has neither.

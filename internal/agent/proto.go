@@ -72,6 +72,44 @@ type Hello struct {
 	MemoryKB int64  `json:"memory_kb"`
 	Perf     bool   `json:"perf"`               // instruction counting works
 	PerfErr  string `json:"perf_err,omitempty"` // why not
+	// Caps are what the agent can do beyond its protocol version (Cap...).
+	// A feature an older agent merely lacks is a capability, not a new
+	// Version: the host checks for it and says plainly when it is missing,
+	// instead of inferring it from what does not come back. Agents from
+	// before capabilities send none.
+	Caps []string `json:"caps,omitempty"`
+	// Build is the aoc the agent was built from (version.Runner: "aoc
+	// v1.2.0", "aoc 61984d0"); "" from agents before it.
+	Build string `json:"build,omitempty"`
+}
+
+// Capabilities (Hello.Caps).
+const (
+	// CapReport: the agent honours Exec.Report (the timing harness's
+	// report channel) and returns Result.Report.
+	CapReport = "report"
+)
+
+// Caps are this agent's capabilities.
+var Caps = []string{CapReport}
+
+// Has reports whether the agent said it has capability c.
+func (h Hello) Has(c string) bool {
+	for _, x := range h.Caps {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// BuildName is the agent's build for messages ("an older aoc" when it
+// does not say).
+func (h Hello) BuildName() string {
+	if h.Build == "" {
+		return "an older aoc"
+	}
+	return h.Build
 }
 
 // Exec runs one phase: a shell command in a fresh cgroup.

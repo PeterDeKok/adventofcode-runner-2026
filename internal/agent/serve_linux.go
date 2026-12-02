@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // Options configure Serve.
@@ -54,7 +55,7 @@ var phaseSeq atomic.Int64
 
 // Serve answers host requests until shutdown or a broken connection.
 func Serve(c *Conn, o Options) error {
-	h := Hello{Protocol: Version, Kernel: o.Kernel, CPUs: runtime.NumCPU(), MemoryKB: memTotalKB()}
+	h := Hello{Protocol: Version, Kernel: o.Kernel, CPUs: runtime.NumCPU(), MemoryKB: memTotalKB(), Caps: Caps, Build: version.Runner()}
 	if o.Cgroup != "" {
 		h.Perf, h.PerfErr = perfProbe(o.Cgroup)
 	} else {

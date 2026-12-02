@@ -38,6 +38,10 @@ type boxStats struct {
 	Q3     int64 `json:"q3"`
 	Max    int64 `json:"max"`
 	Total  int64 `json:"total"`
+	// Timing: harness when every time is a solve time; mixed when solve
+	// and process times are summed together (not one measure); absent:
+	// all process times (timingOf).
+	Timing string `json:"timing,omitempty"`
 }
 
 type yearOverview struct {
@@ -103,6 +107,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	v.Langs, v.Runs = make([]string, v.Days), make([]int, v.Days)
 	subs, _, _ := a.Submissions.Read(year)
 	var p1, p2, all []int64
+	var t1, t2 []partTime
 	if days, unborn, err := a.CommitStatus(ctx, year); err == nil {
 		v.Commits, v.Unborn = days, unborn
 	}
@@ -135,9 +140,9 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 			v.Times = append(v.Times, t)
 			all = append(all, t.NS)
 			if p == 1 {
-				p1 = append(p1, t.NS)
+				p1, t1 = append(p1, t.NS), append(t1, t)
 			} else {
-				p2 = append(p2, t.NS)
+				p2, t2 = append(p2, t.NS), append(t2, t)
 			}
 			if v.Slowest == nil || t.NS > v.Slowest.NS {
 				c := t
@@ -146,29 +151,65 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 		}
 	}
 	v.Part1, v.Part2, v.All = box(p1), box(p2), box(all)
+	for _, x := range []struct {
+		b  *boxStats
+		ts []partTime
+	}{{v.Part1, t1}, {v.Part2, t2}, {v.All, v.Times}} {
+		if x.b != nil {
+			x.b.Timing = timingOf(x.ts)
+		}
+	}
 	v.Solves, v.RankWhy = s.yearSolves(year, v.Days, subs)
 	return v
 }
 
 // solvedTime is a solved part's time, the one the year overview, the
-// header's total and the calendar block all take: the main solution's
-// newest correct personal benchmark median, else its fastest correct
-// personal speed run (bestTime). NS 0: no timed run.
+// header's total and the calendar block all take. Like every best time it
+// follows timedTier: solve times (the timing harness) first, process times
+// only when the part has none. Within a timing: the main solution's newest
+// correct personal benchmark median, else its fastest correct personal
+// speed run (bestTime). NS 0: no timed run.
 func solvedTime(local []bench.Version, recs []runs.Record, st inputs.Store, year, d, p int) partTime {
 	t := partTime{Day: d, Part: p}
-	for _, b := range local { // newest version first
-		if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
-			t.NS, t.Source, t.Canonical, t.Nondeterministic, t.Timing = b.MedianNS, "bench", b.Canonical, b.Nondeterministic, b.Timing
+	run, runTiming := bestTime(mainOnly(recs), st, year, d, p)
+	for _, timing := range timedTier {
+		if timing == runs.TimingHarness {
+			t.Timing = timing // partTime.Timing: harness or absent
+		} else {
+			t.Timing = ""
+		}
+		for _, b := range local { // newest version first
+			if usableBench(b, contract.Main, p) && benchTiming(b) == timing {
+				t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
+				return t
+			}
+		}
+		if run != nil && runTiming == timing {
+			t.NS, t.Source = *run, "run"
 			return t
 		}
 	}
-	if best, timing := bestTime(mainOnly(recs), st, year, d, p); best != nil {
-		t.NS, t.Source = *best, "run"
-		if timing == runs.TimingHarness {
-			t.Timing = timing
+	t.Timing = ""
+	return t
+}
+
+// timingOf sums up the timings of a set of times: harness when all are
+// solve times, mixed when solve and process times are added together
+// (not one measure: the views say so), "" when all are process times.
+func timingOf(ts []partTime) string {
+	h := 0
+	for _, t := range ts {
+		if t.Timing == runs.TimingHarness {
+			h++
 		}
 	}
-	return t
+	switch {
+	case h == 0:
+		return ""
+	case h == len(ts):
+		return runs.TimingHarness
+	}
+	return "mixed"
 }
 
 // localBench is the day's local benchmark versions, newest first, as the year overview reads them.

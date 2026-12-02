@@ -233,6 +233,73 @@ func bestTime(recs []runs.Record, st inputs.Store, year, day, part int) (best *i
 	return best, timing
 }
 
+// bestView is a part's best time and where it comes from.
+type bestView struct {
+	NS     int64  `json:"ns"`
+	Timing string `json:"timing"` // harness: the solve call alone; process: the process start to exit
+	Source string `json:"source"` // run: the fastest correct speed run; bench: a benchmark median
+}
+
+// timedTier is the rule every "best" and every solved part's time follows
+// (the day's parts, its solutions, the year overview and its totals):
+// solve times (the timing harness) and process times measure different
+// things, so they are never compared. Harness times are taken first,
+// wherever there is one, runs or benchmarks; process times only when the
+// part has no harness time at all, and they say so.
+var timedTier = []string{runs.TimingHarness, runs.TimingProcess}
+
+// benchTiming is how a benchmark version was timed (its headline).
+func benchTiming(b bench.Version) string {
+	if b.Timing == runs.TimingHarness {
+		return runs.TimingHarness
+	}
+	return runs.TimingProcess
+}
+
+// usableBench: a correct benchmark of your input with a time, of the
+// solution and part.
+// sol "" is any solution.
+func usableBench(b bench.Version, sol string, part int) bool {
+	return (sol == "" || b.Solution == sol) && b.Part == part && b.Personal && b.Verdict == runs.Correct && b.Runs > 0 && b.MedianNS > 0
+}
+
+// partBest is a part's best time for a solution (timedTier): the fastest
+// correct speed run of the best timing there is, else the fastest
+// benchmark median of that timing (the runs of a part benchmarked since
+// the repo moved to the harness may all be process-timed), then the same
+// for process times. Nondeterministic benchmarks do not count: their
+// times are unreliable. Nil: nothing timed.
+func partBest(recs []runs.Record, benches []bench.Version, st inputs.Store, year, day, part int, sol string) *bestView {
+	run, runTiming := bestTime(recs, st, year, day, part)
+	for _, timing := range timedTier {
+		if run != nil && runTiming == timing {
+			return &bestView{NS: *run, Timing: timing, Source: "run"}
+		}
+		var best *bestView
+		for _, b := range benches {
+			if usableBench(b, sol, part) && !b.Nondeterministic && benchTiming(b) == timing && (best == nil || b.MedianNS < best.NS) {
+				best = &bestView{NS: b.MedianNS, Timing: timing, Source: "bench"}
+			}
+		}
+		if best != nil {
+			return best
+		}
+	}
+	return nil
+}
+
+// solutionRuns are the records of one solution (main: also those from
+// before solutions had names).
+func solutionRuns(recs []runs.Record, sol string) []runs.Record {
+	var only []runs.Record
+	for _, r := range recs {
+		if r.Solution == sol || (sol == contract.Main && r.Solution == "") {
+			only = append(only, r)
+		}
+	}
+	return only
+}
+
 type dayView struct {
 	Year     int          `json:"year"`
 	Day      int          `json:"day"`
@@ -381,10 +448,12 @@ type runView struct {
 type partView struct {
 	Part     int    `json:"part"`
 	Accepted string `json:"accepted,omitempty"`
-	// BestNS is the fastest correct speed run's time (bestTime): its solve
-	// time when BestTiming is harness, else its process wall time.
+	// BestNS is the part's best time (partBest, any solution): a solve
+	// time when BestTiming is harness, else a process time; BestSource
+	// says whether a run or a benchmark median.
 	BestNS        *int64   `json:"best_ns,omitempty"`
 	BestTiming    string   `json:"best_timing,omitempty"`
+	BestSource    string   `json:"best_source,omitempty"`
 	Latest        *runView `json:"latest,omitempty"`
 	DefaultAnswer string   `json:"default_answer,omitempty"`
 	FromRun       int      `json:"from_run,omitempty"`
@@ -398,8 +467,8 @@ type partView struct {
 	Stale      bool            `json:"stale,omitempty"`
 	Preview    *submit.Preview `json:"preview,omitempty"`
 	WrongCount int             `json:"wrong_count"`
-	// BestBySolution is the fastest correct personal run per solution.
-	BestBySolution map[string]int64 `json:"best_by_solution,omitempty"`
+	// BestBySolution is each solution's best time (partBest).
+	BestBySolution map[string]bestView `json:"best_by_solution,omitempty"`
 	// Star is the part's solve times (nil: no accepted submission here;
 	// an answer imported or attested has no time).
 	Star *starView `json:"star,omitempty"`
@@ -464,8 +533,10 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 
 	v.Benchmarks = []bench.Version{}
 	var benched []runs.Sighting
+	var benches []bench.Version // for the parts' best times: more versions than shown
 	if rs, err := bench.ReadLocal(a.DataDir(), year, day); err == nil {
 		v.Benchmarks = bench.History(rs, 5)
+		benches = bench.History(rs, 50)
 		benched = bench.Sightings(rs)
 	}
 	if v.BenchStatus = s.mineJobStatus(year, day); v.BenchStatus != nil && (v.BenchStatus.State == bench.Queued || v.BenchStatus.State == bench.Running) {
@@ -575,20 +646,16 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	for p := 1; p <= 2; p++ {
 		pv := partView{Part: p}
-		pv.BestNS, pv.BestTiming = bestTime(recs, a.Inputs, year, day, p)
+		if b := partBest(recs, benches, a.Inputs, year, day, p, ""); b != nil {
+			pv.BestNS, pv.BestTiming, pv.BestSource = runs.I64(b.NS), b.Timing, b.Source
+		}
 		if st, ok := stars[p]; ok {
 			pv.Star = newStarView(st)
 		}
 		if len(v.Solutions) > 1 {
-			pv.BestBySolution = map[string]int64{}
+			pv.BestBySolution = map[string]bestView{}
 			for _, sol := range v.Solutions {
-				var only []runs.Record
-				for _, r := range recs {
-					if r.Solution == sol || (sol == contract.Main && r.Solution == "") {
-						only = append(only, r)
-					}
-				}
-				if b, _ := bestTime(only, a.Inputs, year, day, p); b != nil {
+				if b := partBest(solutionRuns(recs, sol), benches, a.Inputs, year, day, p, sol); b != nil {
 					pv.BestBySolution[sol] = *b
 				}
 			}

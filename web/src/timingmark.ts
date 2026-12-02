@@ -1,0 +1,48 @@
+// How a time was measured, said plainly next to it: the timing harness's
+// solve time (⏱), or process timing where the harness was asked for and
+// not used (a fallback: ~ with the reason), or a mix of both in a total.
+// Debug and draw runs are always process-timed: expected, so their mark
+// is quiet. Pure, so the views only place the marks.
+import type { BenchVersion, BoxStats, Run } from "./api";
+import { duration, SOLVE_TITLE } from "./format";
+
+/** A mark after a time: its text, the tooltip, and whether it is quiet (muted) rather than a warning. */
+export interface TimingMark { mark: string; title: string; quiet: boolean }
+
+/** A run's fallback mark: none unless it was timed as a process although the harness was asked for. */
+export function runTimingMark(r: Pick<Run, "timing" | "timing_note" | "variant">): TimingMark | null {
+  if (r.timing !== "process") return null;
+  if (r.variant === "debug" || r.variant === "draw") {
+    return { mark: "p", title: `${r.variant} run: timed as a process (the timing harness times speed runs only)`, quiet: true };
+  }
+  return { mark: "~", title: r.timing_note || "timing harness: not used; timed as a process", quiet: false };
+}
+
+/** A benchmark's fallback mark (benchmarks are always speed: never quiet). */
+export function benchTimingMark(b: Pick<BenchVersion, "timing" | "timing_note">): TimingMark | null {
+  if (b.timing !== "process") return null;
+  return { mark: "~", title: b.timing_note || "timing harness: not used; timed as a process", quiet: false };
+}
+
+/** A total's or median's mark: ⏱ all solve times; ~ solve and process times added together. */
+export function boxTimingMark(b: Pick<BoxStats, "timing"> | null | undefined): TimingMark | null {
+  if (b?.timing === "harness") return { mark: "⏱", title: "solve times: " + SOLVE_TITLE, quiet: true };
+  if (b?.timing === "mixed") {
+    return { mark: "~", title: "mixed: some parts have a solve time (aoc's timing harness), others only a process time; they are not one measure", quiet: false };
+  }
+  return null;
+}
+
+/**
+ * A best time as the day's part line and solutions line show it: the time,
+ * ⏱ for a solve time, "bench" when it is a benchmark median; the tooltip
+ * says which and how it was timed.
+ */
+export function bestText(b: { ns?: number; timing?: string; source?: string }): { text: string; title: string } {
+  if (b.ns == null) return { text: duration(undefined), title: "no correct speed run or benchmark yet" };
+  const solve = b.timing === "harness";
+  const bench = b.source === "bench";
+  const from = bench ? "benchmark median" : "fastest correct speed run";
+  const how = solve ? SOLVE_TITLE : "process time, start to exit (no solve time from aoc's timing harness)";
+  return { text: `${duration(b.ns)}${solve ? " ⏱" : ""}${bench ? " bench" : ""}`, title: `${from} · ${how}` };
+}

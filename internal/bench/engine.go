@@ -211,7 +211,7 @@ func (en *entry) recordedTiming() (string, string) {
 	case en.timing() == runs.TimingHarness:
 		return runs.TimingHarness, ""
 	case en.harness && en.timingNote == "" && len(en.walls) > 0:
-		return runs.TimingProcess, "timing harness: no solve time reported (an older VM guest agent? make vm installs the current one)"
+		return runs.TimingProcess, "timing harness: the runs reported no solve time; timed as a process"
 	case en.harness || en.timingNote != "":
 		return runs.TimingProcess, en.timingNote
 	}
@@ -622,6 +622,9 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 		res, err := s.Run(ctx, vm.RunOptions{Command: plan.Run, Input: en.input.InputPath(), Timeout: limit, Fresh: true, Report: token})
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if res.SolveNote != "" && en.timingNote == "" {
+			en.timingNote = res.SolveNote // the VM's agent does not report solve times
 		}
 		verdict, reason := judge(res, err, en, limit)
 		if verdict != runs.Failed && verdict != runs.TimedOut {

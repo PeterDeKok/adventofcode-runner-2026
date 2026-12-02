@@ -163,10 +163,14 @@ type Version struct {
 	Dirty    bool   `json:"dirty,omitempty"`
 	// MedianNS, LoNS and HiNS are of the headline times: the solve times
 	// when Timing is harness, else the process wall times.
-	MedianNS int64  `json:"median_ns,omitempty"`
-	LoNS     int64  `json:"lo_ns,omitempty"`
-	HiNS     int64  `json:"hi_ns,omitempty"`
-	Timing   string `json:"timing,omitempty"` // harness: the solve call alone; absent: the process
+	MedianNS int64 `json:"median_ns,omitempty"`
+	LoNS     int64 `json:"lo_ns,omitempty"`
+	HiNS     int64 `json:"hi_ns,omitempty"`
+	// Timing: harness, the solve call alone; process, the contract asked
+	// for the harness but this was timed as a process (TimingNote says
+	// why); absent: the process, as the contract asks.
+	Timing     string `json:"timing,omitempty"`
+	TimingNote string `json:"timing_note,omitempty"`
 	// WallMedianNS is the process wall time's median when the headline is
 	// the solve time (for comparison).
 	WallMedianNS int64     `json:"wall_median_ns,omitempty"`
@@ -250,6 +254,8 @@ func History(rs []LocalResult, n int) []Version {
 			v.LoNS, v.HiNS, v.Runs = team.TrimmedRange(ns)
 			if timing == runs.TimingHarness {
 				v.Timing, v.WallMedianNS = timing, team.Median(r.WallNS)
+			} else if r.Timing == runs.TimingProcess {
+				v.Timing, v.TimingNote = runs.TimingProcess, r.TimingNote
 			}
 			v.Verdict, v.Reason, v.Canonical, v.Team, v.Personal, v.At = r.Verdict, r.Reason, r.Bench == "canonical", r.Team != "", r.Personal, r.At
 			v.Nondeterministic, v.Differs = r.Nondeterministic(), r.Differs()

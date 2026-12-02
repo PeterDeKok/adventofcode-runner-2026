@@ -341,9 +341,15 @@ func localAgent() string {
 	return ""
 }
 
-// syncAgent installs the local aoc-agent (source builds) into the assets
-// when it differs from the one there: a cheap boot disk, no image changes.
-func syncAgent(dir string, as vm.Assets) error {
+// syncAgent installs the local aoc-agent (source builds: the one make
+// install put next to aoc) into the assets when it differs from the one
+// there: a cheap boot disk, no image changes (vm.SyncAgent, which never
+// races a build and never touches a running guest's disk). Every path to
+// a VM comes through here (prepareVM): commands before they boot one, the
+// daemon's image builder at start and every minute, watch runs; so a new
+// aoc-agent reaches the VMs without `aoc vm build`. A build holding the
+// lock leaves it for the next look.
+func syncAgent(dir string) error {
 	p := localAgent()
 	if p == "" {
 		if _, err := os.Stat(vm.AgentPath(dir)); err != nil {
@@ -355,13 +361,8 @@ func syncAgent(dir string, as vm.Assets) error {
 	if err != nil {
 		return err
 	}
-	if sha256Hex(bin) == as.Agent {
-		return nil
-	}
-	if err := vm.InstallAgent(dir, bin); err != nil {
-		return err
-	}
-	return vm.WriteAssets(dir, as.Source, as.Version, as.Images)
+	_, err = vm.SyncAgent(dir, bin)
+	return err
 }
 
 // fetchVM downloads a release's VM kernel into the cache dir.
@@ -430,6 +431,20 @@ func StaleText(stale map[string]string) string {
 	return strings.Join(out, ", ")
 }
 
+// SyncVMAgent refreshes the assets' guest agent from the aoc-agent next to
+// aoc (syncAgent) where the assets are this machine's own (source builds
+// with VM assets): for the daemon's benchmark worker, which boots VMs
+// without a command's ensureVM.
+func SyncVMAgent(a *app.App) error {
+	if version.Release() || vm.Platform() != nil {
+		return nil
+	}
+	if _, err := vm.LoadAssets(a.VMAssets()); err != nil {
+		return nil
+	}
+	return syncAgent(a.VMAssets())
+}
+
 // DaemonBuildVM asks the daemon's image builder to look now (set by the
 // daemon; nil elsewhere).
 var DaemonBuildVM func()
@@ -455,8 +470,12 @@ func prepareVM(c *Ctx, a *app.App, build bool) (map[string]string, error) {
 		}
 	case !version.Release() && kerr != nil:
 		return nil, errors.New("no VM kernel: build it with `make vm` (Docker for the kernel; aoc then builds the images itself)")
-	case !version.Release() && err == nil && build:
-		if err := syncAgent(dir, as); err != nil {
+	case !version.Release() && err == nil:
+		// Also when only looking (VMStale: the daemon every minute, watch
+		// runs): refreshing the agent is local and cheap, and a stale one
+		// would quietly cost every harness run its solve time. Looking
+		// never fails on it; ensureVM does.
+		if err := syncAgent(dir); err != nil && build {
 			return nil, err
 		}
 	}

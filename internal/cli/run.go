@@ -447,11 +447,16 @@ func metricsLine(r runs.Record) string {
 	if r.Mode == "vm" {
 		s += "  [vm]"
 	}
+	debugTimed := runs.DebugTiming(r)
 	if v := contract.RunMode(r.Variant); v != contract.ModeSpeed {
-		s += "  [" + v + "]" // timings with debug code in them
+		if debugTimed {
+			s += "  [" + v + ", process-timed]" // expected in a harness repo: no more than that
+		} else {
+			s += "  [" + v + "]" // timings with debug code in them
+		}
 	}
-	if r.TimingNote != "" {
-		s += "  [" + r.TimingNote + "]"
+	if r.TimingNote != "" && !debugTimed {
+		s += "\n  ⚠ " + r.TimingNote // asked for the harness, got the process
 	}
 	return s
 }

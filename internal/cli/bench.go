@@ -262,13 +262,16 @@ func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
 func localTable(vs []bench.Version) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
-	odd, solve := false, false
+	odd, solve, fellBack := false, false, false
 	for _, v := range vs {
 		med, rng := "-", "-"
 		if v.Runs > 0 {
 			med, rng = dur(&v.MedianNS), dur(&v.LoNS)+"–"+dur(&v.HiNS)
-			if v.Timing == runs.TimingHarness {
+			switch v.Timing {
+			case runs.TimingHarness:
 				med, solve = med+" ⏱", true
+			case runs.TimingProcess:
+				med, fellBack = med+" ~", true
 			}
 			if v.Nondeterministic {
 				med, rng = med+" !", rng+" !"
@@ -289,10 +292,20 @@ func localTable(vs []bench.Version) string {
 			odd = true
 			fmt.Fprintf(&b, "  ⚠ nondeterministic: its runs printed different answers (%s); the times are unreliable\n", v.Differs)
 		}
+		if v.Timing == runs.TimingProcess && v.Runs > 0 {
+			note := v.TimingNote
+			if note == "" {
+				note = "timing harness: not used"
+			}
+			fmt.Fprintf(&b, "  ~ %s\n", note)
+		}
 	}
 	fmt.Fprintf(&b, "median and range (without the fastest and slowest) of the measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input")
 	if solve {
 		fmt.Fprintf(&b, " · ⏱ the solve call alone (aoc's timing harness), not the process")
+	}
+	if fellBack {
+		fmt.Fprintf(&b, " · ~ the timing harness was asked for, but this is the process's time")
 	}
 	if odd {
 		fmt.Fprintf(&b, " · ! unreliable: the code did different work between runs")

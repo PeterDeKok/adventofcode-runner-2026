@@ -316,6 +316,62 @@ func InstallAgent(dir string, bin []byte) error {
 	return vmimage.WriteAgentDisk(AgentDiskPath(dir), bin)
 }
 
+// AgentSync is what SyncAgent did.
+type AgentSync int
+
+const (
+	AgentCurrent   AgentSync = iota // the assets already have this agent (and its boot disk)
+	AgentRefreshed                  // the agent and its boot disk were replaced
+	AgentBusy                       // a build holds the assets' build lock: nothing changed, try again later
+)
+
+// SyncAgent makes bin the assets' guest agent (agent/aoc-agent and its
+// boot disk agent/disk.ext2) when the one there differs, as aoc vm build
+// does, and records it in vm.json when there is one.
+//
+// It takes the assets' build lock without waiting, so it never races a
+// build (which installs the agent itself); a held lock is AgentBusy.
+// Guests that are running are never affected: both files are replaced by
+// rename, and QEMU holds the disk it booted from open, so a running VM
+// keeps reading the old one to its end. Only VMs booted afterwards get the
+// new agent; the warm dev VM is replaced between runs (Dev notices the new
+// disk).
+func SyncAgent(dir string, bin []byte) (AgentSync, error) {
+	if agentCurrent(dir, bin) {
+		return AgentCurrent, nil
+	}
+	lock, err := store.TryLockFile(filepath.Join(dir, ".build.lock"))
+	if err != nil {
+		return AgentCurrent, err
+	}
+	if lock == nil {
+		return AgentBusy, nil
+	}
+	defer lock.Unlock()
+	if agentCurrent(dir, bin) { // another aoc synced it meanwhile
+		return AgentCurrent, nil
+	}
+	if err := InstallAgent(dir, bin); err != nil {
+		return AgentCurrent, err
+	}
+	if as, err := LoadAssets(dir); err == nil {
+		if err := WriteAssets(dir, as.Source, as.Version, as.Images); err != nil {
+			return AgentRefreshed, err
+		}
+	}
+	return AgentRefreshed, nil
+}
+
+// agentCurrent: the assets' agent is bin and its boot disk is there.
+func agentCurrent(dir string, bin []byte) bool {
+	cur, err := os.ReadFile(AgentPath(dir))
+	if err != nil || !bytes.Equal(cur, bin) {
+		return false
+	}
+	_, err = os.Stat(AgentDiskPath(dir))
+	return err == nil
+}
+
 // Building reports whether an image build holds dir's build lock now.
 func Building(dir string) bool {
 	lock, err := store.TryLockFile(filepath.Join(dir, ".build.lock"))

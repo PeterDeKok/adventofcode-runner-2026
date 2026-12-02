@@ -76,6 +76,10 @@ describe("a block's time", () => {
     const s = tileTime(tile(1, { stars: 2, times: [pt(1, 1.5 * MS, "bench"), pt(2, 1.9 * MS)] }));
     expect(s).toEqual({ text: "3.4 ms", why: "p1 1.5 ms (bench) · p2 1.9 ms (run) · sum 3.4 ms" });
   });
+  it("says when its sum mixes a solve time with a process time", () => {
+    const s = tileTime(tile(1, { stars: 2, times: [{ ...pt(1, 23_000, "bench"), timing: "harness" }, pt(2, 1.9 * MS)] }));
+    expect(s.why).toBe("p1 23 µs (bench, solve call) · p2 1.9 ms (run) · sum 1.9 ms (mixed: a solve time and a process time, not one measure)");
+  });
   it("is part 1's time with a p1 tag while only part 1 is solved", () => {
     expect(tileTime(tile(1, { stars: 1, times: [pt(1, 21 * MS)] })))
       .toEqual({ text: "21ms", tag: "p1", why: "p1 21 ms (run) · part 2 not solved" });

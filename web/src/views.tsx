@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import type { Api, BenchVersion, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
+import type { Api, BenchVersion, BestTime, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { FileTab, useRunFiles } from "./files";
 import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
 import { bytes, clock, countdown, cpu, duration, pad2, printedLine, runtime, SOLVE_TITLE, unlockText } from "./format";
+import { benchTimingMark, bestText, runTimingMark, type TimingMark } from "./timingmark";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
@@ -193,8 +194,15 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
 /** A run's time: its solve time (marked ⏱) when aoc's timing harness measured one, else its process time. */
 function RuntimeCell({ r }: { r: Run }) {
   const t = runtime(r.metrics);
-  const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}` : r.timing_note;
-  return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}</td>;
+  const fb = runTimingMark(r);
+  const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}` : fb?.title;
+  return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}<Mark m={fb} /></td>;
+}
+
+/** A timing mark after a time (timingmark.ts): quiet ones muted, fallbacks as a warning. */
+function Mark({ m }: { m: TimingMark | null }) {
+  if (!m) return null;
+  return <span className={m.quiet ? "muted" : "warn"} title={m.title}> {m.mark}</span>;
 }
 
 /** The run mode switch: what r, t and the watcher run in. */
@@ -421,8 +429,8 @@ export function DaySummary(props: { view: DayView }) {
           {view.parts.map((p) => <PartLine key={p.part} p={p} />)}
           {view.solutions.length > 1 && (
             <div><span>solutions</span><span>{view.solutions.map((s) => {
-              const best = view.parts.map((p) => p.best_by_solution?.[s]).filter((x): x is number => x !== undefined);
-              return `${s}${s === view.bench ? " (bench)" : ""}${best.length ? " " + best.map((b) => duration(b)).join(" / ") : ""}`;
+              const best = view.parts.map((p) => p.best_by_solution?.[s]).filter((x): x is BestTime => x !== undefined);
+              return `${s}${s === view.bench ? " (bench)" : ""}${best.length ? " " + best.map((b) => bestText(b).text).join(" / ") : ""}`;
             }).join(" · ")}</span></div>
           )}
         </div>
@@ -448,15 +456,16 @@ function CommitLine({ s }: { s: CommitStatus }) {
 function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
     const st = p.star && starLine(p.star);
+    const best = bestText({ ns: p.best_ns, timing: p.best_timing, source: p.best_source });
     return (
-      <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · <span title={p.best_timing === "harness" ? SOLVE_TITLE : undefined}>{duration(p.best_ns)}{p.best_timing === "harness" && " ⏱"}</span>
+      <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · <span title={best.title}>{best.text}</span>
         {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}
       </span></div>
     );
   }
   if (p.latest) {
     const t = runtime(p.latest.metrics);
-    return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(t.ns)}{t.solve && " ⏱"}</span></div>;
+    return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(t.ns)}{t.solve && " ⏱"}<Mark m={runTimingMark(p.latest)} /></span></div>;
   }
   return <div><span>part {p.part}</span><span className="muted">not run</span></div>;
 }
@@ -694,7 +703,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
                   <td><code>{b.code}</code>{benchRowStale(b, view.commit, view.code_hash) && <span className="stale-mark" title="benchmarked on other code than the day's code now"> ◷</span>}</td>
-                  <td className={`num${odd ? " unreliable" : ""}`} title={b.timing === "harness" ? `${SOLVE_TITLE} · process median: ${duration(b.wall_median_ns)}` : undefined}>{b.runs ? duration(b.median_ns) : "–"}{b.timing === "harness" && b.runs ? " ⏱" : ""}{odd && b.runs ? " !" : ""}</td>
+                  <td className={`num${odd ? " unreliable" : ""}`} title={b.timing === "harness" ? `${SOLVE_TITLE} · process median: ${duration(b.wall_median_ns)}` : undefined}>{b.runs ? duration(b.median_ns) : "–"}{b.timing === "harness" && b.runs ? " ⏱" : ""}{b.runs ? <Mark m={benchTimingMark(b)} /> : null}{odd && b.runs ? " !" : ""}</td>
                   <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
                   <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}{reusedRow(view.bench_status, b) && <span className="warn" title="the benchmark you just started measured nothing: this is the result of the same code"> ↺ reused</span>}</td>
@@ -705,7 +714,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input{benchmarks.some((b) => b.timing === "harness") ? " · ⏱ the solve call alone (aoc's timing harness), not the process" : ""} · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input{benchmarks.some((b) => b.timing === "harness") ? " · ⏱ the solve call alone (aoc's timing harness), not the process" : ""}{benchmarks.some((b) => b.timing === "process") ? " · ~ the timing harness was asked for, but this is the process's time (hover: why)" : ""} · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }

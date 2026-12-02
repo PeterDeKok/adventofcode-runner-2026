@@ -204,7 +204,7 @@ func Start(ctx context.Context, o SessionOptions) (*Session, error) {
 		return fail(fmt.Errorf("agent did not answer: %w; %s", boot.Err(), s.why()))
 	}
 	if s.Hello.Protocol != agent.Version {
-		return fail(fmt.Errorf("agent protocol %d, host %d: rebuild the VM images", s.Hello.Protocol, agent.Version))
+		return fail(fmt.Errorf("guest agent protocol %d (from %s), host %d: the guest agent and this aoc do not match (after make install, restart the daemon; or aoc vm build)", s.Hello.Protocol, s.Hello.BuildName(), agent.Version))
 	}
 	if s.Hello.Perf {
 		s.Counting = "guest"

@@ -261,8 +261,12 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		where.Guest = w.WorkDir()
 	}
 	hp := b.harness.Apply(b.c, plan, b.req.Day, b.req.Part, b.req.Solution, rec.Variant, inputArg, where)
-	plan = hp.Plan
 	timingNote := hp.Note
+	if plan.Timing == contract.TimingHarness && contract.RunMode(rec.Variant) != contract.ModeSpeed {
+		// Expected, not a failure: the views mark it quietly (DebugTimingNote).
+		timingNote = contract.RunMode(rec.Variant) + runs.DebugTimingNote
+	}
+	plan = hp.Plan
 	if !b.r.Exec.Supports(plan.Executor) {
 		rec.Verdict, rec.Reason = runs.Failed, fmt.Sprintf("no executor for %q", plan.Executor)
 		return rec
@@ -329,10 +333,12 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		rec.Timing = runs.TimingProcess
 		switch {
 		case timingNote != "":
+		case res.SolveNote != "":
+			timingNote = res.SolveNote
 		case res.Err != nil:
 			timingNote = "timing harness: the run did not finish; no solve time"
 		default:
-			timingNote = "timing harness: no solve time reported (an older VM guest agent? make vm installs the current one); timed as a process"
+			timingNote = "timing harness: the run reported no solve time; timed as a process"
 		}
 		rec.TimingNote = timingNote
 	}

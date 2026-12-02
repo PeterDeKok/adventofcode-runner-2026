@@ -42,7 +42,8 @@ export function tileTime(t: DayTile): TileSub {
   if (timed.length === 0) return { text: t.stars === 2 ? "solved" : "", why: what.join(" · ") };
   if (timed.length === 2) {
     const sum = timed[0].ns + timed[1].ns;
-    return { text: duration(sum), why: [...what, `sum ${duration(sum)}`].join(" · ") };
+    const mixed = (timed[0].timing === "harness") !== (timed[1].timing === "harness");
+    return { text: duration(sum), why: [...what, `sum ${duration(sum)}${mixed ? " (mixed: a solve time and a process time, not one measure)" : ""}`].join(" · ") };
   }
   return { text: duration(timed[0].ns).replace(" ", ""), tag: `p${timed[0].part}`, why: what.join(" · ") };
 }

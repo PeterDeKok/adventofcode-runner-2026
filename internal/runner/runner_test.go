@@ -525,7 +525,9 @@ func checkHarnessRun(t *testing.T, f *fixture, out Outcome, part int) {
 		t.Fatalf("headline %d %s", ns, how)
 	}
 	for _, s := range out.Samples {
-		if s.Variant != "debug" || s.Timing != "" || s.Metrics.SolveNS != nil || s.Verdict != runs.Correct {
+		// Labelled as the expected fallback of a debug run (quiet in the views).
+		if s.Variant != "debug" || s.Timing != runs.TimingProcess || s.TimingNote != "debug"+runs.DebugTimingNote || !runs.DebugTiming(s) ||
+			s.Metrics.SolveNS != nil || s.Verdict != runs.Correct {
 			t.Fatalf("sample: %+v", s)
 		}
 	}
@@ -572,5 +574,38 @@ func TestHarnessTimingNative(t *testing.T) {
 	bad := harnessRepo(t, "stopwatch", true)
 	if _, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: bad}); err == nil || !strings.Contains(err.Error(), `timing "stopwatch"`) {
 		t.Fatalf("bad timing: %v", err)
+	}
+}
+
+// oldAgent is an executor whose (VM guest) agent predates the report
+// capability: it drops the report token and says so, as the VM executors
+// do from the agent's hello.
+type oldAgent struct{ executor.Native }
+
+func (o oldAgent) Run(ctx context.Context, s executor.Spec) executor.Result {
+	asked := s.Report != ""
+	s.Report = ""
+	r := o.Native.Run(ctx, s)
+	if asked {
+		r.SolveNote = "timing harness: the VM's guest agent (from an older aoc) does not report solve times; timed as a process"
+	}
+	return r
+}
+
+// A harness run on an agent without the report capability is labelled
+// with the executor's explicit reason, not a guess.
+func TestHarnessTimingOldAgent(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not installed")
+	}
+	f := newFixture(t)
+	f.r.Exec = oldAgent{}
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: harnessRepo(t, "harness", true)})
+	if err != nil || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if m := out.Main[0]; m.Timing != runs.TimingProcess || !strings.Contains(m.TimingNote, "does not report solve times") || m.Metrics.SolveNS != nil ||
+		m.Answer != f.puzzle.Answer(f.content, 1) || m.MeasurementVersion != runs.MeasurementVersion {
+		t.Fatalf("old-agent run: %+v", m)
 	}
 }

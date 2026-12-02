@@ -407,7 +407,7 @@ export function newFaker(rand: () => number = Math.random): Faker {
 // ---- the API's answers, faked (one function per response) ----
 
 const box = (f: Faker, b: BoxStats | null): BoxStats | null => b && {
-  n: b.n, min: f.ns(b.min), q1: f.ns(b.q1), median: f.ns(b.median), q3: f.ns(b.q3), max: f.ns(b.max), total: f.ns(b.total),
+  n: b.n, min: f.ns(b.min), q1: f.ns(b.q1), median: f.ns(b.median), q3: f.ns(b.q3), max: f.ns(b.max), total: f.ns(b.total), timing: b.timing,
 };
 const partTime = (f: Faker, t: PartTime): PartTime => ({ ...t, ns: f.ns(t.ns) });
 
@@ -453,6 +453,7 @@ export function maskRun(f: Faker, r: Run): Run {
     answer: f.answer(r.answer),
     expected: f.answer(r.expected),
     reason: f.scrub(r.reason),
+    timing_note: f.scrub(r.timing_note),
     repo: f.path(r.repo),
     differs: r.differs && differs(f, r.differs),
     metrics: {
@@ -490,7 +491,7 @@ function part(f: Faker, p: Part, year: number, day: number): Part {
   return {
     ...p, accepted: f.answer(p.accepted), best_ns: f.ns(p.best_ns), latest: p.latest && maskRun(f, p.latest),
     default_answer: f.answer(p.default_answer), preview: p.preview && maskPreview(f, p.preview),
-    best_by_solution: p.best_by_solution && Object.fromEntries(Object.entries(p.best_by_solution).map(([k, v]) => [k, f.ns(v)])),
+    best_by_solution: p.best_by_solution && Object.fromEntries(Object.entries(p.best_by_solution).map(([k, v]) => [k, { ...v, ns: f.ns(v.ns) }])),
     star: p.star && star(f, p.star, year, day),
   };
 }
@@ -506,7 +507,7 @@ export function maskEntry<T extends InputEntry>(f: Faker, e: T): T {
 function bench(f: Faker, b: BenchVersion, year: number, day: number): BenchVersion {
   return {
     ...b, median_ns: f.ns(b.median_ns), lo_ns: f.ns(b.lo_ns), hi_ns: f.ns(b.hi_ns), wall_median_ns: f.ns(b.wall_median_ns), at: f.moment(b.at, year, day),
-    reason: f.scrub(b.reason), differs: b.differs && differs(f, b.differs),
+    reason: f.scrub(b.reason), timing_note: f.scrub(b.timing_note), differs: b.differs && differs(f, b.differs),
   };
 }
 
