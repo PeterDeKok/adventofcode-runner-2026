@@ -71,10 +71,13 @@ type Sample struct {
 // the like, while "this example" or "the above example" refer back to one
 // already shown. A block that repeats, redraws (same shape) or excerpts
 // (only lines of) an earlier block is not a new example; a redraw has the
-// same line lengths, or each line of the earlier block with something added. Each example's
-// answer is the last <code><em> before the next example. Part 2 starts on
-// part 1's first example, so its answers pair with that until part 2
-// introduces an example of its own. When nothing in part 1 is introduced as
+// same line lengths, or each line of the earlier block with something added.
+// Nor is a diagram (isDiagram), whatever introduces it. Each example's
+// answer is the last <code><em> before the next example that no inline
+// example (below) owns; taking the first instead would change 38 of the
+// samples measured on real pages, as answers often follow worked steps.
+// Part 2 starts on part 1's first example, so its answers pair with that
+// until part 2 introduces an example of its own. When nothing in part 1 is introduced as
 // an example, the first block after a mention of "example" (else the first
 // block) is the example and the article's last <code><em> its answer.
 //
@@ -82,8 +85,10 @@ type Sample struct {
 // (TestRealSampleSuggestions in internal/inputs): 44 found, 8 suggestions
 // matching none; the single-example rule before it found 36 with 14.
 //
-// Each part's examples written inline (Inline) follow its block examples,
-// unless a block already gave a sample with the same input. On 2015 pages
+// Each part's examples written inline follow its block examples, unless a
+// block already gave a sample with the same input: first those a paragraph
+// introduces before a walkthrough (introSamples), then lists (Inline); an
+// emphasized answer either takes is not a block's. On 2015 pages
 // against 39 hand-confirmed samples (days 1-6) that finds 32, and 2 more
 // that are right but were not added by hand; the 7 missed are lists
 // combined by hand or answers the text only describes.
@@ -100,20 +105,31 @@ func (p Page) Samples() []Sample {
 		if part == 2 {
 			cur = first
 		}
+		// Answers an inline example owns are not a block's too.
+		inline, claimed := inlineSamples(part, a)
+		intro, introClaimed := introSamples(part, a, claimed)
+		claimed = append(claimed, introClaimed...)
 		var segs []Sample
 		flush := func() {
 			if cur != "" && answer != "" {
 				segs = append(segs, Sample{Part: part, Input: cur, Answer: answer})
 			}
 		}
-		for _, m := range cueRe.FindAllStringSubmatch(a, -1) {
+		for _, ix := range cueRe.FindAllStringSubmatchIndex(a, -1) {
+			m := submatches(a, ix)
 			switch {
 			case m[4] != "":
 				mention = strings.ToLower(m[4])
 			case m[1] == "" && !strings.HasPrefix(m[0], "<pre"):
-				answer = strings.TrimSpace(Text(m[2] + m[3]))
+				if !overlaps(claimed, ix[0], ix[1]) {
+					answer = strings.TrimSpace(Text(m[2] + m[3]))
+				}
 			default:
 				in := blockText(m[1])
+				if isDiagram(in) {
+					mention = "" // an illustration, never an example itself
+					continue
+				}
 				isNew := introducing[mention] && !derived(in, earlier)
 				mention = ""
 				earlier = append(earlier, in)
@@ -125,7 +141,7 @@ func (p Page) Samples() []Sample {
 			}
 		}
 		flush()
-		if part == 1 && !introduced {
+		if part == 1 && !introduced && len(intro) == 0 {
 			segs = nil
 			if in := sampleInput(a); in != "" {
 				segs = []Sample{{Part: 1, Input: in, Answer: lastEm(a)}}
@@ -135,7 +151,7 @@ func (p Page) Samples() []Sample {
 			first = segs[0].Input
 		}
 		out = append(out, segs...)
-		for _, s := range Inline(part, a) {
+		for _, s := range append(intro, inline...) {
 			if !hasSample(out, s) {
 				out = append(out, s)
 			}
@@ -187,12 +203,26 @@ var (
 //     (or the one after "the answer is");
 //   - `in` is <word> because…, in a list of only such items, when the part
 //     asks "How many … are <word>": 1 for <word>, 0 for the list's one other
-//     word (say bright and dim).
+//     word (say bright and dim);
+//   - [lead] `in` … <code><em>N</em></code>, when no rule above reads it and
+//     the list is one of new examples (the paragraph's last mention reads
+//     "for example", "a few more examples" and the like, and it does not end
+//     in an input of its own before a colon): the first code is the input,
+//     even when another follows ("`in` could be rearranged into `out`"), and
+//     the item's only emphasized code the answer.
 //
 // The lead is nothing, a short phrase starting a/an/the, or the condition.
 // Inputs get a final newline, like a block's.
 func Inline(part int, article string) []Sample {
+	out, _ := inlineSamples(part, article)
+	return out
+}
+
+// inlineSamples is Inline, with where in article each answer taken from a
+// code element is (its claimed ranges).
+func inlineSamples(part int, article string) ([]Sample, [][2]int) {
 	var out []Sample
+	var claimed [][2]int
 	asked := ""
 	if m := howManyRe.FindStringSubmatch(Text(article)); m != nil {
 		asked = strings.ToLower(m[1])
@@ -203,11 +233,23 @@ func Inline(part int, article string) []Sample {
 		if p < 0 || !strings.HasSuffix(before, "</p>") || !exampleRe.MatchString(Text(before[p:])) {
 			continue
 		}
+		// Items read by their emphasized answer only in a list of new
+		// examples ("a few more examples:"), not in a walkthrough of one
+		// ("in the above example:", "suppose a program of `abc`:").
+		intro := strings.TrimSpace(strings.TrimSuffix(before[p+len("<p>"):], "</p>"))
+		byEm := introduces(Text(intro)) && !introEndRe.MatchString(intro)
 		var verdicts []Sample
 		allVerdicts := true
-		for _, li := range liRe.FindAllStringSubmatch(article[ul[2]:ul[3]], -1) {
-			out = append(out, itemSamples(part, li[1])...)
-			if v, ok := verdict(li[1]); ok {
+		list := article[ul[2]:ul[3]]
+		for _, lix := range liRe.FindAllStringSubmatchIndex(list, -1) {
+			li := list[lix[2]:lix[3]]
+			s, ans := itemSamples(part, li, byEm)
+			if len(s) > 0 {
+				out = append(out, s...)
+				at := ul[2] + lix[2]
+				claimed = append(claimed, [2]int{at + ans[0], at + ans[1]})
+			}
+			if v, ok := verdict(li); ok {
 				verdicts = append(verdicts, Sample{Part: part, Input: v[0], Answer: v[1]})
 			} else {
 				allVerdicts = false
@@ -217,14 +259,44 @@ func Inline(part int, article string) []Sample {
 			out = append(out, verdictSamples(verdicts, asked)...)
 		}
 	}
-	return out
+	return out, claimed
 }
 
-// itemSamples reads one list item as "inputs, verb, answer" (see Inline).
-func itemSamples(part int, li string) []Sample {
+// itemSamples reads one list item as "inputs, verb, answer", else as an
+// input and an emphasized answer (see Inline), with where its answer is.
+func itemSamples(part int, li string, byEm bool) ([]Sample, [2]int) {
+	if out, at := verbItem(part, li); len(out) > 0 || !byEm {
+		return out, at
+	}
+	return emItem(part, li)
+}
+
+// emItem reads "[lead] `in` … <code><em>N</em></code>…": the item's first
+// code is the input (what follows it, such as what it is rearranged into,
+// is not) and its only emphasized code the answer.
+func emItem(part int, li string) ([]Sample, [2]int) {
+	c := codeRe.FindStringSubmatchIndex(li)
+	ems := emCodeRe.FindAllStringSubmatchIndex(li, -1)
+	if c == nil || len(ems) != 1 || ems[0][0] < c[1] {
+		return nil, [2]int{}
+	}
+	if lead := strings.TrimSpace(Text(li[:c[0]])); lead != "" && !nounLeadRe.MatchString(lead) {
+		return nil, [2]int{}
+	}
+	in := Text(li[c[2]:c[3]])
+	m := submatches(li, ems[0])
+	answer := strings.TrimSpace(Text(m[1] + m[2]))
+	if strings.TrimSpace(in) == "" || strings.Contains(in, "\n") || answer == "" {
+		return nil, [2]int{}
+	}
+	return []Sample{{Part: part, Input: in + "\n", Answer: answer}}, [2]int{ems[0][0], ems[0][1]}
+}
+
+// verbItem reads one list item as "inputs, verb, answer" (see Inline).
+func verbItem(part int, li string) ([]Sample, [2]int) {
 	codes := codeRe.FindAllStringSubmatchIndex(li, -1)
 	if len(codes) < 2 {
-		return nil
+		return nil, [2]int{}
 	}
 	// texts[i] is the text before codes[i]; texts[len] the text after the last.
 	texts := make([]string, len(codes)+1)
@@ -237,49 +309,49 @@ func itemSamples(part int, li string) []Sample {
 	lead := texts[0]
 	cond := ifLeadRe.MatchString(lead)
 	if lead != "" && !cond && !nounLeadRe.MatchString(lead) {
-		return nil
+		return nil, [2]int{}
 	}
 	n := 1 // inputs: the first code and those joined to it by "and", "or", ","
 	for !cond && n < len(codes) && connectRe.MatchString(texts[n]) {
 		n++
 	}
 	if n == len(codes) {
-		return nil
+		return nil, [2]int{}
 	}
 	after := texts[n]
 	if cond {
 		if !strings.HasPrefix(after, ",") {
-			return nil
+			return nil, [2]int{}
 		}
 	} else if !cueVerbRe.MatchString(after) {
-		return nil
+		return nil, [2]int{}
 	}
-	answer, ints := "", 0
+	answer, ints, at := "", 0, [2]int{}
 	for i := n; i < len(codes); i++ {
 		v := strings.TrimSpace(Text(li[codes[i][2]:codes[i][3]]))
 		if !intRe.MatchString(v) {
 			continue
 		}
 		if totalRe.MatchString(texts[i]) {
-			answer, ints = v, 1
+			answer, ints, at = v, 1, [2]int{codes[i][0], codes[i][1]}
 			break
 		}
 		if ints++; ints == 1 {
-			answer = v
+			answer, at = v, [2]int{codes[i][0], codes[i][1]}
 		}
 	}
 	if ints != 1 {
-		return nil
+		return nil, [2]int{}
 	}
 	var out []Sample
 	for i := 0; i < n; i++ {
 		in := Text(li[codes[i][2]:codes[i][3]])
 		if strings.TrimSpace(in) == "" || strings.Contains(in, "\n") {
-			return nil
+			return nil, [2]int{}
 		}
 		out = append(out, Sample{Part: part, Input: in + "\n", Answer: answer})
 	}
-	return out
+	return out, at
 }
 
 // verdict reads "`in` is <word> because…" as (input, word).
@@ -320,6 +392,119 @@ func verdictSamples(vs []Sample, asked string) []Sample {
 		out = append(out, Sample{Part: v.Part, Input: v.Input, Answer: a})
 	}
 	return out
+}
+
+var (
+	paraRe     = regexp.MustCompile(`(?s)<p>(.*?)</p>`)
+	introEndRe = regexp.MustCompile(`<code>([^<]*)</code>:$`)
+	mentionRe  = regexp.MustCompile(`(?i)(\w+)\W+example`)
+	// A marker line in a diagram: a pointer (^, |, an arrow) and prose.
+	markerRe = regexp.MustCompile(`^\s*(\^|\||↑|←|→|<-+|-+>)+\s+.*[A-Za-z]{2,}`)
+)
+
+// introSamples finds examples a paragraph introduces with their input
+// written inline at its end, before a colon, followed by a walkthrough
+// rather than the input itself: a list, or a block that is a diagram
+// (invented: "For example, suppose the lamp had a program of `+-+`:"). The
+// answer is the first emphasized answer after that paragraph, before the
+// next mention of "example", that no other example owns (claimed); it
+// returns where the answers it took are.
+func introSamples(part int, article string, claimed [][2]int) ([]Sample, [][2]int) {
+	var out []Sample
+	var took [][2]int
+	for _, p := range paraRe.FindAllStringSubmatchIndex(article, -1) {
+		inner := strings.TrimSpace(article[p[2]:p[3]])
+		m := introEndRe.FindStringSubmatch(inner)
+		if m == nil || !introduces(Text(inner)) {
+			continue // "in this example, … `abc`:" walks through one shown before
+		}
+		in := Text(m[1])
+		if strings.TrimSpace(in) == "" || strings.Contains(in, "\n") {
+			continue
+		}
+		rest := article[p[1]:]
+		next := strings.TrimLeft(rest, " \t\r\n")
+		switch {
+		case strings.HasPrefix(next, "<ul>"):
+		case strings.HasPrefix(next, "<pre><code>"):
+			if b := preRe.FindStringSubmatch(next); b == nil || !isDiagram(blockText(b[1])) {
+				continue // the block is the example, as usual
+			}
+		default:
+			continue
+		}
+		if loc := mentionRe.FindStringIndex(rest); loc != nil {
+			rest = rest[:loc[0]]
+		}
+		for _, e := range emCodeRe.FindAllStringSubmatchIndex(rest, -1) {
+			from, to := p[1]+e[0], p[1]+e[1]
+			if overlaps(claimed, from, to) || overlaps(took, from, to) {
+				continue
+			}
+			em := submatches(rest, e)
+			if answer := strings.TrimSpace(Text(em[1] + em[2])); answer != "" {
+				out = append(out, Sample{Part: part, Input: in + "\n", Answer: answer})
+				took = append(took, [2]int{from, to})
+				break
+			}
+		}
+	}
+	return out, took
+}
+
+// introduces reports whether text's last mention of "example" introduces
+// new ones: "for example", "a few more examples", not "the above example".
+func introduces(text string) bool {
+	ms := mentionRe.FindAllStringSubmatch(text, -1)
+	if len(ms) == 0 {
+		return false
+	}
+	w := strings.ToLower(ms[len(ms)-1][1])
+	return introducing[w] || w == "more"
+}
+
+// isDiagram reports whether a block is an illustration rather than an
+// input: mostly one line repeated, with marker lines (a ^, | or arrow
+// pointing somewhere, and prose) between the copies.
+func isDiagram(in string) bool {
+	count := map[string]int{}
+	lines, markers, top := 0, 0, 0
+	for _, l := range strings.Split(in, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		lines++
+		if markerRe.MatchString(l) {
+			markers++
+			continue
+		}
+		if count[l]++; count[l] > top {
+			top = count[l]
+		}
+	}
+	return markers >= 2 && top >= 2 && (top+markers)*5 >= lines*4
+}
+
+// submatches turns a FindAllStringSubmatchIndex match into its strings
+// ("" for a group that did not take part).
+func submatches(s string, ix []int) []string {
+	out := make([]string, len(ix)/2)
+	for i := range out {
+		if ix[2*i] >= 0 {
+			out[i] = s[ix[2*i]:ix[2*i+1]]
+		}
+	}
+	return out
+}
+
+// overlaps reports whether [from, to) overlaps any of ranges.
+func overlaps(ranges [][2]int, from, to int) bool {
+	for _, r := range ranges {
+		if from < r[1] && r[0] < to {
+			return true
+		}
+	}
+	return false
 }
 
 // cueRe finds, in page order: a block, an emphasized answer, or a mention of
@@ -414,9 +599,18 @@ func sampleInput(article string) string {
 	if len(blocks) == 0 {
 		return ""
 	}
-	pick := blocks[0]
+	var kept [][]int
+	for _, b := range blocks {
+		if !isDiagram(blockText(article[b[2]:b[3]])) {
+			kept = append(kept, b)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	pick := kept[0]
 	if loc := exampleRe.FindStringIndex(article); loc != nil {
-		for _, b := range blocks {
+		for _, b := range kept {
 			if b[0] > loc[0] {
 				pick = b
 				break
