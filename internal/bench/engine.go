@@ -21,6 +21,8 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
@@ -83,6 +85,8 @@ type Engine struct {
 	OnProgress func(Progress)
 
 	job string // the job Do runs (for OnProgress)
+	// hs prepares the timing harness's builds for the job Do runs.
+	hs *harness.Session
 }
 
 // ErrDeferred means a scheduled job waits: the benchmark gate failed.
@@ -134,14 +138,19 @@ type entry struct {
 	expected inputs.Answers
 	key      string
 	plan     contract.Plan
-	exeVer   string
-	recipe   string // hash of the executor recipe the image was built from
-	commit   string // of the code that runs
+	// harness: the plan builds and runs the timing harness (aoc.toml
+	// timing = "harness"); timingNote says why not when it was asked for.
+	harness    bool
+	timingNote string
+	exeVer     string
+	recipe     string // hash of the executor recipe the image was built from
+	commit     string // of the code that runs
 
 	verdict    string
 	unverified bool // no proven answer: measured, judged unverified
 	reason     string
 	walls      []int64
+	solves     []int64 // the harness's solve times of the measured runs
 	peak       int64
 	live       bool // still being measured
 	// answers is what each run printed, every round (the qualifying run
@@ -158,12 +167,63 @@ type unit struct {
 	plan     contract.Plan
 	entries  []*entry
 	buildErr string
+	// harness: the build makes the timing harness (aux its files) and
+	// runs get a report channel.
+	harness bool
+	aux     map[string][]byte
+}
+
+// withHarness is a plan with the timing harness when the contract asks for
+// it and the solution can have it (package harness).
+func (e *Engine) withHarness(c *contract.Contract, plan contract.Plan, day, part int, sol string) harness.Applied {
+	var w harness.Where
+	if ws, ok := e.Machine.(executor.Workspace); ok {
+		w.Guest = ws.WorkDir()
+	}
+	if e.hs == nil {
+		e.hs = &harness.Session{}
+	}
+	return e.hs.Apply(c, plan, day, part, sol, contract.ModeSpeed, e.Machine.GuestInput(), w)
+}
+
+// timing is how the entry was timed: harness when every measured run
+// reported a solve time, else process.
+func (en *entry) timing() string {
+	if en.harness && len(en.solves) > 0 && len(en.solves) == len(en.walls) {
+		return runs.TimingHarness
+	}
+	return runs.TimingProcess
+}
+
+// headline is the entry's measured times as shown: the solve times when
+// the harness measured every run, else the process times.
+func (en *entry) headline() []int64 {
+	if en.timing() == runs.TimingHarness {
+		return en.solves
+	}
+	return en.walls
+}
+
+// recordedTiming is the timing a result records: harness, process when
+// the harness was asked for but not used (with timingNote), else "".
+func (en *entry) recordedTiming() (string, string) {
+	switch {
+	case en.timing() == runs.TimingHarness:
+		return runs.TimingHarness, ""
+	case en.harness && en.timingNote == "" && len(en.walls) > 0:
+		return runs.TimingProcess, "timing harness: no solve time reported (an older VM guest agent? make vm installs the current one)"
+	case en.harness || en.timingNote != "":
+		return runs.TimingProcess, en.timingNote
+	}
+	return "", ""
 }
 
 // Do runs one job. A scheduled job whose gate fails returns ErrDeferred.
 func (e *Engine) Do(ctx context.Context, j Job) (Summary, error) {
 	e.defaults()
 	e.job = j.ID
+	e.hs = &harness.Session{}
+	defer e.hs.Close()
 	if j.Mine != nil {
 		return e.doMine(ctx, j)
 	}
@@ -296,6 +356,15 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				if perr == nil {
 					plan, perr = c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
 				}
+				var hp harness.Applied
+				if perr == nil {
+					hp = e.withHarness(c, plan, day, part, sol)
+					plan = hp.Plan
+				}
+				timing := runs.TimingProcess
+				if hp.Active {
+					timing = runs.TimingHarness
+				}
 				exeVer := ""
 				if perr == nil {
 					exeVer = e.Machine.Version(plan.Executor)
@@ -304,7 +373,8 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 				for _, in := range ins {
 					sum.Entries++
 					en := &entry{member: m, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan, exeVer: exeVer, recipe: recipe,
-						commit: commit, key: Key(commit, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
+						commit: commit, key: Key(commit, exeVer, in.ID, part, e.Profile, runs.Measurement(timing), sol),
+						harness: hp.Active, timingNote: hp.Note}
 					if !j.Force && done[en.key] {
 						sum.Cached++
 						continue
@@ -328,7 +398,7 @@ func (e *Engine) plan(ctx context.Context, j Job, f team.File, sum *Summary) ([]
 					}
 					u := byBuild[bk]
 					if u == nil {
-						u = &unit{member: m, dir: co, plan: plan}
+						u = &unit{member: m, dir: co, plan: plan, harness: hp.Active, aux: hp.Aux}
 						byBuild[bk] = u
 						units = append(units, u)
 					}
@@ -423,9 +493,16 @@ func (e *Engine) build(ctx context.Context, units []*unit) error {
 		done++
 		e.logf("build %s day %d: %s\n", u.member.Handle, u.entries[0].day, u.plan.Build)
 		res := e.Machine.Build(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, Command: u.plan.Build,
-			Timeout: e.BuildTimeout, Phase: "build", BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed})
+			Timeout: e.BuildTimeout, Phase: "build", BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed, Aux: u.aux})
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if u.harness && res.Err == nil && strings.Contains(string(res.Stderr), harness.BuildFailed) {
+			// The solution's own binary runs: timed as a process.
+			u.harness = false
+			for _, en := range u.entries {
+				en.harness, en.timingNote = false, "timing harness: it did not build; timed as a process"
+			}
 		}
 		if res.Err != nil {
 			reason := "build failed"
@@ -507,7 +584,7 @@ func (e *Engine) roundProgress(round int, all []*entry) Progress {
 		}
 	}
 	if len(measured) == 1 {
-		p.SoFarNS = team.Median(measured[0].walls)
+		p.SoFarNS = team.Median(measured[0].headline())
 	}
 	return p
 }
@@ -538,7 +615,11 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 			en.verdict, en.reason, en.live = runs.Failed, "no run command for this day", false
 			continue
 		}
-		res, err := s.Run(ctx, vm.RunOptions{Command: plan.Run, Input: en.input.InputPath(), Timeout: limit, Fresh: true})
+		token := ""
+		if u.harness {
+			token = report.NewToken()
+		}
+		res, err := s.Run(ctx, vm.RunOptions{Command: plan.Run, Input: en.input.InputPath(), Timeout: limit, Fresh: true, Report: token})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -562,6 +643,9 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 				w = res.Wall
 			}
 			en.walls = append(en.walls, int64(w))
+			if res.HasSolve {
+				en.solves = append(en.solves, int64(res.Solve))
+			}
 			en.peak = max(en.peak, res.PeakRSS)
 		}
 	}
@@ -679,10 +763,14 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 		replaced := map[string]bool{}
 		for _, en := range ens {
 			replaced[fmt.Sprintf("%d/%s", en.part, en.input.ID)] = true
-			bd.Results = append(bd.Results, team.BenchResult{
+			r := team.BenchResult{
 				Part: en.part, Input: en.input.ID, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
-				Key: en.key, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Measurement: runs.MeasurementVersion, Warmups: e.Warmups,
-			})
+				Key: en.key, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups,
+			}
+			if en.timing() == runs.TimingHarness {
+				r.SolveNS, r.Timing = en.solves, runs.TimingHarness
+			}
+			bd.Results = append(bd.Results, r)
 		}
 		// Keep earlier results of the same commit that this job did not
 		// re-run (other parts or inputs); results of older commits go.

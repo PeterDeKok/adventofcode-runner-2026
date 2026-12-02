@@ -10,3 +10,6 @@ executor = "go"
 build    = 'go build -tags "{tags}" -o bin/{bin} ./{dir}'
 run      = "bin/{bin} {part} {input}"
 test     = 'go test -tags "{tags}" ./{dir}'
+# Time only the solve call, not process start-up: aoc builds each day with a
+# main of its own around solve(part, input) (speed runs and benchmarks).
+# timing = "harness"

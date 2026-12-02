@@ -216,3 +216,67 @@ func startEcho(t *testing.T) string {
 	}()
 	return ln.Addr().String()
 }
+
+// assetsWithThisAgent is a copy of the VM assets that shares their kernel
+// and images but boots the guest agent built from this source: the
+// assets' own agent may predate what is being tested (the timing
+// harness's report channel). Nothing in the shared assets changes.
+func assetsWithThisAgent(t *testing.T, shared string) string {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := os.ReadFile(filepath.Join(shared, "vm.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "vm.json"), b, 0o644)
+	for _, n := range []string{"kernel", "images", "cache-template.ext4"} {
+		if err := os.Symlink(filepath.Join(shared, n), filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(t.TempDir(), "aoc-agent")
+	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", bin, "../../cmd/aoc-agent")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build the guest agent: %v\n%s", err, out)
+	}
+	agent, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.InstallAgent(dir, agent); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The timing harness in VMs (fresh run VMs and the dev VM): built in the
+// build VM's copy of the repo, run with the report channel, answer right
+// and the solve time far below the process time.
+func TestHarnessTimingInVMs(t *testing.T) {
+	ex := vmExecutor(t)
+	ex.Assets = assetsWithThisAgent(t, ex.Assets)
+	dev := &vm.Dev{Assets: ex.Assets, CPUs: 2, MemoryMB: 2048, Caches: t.TempDir(), ProxyPipe: ex.ProxyPipe}
+	defer dev.Close()
+	for _, x := range []executor.Executor{ex, dev} {
+		t.Run(x.Name(), func(t *testing.T) {
+			f := newFixture(t)
+			f.r.Exec = x
+			if err := f.store.Confirm(f.sample, 1, "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			repo := harnessRepo(t, "harness", true)
+			out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 2, RepoDir: repo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkHarnessRun(t, f, out, 2)
+			m := out.Main[0]
+			t.Logf("%s: solve %v, wall %v", x.Name(), time.Duration(*m.Metrics.SolveNS), time.Duration(*m.Metrics.WallNS))
+			// Nothing of the harness was written into the repo.
+			if ents, _ := os.ReadDir(filepath.Join(repo, fmt.Sprintf("d%02d", day))); len(ents) != 1 {
+				t.Fatalf("the day directory has %d entries", len(ents))
+			}
+		})
+	}
+}

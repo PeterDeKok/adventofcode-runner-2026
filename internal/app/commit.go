@@ -174,7 +174,11 @@ func (a *App) dayFacts(rs *repoState, year, day int, solution string) commit.Day
 		accepted := a.accepted(subs, year, day, p)
 		pf.Accepted = accepted != ""
 		pf.Runtime = runtimeOf(recs, benches, a.Inputs, year, day, p, solution, hash)
-		if before, l, ok := commit.LastRuntime(hist, day, p, solution); ok {
+		timing := ""
+		if pf.Runtime != nil {
+			timing = pf.Runtime.Timing
+		}
+		if before, l, ok := commit.LastRuntime(hist, day, p, solution, timing); ok {
 			pf.Before, pf.BeforeCommit = &before, l.Hash
 		}
 		if l, ok := commit.Committed(hist, day, p); ok {
@@ -231,7 +235,9 @@ func (a *App) accepted(subs []submissions.Record, year, day, part int) string {
 
 // runtimeOf is a part's runtime of exactly the code hash: the newest
 // benchmark of it on your input (not wrong, failed or timed out), else its
-// fastest correct speed run on your input. nil: neither exists.
+// fastest correct speed run on your input. nil: neither exists. Solve
+// times (the timing harness) are taken where there are any: a run with
+// one beats every run without.
 func runtimeOf(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, year, day, part int, solution, hash string) *commit.Runtime {
 	if hash == "" {
 		return nil
@@ -242,7 +248,11 @@ func runtimeOf(recs []runs.Record, benches []bench.LocalResult, st inputs.Store,
 			(b.Verdict != runs.Correct && b.Verdict != runs.Unverified) {
 			continue
 		}
-		rt := &commit.Runtime{NS: team.Median(b.WallNS), Method: commit.MethodBenchmark, Samples: len(b.WallNS), Gate: commit.GateNon, PeakRSS: b.PeakRSS}
+		ns, timing := b.Headline()
+		rt := &commit.Runtime{NS: team.Median(ns), Method: commit.MethodBenchmark, Samples: len(ns), Gate: commit.GateNon, PeakRSS: b.PeakRSS}
+		if timing == runs.TimingHarness {
+			rt.Timing = commit.TimingHarness
+		}
 		if b.Bench == commit.GateCanonical {
 			rt.Gate = commit.GateCanonical
 		}
@@ -265,8 +275,19 @@ func runtimeOf(recs []runs.Record, benches []bench.LocalResult, st inputs.Store,
 		if runs.Rejudge(r, ans).Verdict != runs.Correct {
 			continue
 		}
-		if best == nil || *r.Metrics.WallNS < best.NS {
-			best = &commit.Runtime{NS: *r.Metrics.WallNS, Method: commit.MethodFastest, Executor: r.Mode, Run: i + 1}
+		ns, timing, _ := r.Metrics.Headline()
+		bestTiming := ""
+		if best != nil {
+			bestTiming = runs.TimingProcess
+			if best.Timing == commit.TimingHarness {
+				bestTiming = runs.TimingHarness
+			}
+		}
+		if best == nil || runs.Faster(ns, timing, best.NS, bestTiming) {
+			best = &commit.Runtime{NS: ns, Method: commit.MethodFastest, Executor: r.Mode, Run: i + 1}
+			if timing == runs.TimingHarness {
+				best.Timing = commit.TimingHarness
+			}
 			if r.Metrics.PeakRSS != nil {
 				best.PeakRSS = *r.Metrics.PeakRSS
 			}

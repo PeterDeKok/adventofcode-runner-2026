@@ -19,7 +19,8 @@ export function resultText(r: WatchResult): string {
   const i = r.input;
   if (r.blocked) parts.push("input not run");
   else if (i) {
-    const time = i.wall_ns !== undefined ? ` (${duration(i.wall_ns)})` : "";
+    const ns = i.solve_ns ?? i.wall_ns;
+    const time = ns !== undefined ? ` (${duration(ns)}${i.solve_ns !== undefined ? " solve" : ""})` : "";
     if (i.verdict === "failed" || i.verdict === "timed_out") parts.push(`✗ input: ${i.reason ?? i.verdict}`);
     else parts.push(`${mark(i.verdict)} input ${i.answer ?? "–"}${i.verdict === "wrong" ? " (wrong)" : ""}${time}`);
   }

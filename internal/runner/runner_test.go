@@ -432,3 +432,145 @@ run = "head -c 3145728 /dev/zero | tr '\\\\0' x >&2; i=0; while [ $i -lt 1002 ];
 		t.Fatalf("not in the log: %+v", last)
 	}
 }
+
+// harnessRepo writes an invented Go solutions repo for the fake puzzle,
+// shaped like the scaffolded template (solve plus a main around it), with
+// aoc.toml's timing set to timing ("" leaves it out). Without solve, main
+// does the work itself.
+func harnessRepo(t *testing.T, timing string, withSolve bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	toml := "schema = 1\nexecutor = \"go\"\nbuild = 'go build -tags \"{tags}\" -o bin/{bin} ./{dir}'\nrun = \"bin/{bin} {part} {input}\"\n"
+	if timing != "" {
+		toml += "timing = \"" + timing + "\"\n"
+	}
+	src := `package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func solve(part int, input string) (int, error) {
+	sum := 0
+	for _, f := range strings.Fields(input) {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+	if part == 2 {
+		sum *= DAY
+	}
+	return sum, nil
+}
+
+func main() {
+	part, _ := strconv.Atoi(os.Args[1])
+	input, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	start := time.Now()
+	answer, err := solve(part, string(input))
+	fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "part %d: %v\n", part, err)
+		os.Exit(3)
+	}
+	fmt.Println(answer)
+}
+`
+	src = strings.Replace(src, "DAY", fmt.Sprint(day), 1)
+	if !withSolve {
+		src = strings.Replace(src, "func solve(part int, input string) (int, error) {", "func compute(part int, input string) (int, error) {", 1)
+		src = strings.Replace(src, ":= solve(", ":= compute(", 1)
+	}
+	for name, s := range map[string]string{"aoc.toml": toml, "go.mod": "module example.com/invented\n\ngo 1.27\n", fmt.Sprintf("d%02d/main.go", day): src} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// checkHarnessRun: the personal run of a harness repo has the right answer,
+// a solve time far below its process time, and says how it was timed;
+// its samples (debug mode) are timed as a process, as before.
+func checkHarnessRun(t *testing.T, f *fixture, out Outcome, part int) {
+	t.Helper()
+	if len(out.Main) != 1 {
+		t.Fatalf("part %d: no personal run: %+v", part, out)
+	}
+	m := out.Main[0]
+	if want := f.puzzle.Answer(f.content, part); m.Answer != want {
+		t.Fatalf("part %d: answer %q, want %q (%s %s)", part, m.Answer, want, m.Verdict, m.Reason)
+	}
+	if m.Timing != runs.TimingHarness || m.TimingNote != "" || m.Metrics.SolveNS == nil || m.Metrics.WallNS == nil ||
+		m.MeasurementVersion != runs.MeasurementHarness {
+		t.Fatalf("part %d: timing %q %q solve %v measurement %d", part, m.Timing, m.TimingNote, deref(m.Metrics.SolveNS), m.MeasurementVersion)
+	}
+	// A sum of 20 numbers against a process start: far below.
+	if solve, wall := *m.Metrics.SolveNS, *m.Metrics.WallNS; solve <= 0 || solve*20 > wall {
+		t.Fatalf("part %d: solve %v not far below wall %v", part, time.Duration(solve), time.Duration(wall))
+	}
+	if ns, how, _ := m.Metrics.Headline(); ns != *m.Metrics.SolveNS || how != runs.TimingHarness {
+		t.Fatalf("headline %d %s", ns, how)
+	}
+	for _, s := range out.Samples {
+		if s.Variant != "debug" || s.Timing != "" || s.Metrics.SolveNS != nil || s.Verdict != runs.Correct {
+			t.Fatalf("sample: %+v", s)
+		}
+	}
+}
+
+func TestHarnessTimingNative(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not installed")
+	}
+	f := newFixture(t)
+	if err := f.store.Confirm(f.sample, 1, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dir := harnessRepo(t, "harness", true)
+	for part := 1; part <= 2; part++ {
+		out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: part, RepoDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkHarnessRun(t, f, out, part)
+	}
+
+	// Process timing (no timing key) is as before: no solve time, no label.
+	out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: harnessRepo(t, "", true)})
+	if err != nil || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if m := out.Main[0]; m.Timing != "" || m.TimingNote != "" || m.Metrics.SolveNS != nil || m.Metrics.SelfNS == nil ||
+		m.MeasurementVersion != runs.MeasurementVersion || m.Answer != f.puzzle.Answer(f.content, 1) {
+		t.Fatalf("process run: %+v", m)
+	}
+
+	// Harness asked for, but no solve: process timing, labelled.
+	out, err = f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: harnessRepo(t, "harness", false)})
+	if err != nil || len(out.Main) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if m := out.Main[0]; m.Timing != runs.TimingProcess || !strings.Contains(m.TimingNote, "no func solve") || m.Metrics.SolveNS != nil ||
+		m.Answer != f.puzzle.Answer(f.content, 1) || m.MeasurementVersion != runs.MeasurementVersion {
+		t.Fatalf("no-solve run: %+v", m)
+	}
+
+	// An unknown timing is refused when the contract loads.
+	bad := harnessRepo(t, "stopwatch", true)
+	if _, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: bad}); err == nil || !strings.Contains(err.Error(), `timing "stopwatch"`) {
+		t.Fatalf("bad timing: %v", err)
+	}
+}

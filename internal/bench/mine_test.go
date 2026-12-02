@@ -282,3 +282,84 @@ func TestHistoryCodeHash(t *testing.T) {
 		t.Fatalf("code hashes: %v", got)
 	}
 }
+
+// A benchmark of a repo with timing = "harness": every measured run has a
+// solve time next to its wall time, the result says so, and the history
+// shows the solve times; another measurement version, so the key differs
+// from a process-timed benchmark of the same code.
+func TestMineBenchmarkHarness(t *testing.T) {
+	r := newRig(t)
+	r.e.LocalRoot = t.TempDir()
+	repo := t.TempDir()
+	files := map[string]string{
+		"aoc.toml": "schema = 1\nexecutor = \"go\"\ntiming = \"harness\"\nbuild = 'go build -tags \"{tags}\" -o bin/{bin} ./{dir}'\nrun = \"bin/{bin} {part} {input}\"\n",
+		"go.mod":   "module example.com/invented\n\ngo 1.27\n",
+		"d01/main.go": `package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+func solve(part int, input string) (int, error) {
+	sum := 0
+	for _, f := range strings.Fields(input) {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+	return sum, nil // day 1: part 2 multiplies by 1
+}
+
+func main() {
+	part, _ := strconv.Atoi(os.Args[1])
+	b, _ := os.ReadFile(os.Args[2])
+	answer, err := solve(part, string(b))
+	if err != nil {
+		os.Exit(3)
+	}
+	fmt.Println(answer)
+}
+`,
+	}
+	for n, s := range files {
+		p := filepath.Join(repo, filepath.FromSlash(n))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(s), 0o644)
+	}
+	sum, err := r.e.Do(context.Background(), Job{ID: "h", Trigger: TriggerManual, Year: 2026, Days: []int{1}, Mine: &Mine{Repo: repo, NoTeam: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := ReadLocal(r.e.LocalRoot, 2026, 1)
+	if err != nil || len(rs) == 0 || sum.Ran != len(rs) {
+		t.Fatalf("%+v: %d results %v", sum, len(rs), err)
+	}
+	for _, x := range rs {
+		if x.Verdict != runs.Correct || x.Timing != runs.TimingHarness || x.Measurement != runs.MeasurementHarness ||
+			len(x.SolveNS) == 0 || len(x.SolveNS) != len(x.WallNS) {
+			t.Fatalf("result: %+v", x)
+		}
+		for i := range x.SolveNS {
+			if x.SolveNS[i] <= 0 || x.SolveNS[i] >= x.WallNS[i] {
+				t.Fatalf("solve %v, wall %v", x.SolveNS, x.WallNS)
+			}
+		}
+		if ns, timing := x.Headline(); timing != runs.TimingHarness || &ns[0] != &x.SolveNS[0] {
+			t.Fatalf("headline %v %s", ns, timing)
+		}
+	}
+	for _, v := range History(rs, 5) {
+		if v.Timing != runs.TimingHarness || v.MedianNS <= 0 || v.MedianNS >= v.WallMedianNS {
+			t.Fatalf("history: %+v", v)
+		}
+	}
+	// The process-timed key of the same code is another key.
+	if k := rs[0].Key; k == Key("tree:"+rs[0].Tree, rs[0].ExecutorVersion, rs[0].Input, rs[0].Part, r.e.Profile, runs.MeasurementVersion, "") {
+		t.Fatal("harness and process benchmarks share a key")
+	}
+}

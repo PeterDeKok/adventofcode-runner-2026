@@ -44,12 +44,17 @@ type BenchResult struct {
 	Reason  string  `json:"reason,omitempty" doc:"why it is not correct, from a fixed vocabulary (never solution output or answers)"`
 	WallNS  []int64 `json:"wall_ns,omitempty" doc:"raw wall-time samples of the measured runs, nanoseconds (process start to exit, measured in the VM)"`
 	PeakRSS int64   `json:"peak_rss,omitempty" doc:"peak memory over the measured runs, bytes"`
+	// SolveNS and Timing: the member's code is timed by aoc's harness too
+	// (their aoc.toml timing = "harness"). The team view ranks by WallNS
+	// all the same, so members are compared on one measure.
+	SolveNS []int64 `json:"solve_ns,omitempty" doc:"the timing harness's solve times of the measured runs (absent: process timing); the team's comparisons use wall_ns"`
+	Timing  string  `json:"timing,omitempty" doc:"harness when solve_ns is present"`
 
 	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version (and the solution, unless main); a job skips entries whose key has a result"`
 	ExecutorVersion string `json:"executor_version,omitempty" doc:"VM kernel and image identity"`
 	Recipe          string `json:"recipe,omitempty" doc:"hash of the executor recipe the image was built from: the same on every machine, unlike the image"`
 	VMProfile       string `json:"vm_profile,omitempty" doc:"VM size, e.g. cpus=2,mem=2048"`
-	Measurement     int    `json:"measurement,omitempty" doc:"measurement version"`
+	Measurement     int    `json:"measurement,omitempty" doc:"measurement version: 1 process timing, 2 the timing harness (solve_ns)"`
 	Warmups         int    `json:"warmups,omitempty" doc:"discarded warmup runs before the measured ones"`
 }
 

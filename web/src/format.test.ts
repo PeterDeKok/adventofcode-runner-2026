@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, countdown, duration, elapsed, quote, unlockText, zoneAbbr, printedLine } from "./format";
+import { bytes, countdown, duration, elapsed, quote, runtime, unlockText, zoneAbbr, printedLine } from "./format";
 import { flushPending, handleKey } from "./keys";
 
 describe("format", () => {
@@ -9,6 +9,12 @@ describe("format", () => {
     expect(duration(96_000_000)).toBe("96 ms");
     expect(duration(1_420_000_000)).toBe("1.42 s");
     expect(duration(500_000)).toBe("500 µs");
+    // Solve times are small: ns, then µs with a decimal.
+    expect(duration(850)).toBe("850 ns");
+    expect(duration(1_650)).toBe("1.6 µs");
+    expect(duration(12_400)).toBe("12 µs");
+    expect(runtime({ wall_ns: 2_000_000, solve_ns: 1_500 })).toEqual({ ns: 1_500, solve: true });
+    expect(runtime({ wall_ns: 2_000_000 })).toEqual({ ns: 2_000_000, solve: false });
   });
   it("countdowns", () => {
     expect(countdown(5 * 3600e3 + 42 * 60e3 + 17e3)).toBe("05:42:17");

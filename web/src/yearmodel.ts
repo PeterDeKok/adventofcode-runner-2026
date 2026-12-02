@@ -35,7 +35,7 @@ export function tileTime(t: DayTile): TileSub {
   const what = solved.map((p, i) => {
     const pt = times[i];
     if (!pt) return `p${p} no timed run`;
-    return `p${p} ${duration(pt.ns)} (${pt.source ?? "run"}${pt.nondeterministic ? ", unreliable" : ""})`;
+    return `p${p} ${duration(pt.ns)} (${pt.source ?? "run"}${pt.timing === "harness" ? ", solve call" : ""}${pt.nondeterministic ? ", unreliable" : ""})`;
   });
   if (t.stars === 1) what.push("part 2 not solved");
   const timed = times.filter((x): x is PartTime => !!x);

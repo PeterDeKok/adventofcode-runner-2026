@@ -189,6 +189,44 @@ func TestCommitRuntimeAndTrailers(t *testing.T) {
 	}
 }
 
+// Harness-timed runs and benchmarks (aoc.toml timing = "harness") give the
+// Runtime their solve time, and say so in Runtime-Method; a solve time
+// beats any process time as the fastest run, and is never the
+// Runtime-Before of a process time.
+func TestCommitRuntimeSolveTime(t *testing.T) {
+	c := newCommitEnv(t)
+	c.run(1_000_000, "speed", c.hash, testAnswer) // process-timed, and faster as a process
+	c.a.Runs.Append(runs.Record{Year: 2026, Day: 3, Part: 1, Input: c.input.ID, InputKind: inputs.KindInput, Personal: true,
+		Answer: testAnswer, Verdict: runs.Correct, Code: c.hash, Variant: "speed", Mode: "vm-dev", Timing: runs.TimingHarness,
+		Metrics: runs.Metrics{WallNS: runs.I64(1_200_000), SolveNS: runs.I64(1_500)}})
+	s := c.plan(t, commit.Request{Day: 3}).Commits[0]
+	if trailer(s, "Runtime") != "1.5µs" || trailer(s, "Runtime-Method") != commit.MethodFastestSolve {
+		t.Fatalf("fastest: %+v", s.Trailers)
+	}
+
+	b := bench.LocalResult{Schema: bench.LocalSchema, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true, Code: c.hash, Verdict: runs.Correct,
+		Bench: "canonical", WallNS: []int64{1_300_000, 1_320_412, 1_400_000}, SolveNS: []int64{1_700, 1_600, 1_650}, Timing: runs.TimingHarness,
+		Measurement: runs.MeasurementHarness, Answers: []string{testAnswer}}
+	store.AppendJSON(filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl"), b)
+	s = c.plan(t, commit.Request{Day: 3}).Commits[0]
+	if trailer(s, "Runtime") != "1.65µs" || trailer(s, "Runtime-Method") != commit.MethodBenchmarkSolve || trailer(s, "Runtime-Samples") != "3" {
+		t.Fatalf("benchmarked: %+v", s.Trailers)
+	}
+	d, _ := c.a.PlanCommit(context.Background(), 2026, commit.Request{Day: 3})
+	if _, err := c.a.MakeCommits(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	// New code timed as a process only: no Runtime-Before (the last one
+	// is a solve time), so no perf.
+	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // other\n"), 0o644)
+	c.hash = repofiles.DayHash(c.repo, 3)
+	c.run(400_000, "speed", c.hash, testAnswer)
+	p := c.plan(t, commit.Request{Day: 3, Part: 1, Note: "rewritten"})
+	if p.Type == commit.TypePerf || (len(p.Commits) > 0 && trailer(p.Commits[0], "Runtime-Before") != "") {
+		t.Fatalf("process vs solve: %+v", p)
+	}
+}
+
 func warningCodes(p commit.Plan) string {
 	var s []string
 	for _, w := range p.Warnings {

@@ -22,6 +22,7 @@ type partTime struct {
 	Part      int    `json:"part"`
 	NS        int64  `json:"ns"`
 	Source    string `json:"source"`              // bench | run
+	Timing    string `json:"timing,omitempty"`    // harness: NS is the solve call alone (aoc's timing harness); absent: the process
 	Canonical bool   `json:"canonical,omitempty"` // a benchmark that passed the gate
 	// Nondeterministic: the benchmark's runs gave different answers, so
 	// its time is unreliable (the code did different work between runs).
@@ -152,17 +153,20 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 // solvedTime is a solved part's time, the one the year overview, the
 // header's total and the calendar block all take: the main solution's
 // newest correct personal benchmark median, else its fastest correct
-// personal speed run (bestWall). NS 0: no timed run.
+// personal speed run (bestTime). NS 0: no timed run.
 func solvedTime(local []bench.Version, recs []runs.Record, st inputs.Store, year, d, p int) partTime {
 	t := partTime{Day: d, Part: p}
 	for _, b := range local { // newest version first
 		if b.Solution == contract.Main && b.Part == p && b.Personal && b.Verdict == runs.Correct && b.MedianNS > 0 {
-			t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
+			t.NS, t.Source, t.Canonical, t.Nondeterministic, t.Timing = b.MedianNS, "bench", b.Canonical, b.Nondeterministic, b.Timing
 			return t
 		}
 	}
-	if best := bestWall(mainOnly(recs), st, year, d, p); best != nil {
+	if best, timing := bestTime(mainOnly(recs), st, year, d, p); best != nil {
 		t.NS, t.Source = *best, "run"
+		if timing == runs.TimingHarness {
+			t.Timing = timing
+		}
 	}
 	return t
 }

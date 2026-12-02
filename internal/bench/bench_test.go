@@ -63,7 +63,7 @@ type testSession struct {
 func (s *testSession) Run(ctx context.Context, o vm.RunOptions) (executor.Result, error) {
 	s.m.runs++
 	cmd := strings.ReplaceAll(o.Command, testInput, o.Input)
-	r := executor.Native{}.Run(ctx, executor.Spec{Executor: "go", Dir: s.dir, Command: cmd, Timeout: o.Timeout, Phase: "run"})
+	r := executor.Native{}.Run(ctx, executor.Spec{Executor: "go", Dir: s.dir, Command: cmd, Timeout: o.Timeout, Phase: "run", Report: o.Report})
 	r.ProcWall = r.Wall
 	if s.m.alter != nil && r.Err == nil {
 		r.Stdout = s.m.alter(o.Input, r.Stdout)

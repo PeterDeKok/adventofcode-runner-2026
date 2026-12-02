@@ -2,6 +2,9 @@
 
 export function duration(ns?: number | null): string {
   if (ns == null) return "–";
+  // Solve times (aoc's timing harness) are this small.
+  if (ns < 1e3) return `${Math.round(ns)} ns`;
+  if (ns < 1e4) return `${(ns / 1e3).toFixed(1)} µs`;
   const ms = ns / 1e6;
   if (ms < 1) return `${(ns / 1e3).toFixed(0)} µs`;
   if (ms < 10) return `${ms.toFixed(1)} ms`;
@@ -9,6 +12,17 @@ export function duration(ns?: number | null): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(2)} s`;
   return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
+
+/**
+ * A run's runtime as shown: the solve time when aoc's timing harness
+ * measured it (solve: true), else the process's wall time.
+ */
+export function runtime(m: { wall_ns?: number; solve_ns?: number }): { ns?: number; solve: boolean } {
+  return m.solve_ns != null ? { ns: m.solve_ns, solve: true } : { ns: m.wall_ns, solve: false };
+}
+
+/** The tooltip of a solve time. */
+export const SOLVE_TITLE = "the solve call alone, timed by aoc's harness (aoc.toml timing = \"harness\"), not the process start-up";
 
 export function bytes(b?: number | null): string {
   if (b == null) return "–";

@@ -16,6 +16,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
@@ -69,6 +70,7 @@ const DevBench = "dev: warm VM, not a benchmark"
 
 func (*Dev) Name() string       { return "vm-dev" }
 func (*Dev) GuestInput() string { return GuestInput }
+func (*Dev) WorkDir() string    { return GuestWork }
 
 // Supports reports whether the executor has an image here.
 func (d *Dev) Supports(name string) bool { return (&Executor{Assets: d.Assets}).Supports(name) }
@@ -366,6 +368,11 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 		}
 		v.syncedFor = syncKey
 	}
+	if s.Phase == "build" {
+		if err := putAux(ctx, v.sess, s.Aux); err != nil {
+			return r, err
+		}
+	}
 	env := append(append([]string{}, v.runEnv...), s.Env...)
 	switch s.Phase {
 	case "build":
@@ -388,7 +395,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 		}
 	}
 	env = append(env, executor.ModeEnv(s.Mode))
-	x := agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout)}
+	x := agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout), Report: s.Report}
 	if s.Files != "" && s.Phase != "build" {
 		x.OutDir = executor.GuestOut
 	}
@@ -397,6 +404,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 		return r, err
 	}
 	r = toResult(res, wall)
+	r.Solve, r.HasSolve = report.Parse(res.Report, s.Report)
 	if x.OutDir != "" {
 		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, s.Files); err != nil {
 			return r, err

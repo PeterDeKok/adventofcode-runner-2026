@@ -199,14 +199,17 @@ func (s *Server) ready() readyView {
 	return rv
 }
 
-// bestWall is the fastest correct personal run of a part in
+// bestTime is the fastest correct personal run of a part in
 // speed: a debug or draw run's time includes its logging and drawing, so it
 // says nothing about the solution. Runs from before modes count as speed.
-func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
-	var best *int64
+// A run's time is its headline (runs.Metrics.Headline): the solve time
+// where the timing harness measured one, which beats any process time;
+// timing says which it is.
+func bestTime(recs []runs.Record, st inputs.Store, year, day, part int) (best *int64, timing string) {
 	answers := map[string]inputs.Answers{}
 	for _, r := range recs {
-		if !r.Personal || r.Part != part || r.Metrics.WallNS == nil || contract.RunMode(r.Variant) != contract.ModeSpeed {
+		ns, how, ok := r.Metrics.Headline()
+		if !r.Personal || r.Part != part || !ok || contract.RunMode(r.Variant) != contract.ModeSpeed {
 			continue
 		}
 		a, ok := answers[r.Input]
@@ -219,11 +222,15 @@ func bestWall(recs []runs.Record, st inputs.Store, year, day, part int) *int64 {
 		if runs.Rejudge(r, a).Verdict != runs.Correct {
 			continue
 		}
-		if best == nil || *r.Metrics.WallNS < *best {
-			best = r.Metrics.WallNS
+		var bestNS int64
+		if best != nil {
+			bestNS = *best
+		}
+		if runs.Faster(ns, how, bestNS, timing) {
+			best, timing = runs.I64(ns), how
 		}
 	}
-	return best
+	return best, timing
 }
 
 type dayView struct {
@@ -372,9 +379,12 @@ type runView struct {
 }
 
 type partView struct {
-	Part          int      `json:"part"`
-	Accepted      string   `json:"accepted,omitempty"`
-	BestWallNS    *int64   `json:"best_wall_ns,omitempty"`
+	Part     int    `json:"part"`
+	Accepted string `json:"accepted,omitempty"`
+	// BestNS is the fastest correct speed run's time (bestTime): its solve
+	// time when BestTiming is harness, else its process wall time.
+	BestNS        *int64   `json:"best_ns,omitempty"`
+	BestTiming    string   `json:"best_timing,omitempty"`
 	Latest        *runView `json:"latest,omitempty"`
 	DefaultAnswer string   `json:"default_answer,omitempty"`
 	FromRun       int      `json:"from_run,omitempty"`
@@ -564,7 +574,8 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		sub, _ = a.Submitter()
 	}
 	for p := 1; p <= 2; p++ {
-		pv := partView{Part: p, BestWallNS: bestWall(recs, a.Inputs, year, day, p)}
+		pv := partView{Part: p}
+		pv.BestNS, pv.BestTiming = bestTime(recs, a.Inputs, year, day, p)
 		if st, ok := stars[p]; ok {
 			pv.Star = newStarView(st)
 		}
@@ -577,7 +588,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 						only = append(only, r)
 					}
 				}
-				if b := bestWall(only, a.Inputs, year, day, p); b != nil {
+				if b, _ := bestTime(only, a.Inputs, year, day, p); b != nil {
 					pv.BestBySolution[sol] = *b
 				}
 			}

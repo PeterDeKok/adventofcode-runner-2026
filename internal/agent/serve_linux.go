@@ -19,6 +19,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 )
 
 // Options configure Serve.
@@ -151,6 +153,18 @@ func run(o Options, x *Exec) Result {
 		}
 		cmd.Env = append(cmd.Env, "AOC_OUT="+x.OutDir)
 	}
+	var rep *os.File
+	if x.Report != "" {
+		f, err := report.Open()
+		if err != nil {
+			r.Err, r.ExitCode = "report file: "+err.Error(), -1
+			return r
+		}
+		defer f.Close()
+		rep = f
+		cmd.ExtraFiles = []*os.File{f}
+		cmd.Env = append(cmd.Env, report.EnvVar(x.Report))
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var outStart time.Time
 	var cut atomic.Bool
@@ -220,6 +234,9 @@ func run(o Options, x *Exec) Result {
 		r.Stdout = r.Stdout[len(r.Stdout)-ResultStdoutMax:]
 	}
 	r.OutputCut = cut.Load()
+	if rep != nil {
+		r.Report = report.Read(rep)
+	}
 	if st := cmd.ProcessState; st != nil {
 		r.ExitCode = st.ExitCode()
 		u, s := int64(st.UserTime()), int64(st.SystemTime())

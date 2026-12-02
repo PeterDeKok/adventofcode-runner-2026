@@ -17,6 +17,8 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
@@ -147,6 +149,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	// newer version, and the watcher cancels this run for it.
 	code := repofiles.ContractDayHash(c, req.Day)
 	b := &batch{r: r, req: req, c: c, commit: commit, dirty: dirty, code: code, built: map[string]*executor.Result{}}
+	defer b.harness.Close()
 
 	for _, s := range samples {
 		exp := s.Answers.Part(req.Part)
@@ -215,6 +218,8 @@ type batch struct {
 	dirty  bool
 	code   string
 	built  map[string]*executor.Result
+	// harness prepares timing-harness builds (aoc.toml timing = "harness").
+	harness harness.Session
 }
 
 func (b *batch) timeout() time.Duration {
@@ -251,6 +256,13 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		rec.Verdict, rec.Reason = runs.Failed, err.Error()
 		return rec
 	}
+	var where harness.Where
+	if w, ok := b.r.Exec.(executor.Workspace); ok {
+		where.Guest = w.WorkDir()
+	}
+	hp := b.harness.Apply(b.c, plan, b.req.Day, b.req.Part, b.req.Solution, rec.Variant, inputArg, where)
+	plan = hp.Plan
+	timingNote := hp.Note
 	if !b.r.Exec.Supports(plan.Executor) {
 		rec.Verdict, rec.Reason = runs.Failed, fmt.Sprintf("no executor for %q", plan.Executor)
 		return rec
@@ -267,7 +279,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 				buildOut = func(_ executor.Stream, at time.Duration, p []byte) { out(0, at, p) }
 			}
 			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout(),
-				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut, Mode: rec.Variant})
+				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut, Mode: rec.Variant, Aux: hp.Aux})
 			res = &r
 			b.built[plan.BuildKey] = res
 		}
@@ -276,13 +288,20 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 			rec.Verdict, rec.Reason = runs.Failed, "build error: "+errText(*res)
 			return rec
 		}
+		if hp.Active && strings.Contains(string(res.Stderr), harness.BuildFailed) {
+			timingNote = "timing harness: it did not build (see the build output); timed as a process"
+		}
+	}
+	token := ""
+	if hp.Active {
+		token = report.NewToken()
 	}
 	files := ""
 	if !b.r.NoRecord && b.r.DataDir != "" {
 		files = runs.FilesDir(b.r.DataDir, rec.Year, rec.Day, rec.ID)
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant})
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant, Report: token})
 	rec.Files, rec.FilesCut, more = res.Files, res.Dropped.Files > 0, res.OutputCut
 	if d := res.Dropped; d.Files > 0 {
 		rec.FilesDropped = &runs.FilesDropped{Files: d.Files, Bytes: d.Bytes, Why: d.Why}
@@ -300,6 +319,22 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	}
 	if res.Instructions != nil {
 		m.Instructions = runs.I64(*res.Instructions)
+	}
+	switch {
+	case res.HasSolve:
+		m.SolveNS = runs.I64(int64(res.Solve))
+		rec.Timing = runs.TimingHarness
+		rec.MeasurementVersion = runs.Measurement(rec.Timing)
+	case hp.Active || timingNote != "":
+		rec.Timing = runs.TimingProcess
+		switch {
+		case timingNote != "":
+		case res.Err != nil:
+			timingNote = "timing harness: the run did not finish; no solve time"
+		default:
+			timingNote = "timing harness: no solve time reported (an older VM guest agent? make vm installs the current one); timed as a process"
+		}
+		rec.TimingNote = timingNote
 	}
 	rec.Bench = res.Bench
 	switch {

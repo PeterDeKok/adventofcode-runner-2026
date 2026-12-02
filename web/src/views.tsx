@@ -5,7 +5,7 @@ import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { FileTab, useRunFiles } from "./files";
 import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
-import { bytes, clock, countdown, cpu, duration, pad2, printedLine, unlockText } from "./format";
+import { bytes, clock, countdown, cpu, duration, pad2, printedLine, runtime, SOLVE_TITLE, unlockText } from "./format";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { benchLine } from "./benchstatus";
@@ -180,7 +180,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
       <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
       <td className="answer" title={r.answer}>{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
         {r.differs && <span className="differs-mark" title={`${differsLabel(r)}\nruns (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one`}>≠</span>}</td>
-      <td className="num">{duration(r.metrics.wall_ns)}</td>
+      <RuntimeCell r={r} />
       {props.wide && <>
         <td className="num">{cpu(r.metrics.user_ns, r.metrics.sys_ns)}</td>
         <td className="num">{bytes(r.metrics.peak_rss)}</td>
@@ -188,6 +188,13 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
       </>}
     </tr>
   );
+}
+
+/** A run's time: its solve time (marked ⏱) when aoc's timing harness measured one, else its process time. */
+function RuntimeCell({ r }: { r: Run }) {
+  const t = runtime(r.metrics);
+  const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}` : r.timing_note;
+  return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}</td>;
 }
 
 /** The run mode switch: what r, t and the watcher run in. */
@@ -229,6 +236,8 @@ function RunDetails(props: {
     r.code && `code: ${r.code}`,
     r.refused && `submitting ${r.answer} would be refused: ${r.refused}`,
     r.differs && differsLabel(r),
+    r.metrics.solve_ns != null && `solve: ${duration(r.metrics.solve_ns)} (the solve call alone, aoc's timing harness) · process: ${duration(r.metrics.wall_ns)}`,
+    r.timing_note,
     `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
     `input: ${r.input.slice(0, 16)}…`,
   ].filter(Boolean).join("\n");
@@ -440,13 +449,14 @@ function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
     const st = p.star && starLine(p.star);
     return (
-      <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · {duration(p.best_wall_ns)}
+      <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · <span title={p.best_timing === "harness" ? SOLVE_TITLE : undefined}>{duration(p.best_ns)}{p.best_timing === "harness" && " ⏱"}</span>
         {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}
       </span></div>
     );
   }
   if (p.latest) {
-    return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(p.latest.metrics.wall_ns)}</span></div>;
+    const t = runtime(p.latest.metrics);
+    return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(t.ns)}{t.solve && " ⏱"}</span></div>;
   }
   return <div><span>part {p.part}</span><span className="muted">not run</span></div>;
 }
@@ -684,7 +694,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
                   <td><code>{b.code}</code>{benchRowStale(b, view.commit, view.code_hash) && <span className="stale-mark" title="benchmarked on other code than the day's code now"> ◷</span>}</td>
-                  <td className={`num${odd ? " unreliable" : ""}`}>{b.runs ? duration(b.median_ns) : "–"}{odd && b.runs ? " !" : ""}</td>
+                  <td className={`num${odd ? " unreliable" : ""}`} title={b.timing === "harness" ? `${SOLVE_TITLE} · process median: ${duration(b.wall_median_ns)}` : undefined}>{b.runs ? duration(b.median_ns) : "–"}{b.timing === "harness" && b.runs ? " ⏱" : ""}{odd && b.runs ? " !" : ""}</td>
                   <td className={`num muted${odd ? " unreliable" : ""}`}>{b.runs ? `${duration(b.lo_ns)}–${duration(b.hi_ns)}` : "–"}{odd && b.runs ? " !" : ""}</td>
                   <td className={b.verdict === "correct" ? "ok" : b.verdict === "unverified" ? "warn" : "bad"}>{b.verdict.replace("_", " ")}{benchMarks(b)}{odd && <span className="differs" title={odd}>⚠ nondeterministic</span>}</td>
                   <td className="muted">{new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}{reusedRow(view.bench_status, b) && <span className="warn" title="the benchmark you just started measured nothing: this is the result of the same code"> ↺ reused</span>}</td>
@@ -695,7 +705,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input{benchmarks.some((b) => b.timing === "harness") ? " · ⏱ the solve call alone (aoc's timing harness), not the process" : ""} · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }

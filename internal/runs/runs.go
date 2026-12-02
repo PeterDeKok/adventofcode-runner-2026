@@ -16,7 +16,60 @@ import (
 const Schema = 1
 
 // MeasurementVersion changes whenever how anything is measured changes.
+// It is the version of process-timed runs and benchmarks; harness-timed
+// ones (aoc.toml timing = "harness") have MeasurementHarness, so the two
+// are never compared as the same thing (Measurement).
 const MeasurementVersion = 1
+
+// MeasurementHarness is the measurement version of runs and benchmarks
+// the timing harness measured: solve_ns next to the process times, and
+// the process is the harness binary (the solution's package with aoc's
+// main), not the solution's own.
+const MeasurementHarness = 2
+
+// Measurement is the measurement version for a timing (TimingHarness or
+// anything else: process).
+func Measurement(timing string) int {
+	if timing == TimingHarness {
+		return MeasurementHarness
+	}
+	return MeasurementVersion
+}
+
+// Timing methods a record names (contract.TimingProcess and
+// contract.TimingHarness). Records from before the field have none:
+// process.
+const (
+	TimingProcess = "process"
+	TimingHarness = "harness"
+)
+
+// Headline is what a run's runtime is shown as: the solve time when the
+// timing harness measured it (TimingHarness), else the process wall time
+// (TimingProcess). ok is false when the run has neither.
+func (m Metrics) Headline() (ns int64, timing string, ok bool) {
+	switch {
+	case m.SolveNS != nil:
+		return *m.SolveNS, TimingHarness, true
+	case m.WallNS != nil:
+		return *m.WallNS, TimingProcess, true
+	}
+	return 0, "", false
+}
+
+// Faster reports whether a runtime (ns, timing) beats another as a part's
+// best: a solve time beats any process time (the two do not measure the
+// same thing, and the solve time is the one asked for), else the lower
+// wins. An empty other timing means there is none yet.
+func Faster(ns int64, timing string, otherNS int64, otherTiming string) bool {
+	if otherTiming == "" {
+		return true
+	}
+	if (timing == TimingHarness) != (otherTiming == TimingHarness) {
+		return timing == TimingHarness
+	}
+	return ns < otherNS
+}
 
 // Verdicts.
 const (
@@ -45,6 +98,7 @@ var MetricTiers = map[string]string{
 	"sys_ns":       TierComparable,
 	"peak_rss":     TierComparable,
 	"instructions": TierComparable,
+	"solve_ns":     TierComparable,
 	"self_ns":      TierIndicative,
 	"build_ns":     TierIndicative,
 }
@@ -87,12 +141,16 @@ type Record struct {
 	Trigger string `json:"trigger,omitempty" doc:"what started the run: absent for a command (aoc run, the dashboard's r and t); watch for a re-run on save"`
 
 	Metrics            Metrics `json:"metrics" doc:"measurements; absent means unavailable, never faked"`
-	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes"`
-	Bench              string  `json:"bench,omitempty" doc:"VM runs: canonical (benchmark gate passed) or non-canonical: <failed checks>"`
-	ToolVersion        string  `json:"tool_version,omitempty" doc:"aoc version that made the run (release tag, or a git description for source builds)"`
-	Output             bool    `json:"output,omitempty" doc:"what the run printed is recorded (runs/<year>/d<DD>/<id>.out.jsonl)"`
-	Files              int     `json:"files,omitempty" doc:"files the run wrote to AOC_OUT, kept in runs/<year>/d<DD>/<id>.files/"`
-	FilesCut           bool    `json:"files_cut,omitempty" doc:"some AOC_OUT files were dropped (over 1000 files or 64 MiB, or links)"`
+	MeasurementVersion int     `json:"measurement_version" doc:"bumped whenever measurement changes: 1 process timing, 2 the timing harness (solve_ns)"`
+	// Timing and TimingNote: how the run was timed when the contract asks
+	// for the timing harness (aoc.toml timing = "harness").
+	Timing      string `json:"timing,omitempty" doc:"harness: metrics.solve_ns is the solve call alone (aoc.toml timing = \"harness\"); process: the contract asked for the harness but the run is timed as a process (timing_note says why); absent: process timing, as the contract asks"`
+	TimingNote  string `json:"timing_note,omitempty" doc:"why a run the contract wanted harness-timed is timed as a process"`
+	Bench       string `json:"bench,omitempty" doc:"VM runs: canonical (benchmark gate passed) or non-canonical: <failed checks>"`
+	ToolVersion string `json:"tool_version,omitempty" doc:"aoc version that made the run (release tag, or a git description for source builds)"`
+	Output      bool   `json:"output,omitempty" doc:"what the run printed is recorded (runs/<year>/d<DD>/<id>.out.jsonl)"`
+	Files       int    `json:"files,omitempty" doc:"files the run wrote to AOC_OUT, kept in runs/<year>/d<DD>/<id>.files/"`
+	FilesCut    bool   `json:"files_cut,omitempty" doc:"some AOC_OUT files were dropped (over 1000 files or 64 MiB, or links)"`
 	// Printed and FilesDropped say what the output and files cost, kept or
 	// not: a run that prints in a hot loop shows it here.
 	Printed      *OutputCost   `json:"printed,omitempty" doc:"what the run printed, recorded or not (absent: nothing, or older runs)"`
@@ -131,6 +189,7 @@ type Metrics struct {
 	SysNS        *int64 `json:"sys_ns,omitempty" doc:"system CPU time (comparable)"`
 	PeakRSS      *int64 `json:"peak_rss,omitempty" doc:"peak memory in bytes (native: max RSS; vm: cgroup memory.peak) (comparable)"`
 	Instructions *int64 `json:"instructions,omitempty" doc:"instruction count from perf counters (comparable; vm only)"`
+	SolveNS      *int64 `json:"solve_ns,omitempty" doc:"the solve call alone, timed by aoc's harness around solve(part, input) (comparable; timing = \"harness\" only)"`
 	SelfNS       *int64 `json:"self_ns,omitempty" doc:"the solution's own reported timing (indicative)"`
 	BuildNS      *int64 `json:"build_ns,omitempty" doc:"build phase wall time (indicative)"`
 }

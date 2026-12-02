@@ -385,7 +385,8 @@ func (c *Contract) Resolve(day, part int, solution, inputPath, mode string) (Pla
 		return Plan{}, fmt.Errorf("aoc.toml: no run command for day %d part %d", day, part)
 	}
 	plan := Plan{Executor: r.Executor, Build: c.expand(r.Build, day, part, solution, inputPath, mode), Run: c.expand(r.Run, day, part, solution, inputPath, mode)}
-	plan.BuildKey = buildKey(plan.Build, mode)
+	plan.BuildKey = BuildKey(plan.Build, mode)
+	plan.Timing = c.Timing()
 	if solution != Main {
 		if err := c.checkOwn(day, part, solution, plan, r, mode); err != nil {
 			return Plan{}, err
@@ -419,10 +420,10 @@ func (c *Contract) checkOwn(day, part int, solution string, plan Plan, r Resolve
 	return nil
 }
 
-// buildKey ties runs to their build: the expanded build command, and the
+// BuildKey ties runs to their build: the expanded build command, and the
 // mode, which reaches the build as AOC_MODE even when the command has no
 // placeholder for it. Each mode's build is therefore its own.
-func buildKey(build, mode string) string {
+func BuildKey(build, mode string) string {
 	if build == "" {
 		return ""
 	}

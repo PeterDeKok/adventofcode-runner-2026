@@ -92,6 +92,12 @@ type Exec struct {
 	// AOC_OUT: files the run makes for its author (images, pages, data);
 	// the host fetches it afterwards. Never for benchmarks.
 	OutDir string `json:"out_dir,omitempty"`
+	// Report, when set, is the run's token for the timing harness's report
+	// channel (package harness/report): the command gets a report file as
+	// descriptor 3 and report.Env names it with the token; what it wrote
+	// there comes back in Result.Report. Agents from before it ignore it,
+	// and the host then has no solve time (the run is process-timed).
+	Report string `json:"report,omitempty"`
 }
 
 // Result of an Exec. Metrics are nil when unavailable.
@@ -109,6 +115,7 @@ type Result struct {
 	Instructions   *int64 `json:"instructions,omitempty"`
 	MetricsErr     string `json:"metrics_err,omitempty"`
 	OutputCut      bool   `json:"output_cut,omitempty"` // a stream went past StreamMax; the rest was not sent
+	Report         []byte `json:"report,omitempty"`     // Exec.Report: what the run wrote to its report file (at most report.Max bytes)
 }
 
 // Conn is one end of the stream.

@@ -456,7 +456,7 @@ export function maskRun(f: Faker, r: Run): Run {
     repo: f.path(r.repo),
     differs: r.differs && differs(f, r.differs),
     metrics: {
-      ...m, wall_ns: f.ns(m.wall_ns), user_ns: f.ns(m.user_ns), sys_ns: f.ns(m.sys_ns), self_ns: f.ns(m.self_ns), build_ns: f.ns(m.build_ns),
+      ...m, wall_ns: f.ns(m.wall_ns), user_ns: f.ns(m.user_ns), sys_ns: f.ns(m.sys_ns), self_ns: f.ns(m.self_ns), build_ns: f.ns(m.build_ns), solve_ns: f.ns(m.solve_ns),
       peak_rss: f.res(m.peak_rss), instructions: f.res(m.instructions),
     },
     printed: r.printed && { ...r.printed, cut_at_ns: f.ns(r.printed.cut_at_ns) },
@@ -488,7 +488,7 @@ export function maskPreview(f: Faker, p: Preview): Preview {
 
 function part(f: Faker, p: Part, year: number, day: number): Part {
   return {
-    ...p, accepted: f.answer(p.accepted), best_wall_ns: f.ns(p.best_wall_ns), latest: p.latest && maskRun(f, p.latest),
+    ...p, accepted: f.answer(p.accepted), best_ns: f.ns(p.best_ns), latest: p.latest && maskRun(f, p.latest),
     default_answer: f.answer(p.default_answer), preview: p.preview && maskPreview(f, p.preview),
     best_by_solution: p.best_by_solution && Object.fromEntries(Object.entries(p.best_by_solution).map(([k, v]) => [k, f.ns(v)])),
     star: p.star && star(f, p.star, year, day),
@@ -505,7 +505,7 @@ export function maskEntry<T extends InputEntry>(f: Faker, e: T): T {
 
 function bench(f: Faker, b: BenchVersion, year: number, day: number): BenchVersion {
   return {
-    ...b, median_ns: f.ns(b.median_ns), lo_ns: f.ns(b.lo_ns), hi_ns: f.ns(b.hi_ns), at: f.moment(b.at, year, day),
+    ...b, median_ns: f.ns(b.median_ns), lo_ns: f.ns(b.lo_ns), hi_ns: f.ns(b.hi_ns), wall_median_ns: f.ns(b.wall_median_ns), at: f.moment(b.at, year, day),
     reason: f.scrub(b.reason), differs: b.differs && differs(f, b.differs),
   };
 }
@@ -518,7 +518,7 @@ function watch(f: Faker, w: WatchStatus): WatchStatus {
   const l = w.last;
   return {
     ...w, repo: f.path(w.repo), how: f.scrub(w.how),
-    last: l && { ...l, error: f.scrub(l.error), sample_note: f.verdicts(l.sample_note), input: l.input && { ...l.input, answer: f.answer(l.input.answer), reason: f.scrub(l.input.reason), wall_ns: f.ns(l.input.wall_ns) } },
+    last: l && { ...l, error: f.scrub(l.error), sample_note: f.verdicts(l.sample_note), input: l.input && { ...l.input, answer: f.answer(l.input.answer), reason: f.scrub(l.input.reason), wall_ns: f.ns(l.input.wall_ns), solve_ns: f.ns(l.input.solve_ns) } },
   };
 }
 

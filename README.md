@@ -335,7 +335,9 @@ times (see [Solve times](#solve-times)).
 
 With `readme_stats` on (`aoc setup`), each year's `README.md` gets a table
 of stars and benchmark medians per day, between `<!-- aoc:stats … -->`
-markers. aoc rewrites only that section, after an accepted submit and after
+markers (solve times with `timing = "harness"`, and the note under the
+table says so; in a table with both, process times are marked †). aoc
+rewrites only that section, after an accepted submit and after
 your benchmarks (`aoc bench`, `b`); `aoc readme` does it by hand
 (`-print` shows it). Days link to their puzzles, so no puzzle text lands in
 the repo. aoc commits the table only along with a commit of yours: when the
@@ -438,6 +440,58 @@ d01/ … d25/  the days
   files and 64 MiB, and a drawing of every step of a long loop is mostly
   waiting: draw every Nth step, and say so in the frame's label. One
   frames line looks like `{"frame": ["#..", ".#."], "label": "step 300"}`.
+
+### What is timed: `timing` (Go)
+
+By default a run's time is its process, start to exit (`wall_ns`). For Go
+that is mostly the process and the Go runtime starting: every day reports
+about the same couple of milliseconds, while the solve itself takes
+microseconds. With
+
+```toml
+timing = "harness"   # aoc.toml, top level; default "process"
+```
+
+aoc times the solve call alone. For a speed run or a benchmark it builds
+the solution's package a second time, next to your own build, with a `main`
+of its own:
+
+- **Contract:** a package-level `func solve(part int, input string) (R, error)`,
+  as the scaffolded `dNN/main.go` has; `R` is anything `fmt.Println`
+  prints. Without one (or with another signature) the run is timed as a
+  process, and the run says why (`timing_note`); it never fails for it.
+- **What is timed:** the harness reads the input file (not timed), reads a
+  monotonic clock, calls `solve(part, input)` exactly once, reads the clock
+  again, and prints the answer as the template's `main` does (`fmt.Println`;
+  an error goes to stderr as `part N: <err>`, exit status 3). One call per
+  process: a second call could find global state the first one left, and
+  give another answer, not only another time. `init()` functions and
+  package variables run before the clock starts; that is accepted.
+- **Your `main` does not run.** Keep `solve` self-contained: setup that
+  `main` does before calling it (flags, globals) is skipped.
+- **Nothing in your repo changes.** The build uses `go build -overlay`: a
+  copy of the file with `func main` (renamed with `go/ast`, same lines, so
+  positions in panics hold) and a generated `zz_aocharness_<hash>.go`, both
+  outside the repo (natively a temporary directory; in a VM a hidden
+  directory of the VM's own copy). Every generated name carries the prefix
+  `aocHarness_<hash>_`, imports included, and is checked against the
+  package, so your own `start`, `os` or `harness` never clash.
+- **Reported privately:** the time goes to aoc on a file descriptor the
+  executor opens for the run, named with a per-run token, never on stdout
+  (the answer) or stderr. The `{"aoc_timing_ns": N}` line stays your own
+  (indicative), and is not printed: your `main` does not run.
+- **Recorded next to the process times:** runs get `solve_ns` (comparable)
+  beside `wall_ns`, `timing = "harness"` and measurement version 2;
+  benchmarks keep `solve_ns` per measured run. Wherever aoc shows one
+  runtime (the runs list `⏱`, best times, benchmark medians, the year
+  overview, commit trailers, the README table) it is the solve time when the
+  run has one, else the process time, and it says which.
+- **Speed only:** debug and draw runs (samples by default) are about output
+  and are timed as a process, as before. Benchmarks are always speed.
+- **VMs:** the report needs the guest agent of this aoc version (the one
+  `make install` puts next to aoc, which aoc moves into the VM assets
+  itself; images are not rebuilt). An older agent runs the harness all the
+  same, and the run is labelled process-timed.
 
 ## Where runs happen
 
@@ -747,7 +801,9 @@ VM per input instead of the warm dev VM:
   Nothing else from your machine is visible, including the session cookie.
 - **Metrics:** wall time is measured on the host. User and system CPU time and
   peak memory (cgroup `memory.peak`) come from the guest, plus instruction
-  counts where the host virtualises its performance counters.
+  counts where the host virtualises its performance counters. With
+  `timing = "harness"`, the solve time comes from inside the process
+  ([What is timed](#what-is-timed-timing-go)).
 - **Benchmark gate:** a run on a machine that fails the gate (AC power,
   governor `performance`, turbo off, vCPUs pinned to physical cores) is
   recorded as non-canonical.
@@ -1018,7 +1074,7 @@ Runner: aoc 61984d0
 | Trailer | Value | Types |
 | --- | --- | --- |
 | `Runtime` | Go duration, exact (`1.320412ms`): the benchmark median of exactly this code (bench code hash = the day's code hash), else its fastest correct `speed` run on your input | solution, fix, perf, measure |
-| `Runtime-Method` | `benchmark-median` \| `fastest-run` | with Runtime |
+| `Runtime-Method` | `benchmark-median` \| `fastest-run`; `benchmark-median-solve` \| `fastest-run-solve` when Runtime is the solve call alone (`timing = "harness"`; a solve time wins over process times for the fastest run, and Runtime-Before only ever compares like with like) | with Runtime |
 | `Runtime-Samples` | integer: the benchmark's measured runs | benchmark only |
 | `Runtime-Gate` | `canonical` \| `non-canonical` | benchmark only |
 | `Runtime-Executor` | `vm-dev` \| `native` \| `vm` (the run's executor) | fastest-run only |

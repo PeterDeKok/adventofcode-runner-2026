@@ -227,14 +227,35 @@ func TestHistoryFromGit(t *testing.T) {
 		t.Fatal("part 2 was never committed")
 	}
 	// Newest with a Runtime, the draw commit skipped; main's, not fast's.
-	if d, l, ok := LastRuntime(hist, 3, 1, ""); !ok || d.Nanoseconds() != 900_000 || !strings.HasPrefix(l.Subject, "perf(") {
+	if d, l, ok := LastRuntime(hist, 3, 1, "", ""); !ok || d.Nanoseconds() != 900_000 || !strings.HasPrefix(l.Subject, "perf(") {
 		t.Fatalf("main's last runtime: %v %+v %v", d, l, ok)
 	}
-	if d, _, ok := LastRuntime(hist, 3, 1, "fast"); !ok || d.Nanoseconds() != 5000 {
+	if d, _, ok := LastRuntime(hist, 3, 1, "fast", ""); !ok || d.Nanoseconds() != 5000 {
 		t.Fatalf("fast's last runtime: %v %v", d, ok)
 	}
-	if _, _, ok := LastRuntime(hist, 3, 2, ""); ok {
+	if _, _, ok := LastRuntime(hist, 3, 2, "", ""); ok {
 		t.Fatal("part 2 has no runtime")
+	}
+	if _, _, ok := LastRuntime(hist, 3, 1, "", TimingHarness); ok {
+		t.Fatal("a process time was taken as a solve time")
+	}
+
+	// A solve time (the timing harness) is compared with solve times only.
+	solve := full()
+	solve.Runtime.NS, solve.Runtime.Timing = 4200, TimingHarness
+	c := Commit{Type: TypePerf, Scope: "d03:p1", Summary: "harness-timed", Trailers: Trailers(TypePerf, solve, "")}
+	if v := value(c.Trailers, KeyRuntimeMethod); v != MethodBenchmarkSolve {
+		t.Fatalf("Runtime-Method %q", v)
+	}
+	commitMsg("d03/c.go", c)
+	if hist, err = g.History(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, ok := LastRuntime(hist, 3, 1, "", TimingHarness); !ok || d.Nanoseconds() != 4200 {
+		t.Fatalf("last solve time: %v %v", d, ok)
+	}
+	if d, _, ok := LastRuntime(hist, 3, 1, "", ""); !ok || d.Nanoseconds() != 900_000 {
+		t.Fatalf("last process time, past the solve time: %v %v", d, ok)
 	}
 }
 
@@ -273,7 +294,7 @@ func TestLastRuntimeReadsEveryForm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, l, ok := LastRuntime(hist, day, p, sol)
+		d, l, ok := LastRuntime(hist, day, p, sol, "")
 		if !ok {
 			return "none"
 		}

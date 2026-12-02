@@ -118,7 +118,7 @@ func WatchResult(at time.Time, set watch.Settings, out runner.Outcome, err error
 		res.Code = rec.Code
 	}
 	for _, rec := range out.Main {
-		res.Input = &watch.RunResult{ID: rec.ID, Verdict: rec.Verdict, Answer: rec.Answer, Reason: rec.Reason, WallNS: rec.Metrics.WallNS}
+		res.Input = &watch.RunResult{ID: rec.ID, Verdict: rec.Verdict, Answer: rec.Answer, Reason: rec.Reason, WallNS: rec.Metrics.WallNS, SolveNS: rec.Metrics.SolveNS}
 		res.Code = rec.Code
 	}
 	if res.Code == "" && set.Repo != "" {
@@ -431,7 +431,9 @@ func WatchLine(r watch.Result) string {
 func (p *watchPrinter) result(r watch.Result) {
 	p.total++
 	var wall int64 = -1
-	if r.Input != nil && r.Input.WallNS != nil {
+	if r.Input != nil && r.Input.SolveNS != nil {
+		wall = *r.Input.SolveNS // the timing harness's solve time
+	} else if r.Input != nil && r.Input.WallNS != nil {
 		wall = *r.Input.WallNS
 	}
 	key := WatchFoldKey(r)

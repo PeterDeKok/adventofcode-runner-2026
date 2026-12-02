@@ -12,6 +12,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 func init() {
@@ -261,11 +262,14 @@ func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
 func localTable(vs []bench.Version) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
-	odd := false
+	odd, solve := false, false
 	for _, v := range vs {
 		med, rng := "-", "-"
 		if v.Runs > 0 {
 			med, rng = dur(&v.MedianNS), dur(&v.LoNS)+"–"+dur(&v.HiNS)
+			if v.Timing == runs.TimingHarness {
+				med, solve = med+" ⏱", true
+			}
 			if v.Nondeterministic {
 				med, rng = med+" !", rng+" !"
 			}
@@ -287,6 +291,9 @@ func localTable(vs []bench.Version) string {
 		}
 	}
 	fmt.Fprintf(&b, "median and range (without the fastest and slowest) of the measured runs on your input · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input")
+	if solve {
+		fmt.Fprintf(&b, " · ⏱ the solve call alone (aoc's timing harness), not the process")
+	}
 	if odd {
 		fmt.Fprintf(&b, " · ! unreliable: the code did different work between runs")
 	}

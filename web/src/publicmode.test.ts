@@ -27,7 +27,7 @@ const day = (o: Partial<DayView> = {}): DayView => ({
   inputs: [{ id: "abcd", short: "abcd", kind: "input", personal: true, label: "your input", p1: { value: "123456", provenance: "accepted" } },
     { id: "s1", short: "s1", kind: "sample", index: 1 }],
   submissions: [{ schema: 1, year: 2026, day: 3, part: 1, answer: "123456", outcome: "accepted", at: "2026-12-03T06:00:00Z" }],
-  parts: [{ part: 1, accepted: "123456", best_wall_ns: 1_000_000, wrong_count: 0, default_answer: "123456",
+  parts: [{ part: 1, accepted: "123456", best_ns: 1_000_000, wrong_count: 0, default_answer: "123456",
     star: { at: "2026-12-03T06:00:00Z", official_s: 3600, yours_s: 1800 } }],
   solutions: ["main"], benchmarks: [{ solution: "main", part: 1, code: "c", median_ns: 500, lo_ns: 400, hi_ns: 600, runs: 10, verdict: "correct", canonical: true, personal: true, at: "2026-12-03T07:00:00Z" }],
   repo: "/home/someone/work/aoc-2026", code: true, code_dir: "d03", fetched: {},
@@ -230,7 +230,7 @@ describe("masking the API's answers", () => {
     const v = maskDay(f, day());
     expect(v.runs[0].metrics.wall_ns).toBe(2_000_000);
     expect(v.runs[0].metrics.peak_rss).toBe(2048);
-    expect(v.parts[0].best_wall_ns).toBe(2_000_000);
+    expect(v.parts[0].best_ns).toBe(2_000_000);
     expect(v.benchmarks[0].median_ns).toBe(1000);
     expect(v.parts[0].star?.official_s).toBe(1800);
     expect(v.parts[0].star?.yours_s).toBe(900);

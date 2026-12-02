@@ -47,6 +47,7 @@ func init() {
 				bench, berr := ct.BenchSolution(day)
 				c.Printf("%s (%s)\n", ct.Dir, ct.Form)
 				c.Printf("day %d solutions: %s\n", day, strings.Join(all, ", "))
+				c.Printf("timing: %s\n", ct.Timing())
 				if berr != nil {
 					c.Printf("team bench: %v\n", berr)
 				} else {

@@ -47,6 +47,17 @@ func (a *App) ReadmeTable(year int) string {
 	var totals [3]int64
 	var timed [3]int
 	approx := false
+	// The cells' timings: solve times (the timing harness) and process
+	// times; a table with both marks the process ones.
+	type cell struct {
+		text  string
+		solve bool
+	}
+	var rows []struct {
+		day, stars int
+		cells      [3]*cell
+	}
+	solves, processes := 0, 0
 	for d := 1; d <= days; d++ {
 		var got [3]bool
 		n := 0
@@ -59,28 +70,51 @@ func (a *App) ReadmeTable(year int) string {
 			continue
 		}
 		stars += n
-		var cells [3]string
+		var cells [3]*cell
 		var local []bench.Version
 		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
 			local = bench.History(rs, 50)
 		}
 		for p := 1; p <= 2; p++ {
-			cells[p] = "–"
 			for _, v := range local { // newest version first
 				if v.Solution == contract.Main && v.Part == p && v.Personal && v.Verdict == runs.Correct && v.MedianNS > 0 {
-					cells[p] = readmeDur(v.MedianNS)
+					c := &cell{text: readmeDur(v.MedianNS), solve: v.Timing == runs.TimingHarness}
 					if !v.Canonical {
-						cells[p] += " ≈"
+						c.text += " ≈"
 						approx = true
 					}
+					if c.solve {
+						solves++
+					} else {
+						processes++
+					}
+					cells[p] = c
 					totals[p] += v.MedianNS
 					timed[p]++
 					break
 				}
 			}
 		}
+		rows = append(rows, struct {
+			day, stars int
+			cells      [3]*cell
+		}{d, n, cells})
+	}
+	mixed := solves > 0 && processes > 0
+	for _, r := range rows {
+		var text [3]string
+		for p := 1; p <= 2; p++ {
+			switch c := r.cells[p]; {
+			case c == nil:
+				text[p] = "–"
+			case mixed && !c.solve:
+				text[p] = c.text + " †"
+			default:
+				text[p] = c.text
+			}
+		}
 		fmt.Fprintf(&b, "| [%d](https://adventofcode.com/%d/day/%d) | %s | %s | %s |\n",
-			d, year, d, strings.Repeat("★", n)+strings.Repeat("☆", 2-n), cells[1], cells[2])
+			r.day, year, r.day, strings.Repeat("★", r.stars)+strings.Repeat("☆", 2-r.stars), text[1], text[2])
 	}
 	tot := func(p int) string {
 		if timed[p] == 0 {
@@ -89,7 +123,14 @@ func (a *App) ReadmeTable(year int) string {
 		return "**" + readmeDur(totals[p]) + "**"
 	}
 	fmt.Fprintf(&b, "| **Total** | **%d**/%d | %s | %s |\n\n", stars, 2*days, tot(1), tot(2))
-	b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM")
+	switch {
+	case solves > 0 && !mixed:
+		b.WriteString("Times: the solve call alone, timed inside the process by aoc's timing harness (no process start-up); median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM")
+	case mixed:
+		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM: the solve call alone (aoc's timing harness), † the whole process, start to exit")
+	default:
+		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM")
+	}
 	if approx {
 		b.WriteString("; ≈ measured on a machine that failed the benchmark gate (not comparable)")
 	}
@@ -119,9 +160,15 @@ func (a *App) UpdateReadme(year int) (bool, error) {
 	return true, store.WriteFileAtomic(path, []byte(s))
 }
 
+// readmeDur is a time for the table: ns below a microsecond, one decimal
+// below ten (solve times are that small).
 func readmeDur(ns int64) string {
 	d := time.Duration(ns)
 	switch {
+	case d < time.Microsecond:
+		return fmt.Sprintf("%d ns", ns)
+	case d < 10*time.Microsecond:
+		return fmt.Sprintf("%.1f µs", float64(d)/float64(time.Microsecond))
 	case d < time.Millisecond:
 		return fmt.Sprintf("%d µs", d.Microseconds())
 	case d < 10*time.Millisecond:

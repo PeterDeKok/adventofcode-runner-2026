@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 )
 
 // Spec describes one phase (build or run).
@@ -47,6 +49,24 @@ type Spec struct {
 	// every phase as AOC_MODE: the build too, so a build script can pick
 	// its flags, and natively as in a VM.
 	Mode string
+	// Report, when set, is a run's token for the timing harness's report
+	// channel (package harness/report): the run gets a report file as
+	// descriptor 3, named in its environment with the token, and the
+	// result's Solve is the one line with that token it wrote there.
+	Report string
+	// Aux are files the tool adds to a build's workspace for that build
+	// (the timing harness's sources), by path relative to the workspace.
+	// Only executors that work in a copy of the repo (Workspace) take
+	// them; Native refuses them: its workspace is the repo itself, which
+	// the tool never writes to.
+	Aux map[string][]byte
+}
+
+// Workspace is implemented by executors that build and run in a copy of
+// the repo elsewhere (VMs): where the copy is, as the phase sees it. They
+// put Spec.Aux into that copy.
+type Workspace interface {
+	WorkDir() string
 }
 
 // ModeEnv is the AOC_MODE variable for a mode ("" is speed). Like AOC_OUT
@@ -111,10 +131,14 @@ type Result struct {
 	// ProcWall is the process's own wall time, measured next to it (VM
 	// agent): without the transport and copying that Wall includes. 0 when
 	// not measured.
-	ProcWall     time.Duration
-	PeakRSS      int64 // bytes; 0 if unavailable
-	Self         time.Duration
-	HasSelf      bool   // the solution reported its own timing
+	ProcWall time.Duration
+	PeakRSS  int64 // bytes; 0 if unavailable
+	Self     time.Duration
+	HasSelf  bool // the solution reported its own timing
+	// Solve is the solve time the timing harness reported on its private
+	// channel (Spec.Report); HasSolve says it did.
+	Solve        time.Duration
+	HasSolve     bool
 	Instructions *int64 // user-space instructions (VM executors with a working PMU)
 	// MetricsNote says why a metric is missing, when that is worth showing.
 	MetricsNote string
@@ -222,6 +246,20 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		}
 		cmd.Env = append(cmd.Env, "AOC_OUT="+s.Files) // chosen by the tool, not the contract
 	}
+	if len(s.Aux) > 0 {
+		return Result{Err: errors.New("executor: native phases take no aux files (the workspace is the repo)"), ExitCode: -1}
+	}
+	var rep *os.File
+	if s.Report != "" {
+		f, err := report.Open()
+		if err != nil {
+			return Result{Err: fmt.Errorf("report file: %w", err), ExitCode: -1}
+		}
+		defer f.Close()
+		rep = f
+		cmd.ExtraFiles = []*os.File{f}
+		cmd.Env = append(cmd.Env, report.EnvVar(s.Report))
+	}
 	cmd.Stdin = nil
 	// stdout keeps its tail (the answer is the last line); going over the cap
 	// stops the phase instead of growing memory until the time limit.
@@ -262,6 +300,9 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 		r.Err = err
 	}
 	r.Self, r.HasSelf = SelfTiming(r.Stderr)
+	if rep != nil {
+		r.Solve, r.HasSolve = report.Parse(report.Read(rep), s.Report)
+	}
 	if s.Files != "" {
 		r.Files, r.Dropped = TrimFiles(s.Files)
 	}

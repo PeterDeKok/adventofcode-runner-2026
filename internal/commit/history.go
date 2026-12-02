@@ -85,24 +85,29 @@ func Committed(hist []Logged, day, part int) (Logged, bool) {
 // part (`solution(d03:p1)`, fix, perf, measure), and `P1-Runtime` (for part
 // 1) on a commit scoped to the day (`solution(d03)`). A commit that has
 // neither, or another solution's, is skipped; so is a value that is not a
-// positive Go duration.
-func LastRuntime(hist []Logged, day, part int, solution string) (time.Duration, Logged, bool) {
+// positive Go duration. So is a Runtime timed another way: a solve time
+// (Runtime-Method ending in -solve) is only compared with solve times,
+// and a process time with process times (timing: TimingHarness or "").
+func LastRuntime(hist []Logged, day, part int, solution, timing string) (time.Duration, Logged, bool) {
 	if solution == "main" {
 		solution = ""
 	}
 	ps, ds := PartScope(day, part), DayScope(day)
 	for _, l := range hist {
-		var key string
+		var key, method string
 		switch _, s := typeScope(l.Subject); s {
 		case ps:
-			key = KeyRuntime
+			key, method = KeyRuntime, KeyRuntimeMethod
 		case ds:
-			key = PartKey(part, KeyRuntime)
+			key, method = PartKey(part, KeyRuntime), PartKey(part, KeyRuntimeMethod)
 		default:
 			continue
 		}
 		v, ok := l.Trailer(key)
 		if !ok {
+			continue
+		}
+		if m, _ := l.Trailer(method); strings.HasSuffix(m, SolveSuffix) != (timing == TimingHarness) {
 			continue
 		}
 		if sol, _ := l.Trailer(KeySolution); sol != solution && !(sol == "main" && solution == "") {

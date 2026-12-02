@@ -17,6 +17,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
@@ -50,6 +51,10 @@ type Executor struct {
 
 func (*Executor) Name() string       { return "vm" }
 func (*Executor) GuestInput() string { return GuestInput }
+func (*Executor) WorkDir() string    { return GuestWork }
+
+// GuestWork is where a VM has the repo (a copy) and builds and runs in it.
+const GuestWork = "/work"
 
 // Supports reports whether the executor has an image here.
 func (e *Executor) Supports(name string) bool {
@@ -159,6 +164,9 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 	if err := sess.PutRaw(vmctx, "/work", bytes.NewReader(repo)); err != nil {
 		return r, err
 	}
+	if err := putAux(vmctx, sess, s.Aux); err != nil {
+		return r, err
+	}
 	env := envList(m.BuildEnv)
 	proxy := "http://" + ProxyAddr
 	env = append(env, "HTTPS_PROXY="+proxy, "https_proxy="+proxy, "HTTP_PROXY="+proxy, "http_proxy="+proxy, "NO_PROXY=localhost,127.0.0.1")
@@ -195,7 +203,7 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 		return executor.Result{}, err
 	}
 	defer v.Close()
-	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output, Files: s.Files})
+	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output, Files: s.Files, Report: s.Report})
 }
 
 // RunVM is a run VM (no network device) holding one build's workspace, for
@@ -218,6 +226,9 @@ type RunOptions struct {
 	Output executor.OutputFunc
 	// Files is the host directory for the run's AOC_OUT (never benchmarks).
 	Files string
+	// Report is the run's token for the timing harness's report channel
+	// (executor.Spec.Report); "" for none.
+	Report string
 }
 
 // collectFiles copies a run's AOC_OUT out of the VM into dir, within the
@@ -300,7 +311,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 			return r, err
 		}
 	}
-	x := agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh}
+	x := agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh, Report: o.Report}
 	if o.Files != "" {
 		x.OutDir = executor.GuestOut
 	}
@@ -309,6 +320,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 		return r, err
 	}
 	r = toResult(res, wall)
+	r.Solve, r.HasSolve = report.Parse(res.Report, o.Report)
 	if x.OutDir != "" {
 		if r.Files, r.Dropped, err = collectFiles(ctx, v.sess, o.Files); err != nil {
 			return r, err
@@ -349,6 +361,35 @@ func toResult(a agent.Result, wall time.Duration) executor.Result {
 	}
 	r.Self, r.HasSelf = executor.SelfTiming(r.Stderr)
 	return r
+}
+
+// putAux adds a build's aux files (executor.Spec.Aux) to the VM's /work.
+func putAux(ctx context.Context, sess *Session, aux map[string][]byte) error {
+	if len(aux) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(aux))
+	for n := range aux {
+		if !filepath.IsLocal(n) {
+			return fmt.Errorf("aux file %q: not a path inside the workspace", n)
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, n := range names {
+		if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(n), Mode: 0o644, Size: int64(len(aux[n])), Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := tw.Write(aux[n]); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return sess.PutRaw(ctx, GuestWork, &buf)
 }
 
 // phaseContext allows the phase's own limit plus booting and copying.

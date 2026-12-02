@@ -35,14 +35,15 @@ export function benchUnreliable(v: Pick<BenchVersion, "nondeterministic" | "diff
 
 /** The year overview's source mark for a part's time: r, b, b≈, with ! when unreliable. */
 export function timeMark(t: PartTime): { mark: string; title: string } {
-  if (t.source !== "bench") return { mark: "r", title: "fastest correct run" };
+  const solve = t.timing === "harness" ? " · the solve call alone (aoc's timing harness), not the process" : "";
+  if (t.source !== "bench") return { mark: "r", title: "fastest correct run" + solve };
   let title = t.canonical ? "benchmark median" : "benchmark median (gate failed: not comparable)";
   let mark = t.canonical ? "b" : "b≈";
   if (t.nondeterministic) {
     mark += "!";
     title += " · unreliable: its runs printed different answers";
   }
-  return { mark, title };
+  return { mark, title: title + solve };
 }
 
 /**

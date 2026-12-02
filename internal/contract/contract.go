@@ -36,6 +36,9 @@ type File struct {
 	Build    string `toml:"build,omitempty" doc:"default build command"`
 	Run      string `toml:"run,omitempty" doc:"default run command"`
 	Test     string `toml:"test,omitempty" doc:"default test command (aoc test), e.g. go test ./{dir}"`
+	// Timing is how speed runs and benchmarks are timed (TimingProcess,
+	// TimingHarness); "" is process.
+	Timing string `toml:"timing,omitempty" doc:"how speed runs and benchmarks are timed: process (default: the run's process, start to exit) | harness (Go: aoc builds the solution's package with its own main around solve(part int, input string) (R, error) and times that one call; process timing when the package has no such solve)"`
 	// Layout and SolutionDir say where a day's code lives (dNN/aoc.toml is
 	// read from the day directory).
 	Layout      string `toml:"layout,omitempty" doc:"day directory, placeholders {day} {dd} (default d{dd})"`
@@ -98,7 +101,12 @@ default debug for samples, speed for your input, always speed for benchmarks): A
 environment, {mode} in commands, and {tags} = "" | DEBUG | DEBUG,DRAW for go build -tags "{tags}".
 Each mode is built separately. Channels: stdout is the answer (last line), stderr debug output,
 drawings are .jsonl frames files in $AOC_OUT.
-Optional self-timing: print a line {"aoc_timing_ns": N} on stderr. Without aoc.toml, a
+Optional self-timing: print a line {"aoc_timing_ns": N} on stderr. timing = "harness" (Go) times
+only the solve call: aoc builds the package with a generated main (the solution's main renamed,
+nothing in the repo changed) that reads the input, calls solve(part, input) once between two
+clock reads, prints the answer as fmt.Println does (an error: "part N: <err>" on stderr, exit
+status 3) and reports the time on a private descriptor; speed runs and benchmarks then record
+solve_ns next to the process times. Without aoc.toml, a
 Makefile with targets run-dDD-pP (INPUT=<path>), optional build-dDD, and AOC_EXECUTOR := <name>
 (extra solutions: run-dDD-pP-NAME, build-dDD-NAME, test-dDD-NAME)
 follows the same contract. The optional test command (aoc test; Makefile target test-dDD)
@@ -137,6 +145,37 @@ type Plan struct {
 	// BuildKey identifies the build so identical builds run once per
 	// invocation: the expanded command and the mode.
 	BuildKey string
+	// Timing is the contract's timing method (TimingProcess or
+	// TimingHarness); the runner and benchmarks decide per run whether
+	// the harness can be used (package harness).
+	Timing string
+}
+
+// Timing methods (aoc.toml timing).
+const (
+	// TimingProcess times the run's process, start to exit (the default).
+	TimingProcess = "process"
+	// TimingHarness times the solve call alone, with a harness main aoc
+	// builds around the solution's solve function (Go).
+	TimingHarness = "harness"
+)
+
+// CheckTiming validates an aoc.toml timing value ("" is process).
+func CheckTiming(t string) error {
+	switch t {
+	case "", TimingProcess, TimingHarness:
+		return nil
+	}
+	return fmt.Errorf("timing %q: use %s or %s", t, TimingProcess, TimingHarness)
+}
+
+// Timing is the repo's timing method: TimingProcess unless aoc.toml says
+// harness (a Makefile contract has no setting).
+func (c *Contract) Timing() string {
+	if c.toml != nil && c.toml.Timing == TimingHarness {
+		return TimingHarness
+	}
+	return TimingProcess
 }
 
 // ErrNoContract means neither aoc.toml nor a Makefile exists.
@@ -183,6 +222,9 @@ func Load(dir string) (*Contract, error) {
 			if err := checkRel(p.v); err != nil {
 				return nil, fmt.Errorf("%s: %s: %w", filepath.Join(dir, "aoc.toml"), p.key, err)
 			}
+		}
+		if err := CheckTiming(f.Timing); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "aoc.toml"), err)
 		}
 		if f.Shared != nil {
 			for _, p := range f.Shared.Paths {
@@ -285,12 +327,13 @@ func (m *makefile) resolve(day, part int, solution, input, mode string) (Plan, e
 		return Plan{}, fmt.Errorf("Makefile: no target %s", run)
 	}
 	p := Plan{
+		Timing:   TimingProcess,
 		Executor: m.executor,
 		Run:      fmt.Sprintf("make --no-print-directory -s %s INPUT=%s", run, ShellQuote(input)),
 	}
 	if b := fmt.Sprintf("build-d%02d%s", day, suffix(solution)); m.has(b) {
 		p.Build = "make --no-print-directory -s " + b
-		p.BuildKey = buildKey(p.Build, mode)
+		p.BuildKey = BuildKey(p.Build, mode)
 	}
 	if p.Executor == "" {
 		return p, ErrNoExecutor

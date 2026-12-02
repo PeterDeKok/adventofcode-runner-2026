@@ -8,6 +8,9 @@ describe("watch runs", () => {
 
   it("say where the watcher is", () => {
     expect(resultText(ok("42"))).toBe("✓ samples · ✓ input 42 (1.3 ms)");
+    const solved = ok("42");
+    solved.input = { ...solved.input!, solve_ns: 1_650 };
+    expect(resultText(solved)).toBe("✓ samples · ✓ input 42 (1.6 µs solve)");
     expect(resultText(bad())).toBe("✗ samples 1/2 (sample abc: got 7, want 5) · input not run");
     expect(resultText({ at: "t", part: 1, samples: 0, passed: 0, error: "personal input not fetched yet" })).toBe("✗ personal input not fetched yet");
     const st = { year: 2026, day: 1, part: 1, repo: "/r", state: "samples" as const, started: "", runs: 0, dashboard: true, clients: 0, how: "inotify", idle_ns: 0 };

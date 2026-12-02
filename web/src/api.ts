@@ -56,6 +56,7 @@ export interface Running { args: string[]; started: string }
 export interface Metrics {
   wall_ns?: number; user_ns?: number; sys_ns?: number; peak_rss?: number;
   instructions?: number; self_ns?: number; build_ns?: number;
+  solve_ns?: number; // the solve call alone, timed by aoc's harness (aoc.toml timing = "harness")
 }
 export type Verdict = "correct" | "wrong" | "unverified" | "timed_out" | "failed";
 export interface Run {
@@ -65,6 +66,8 @@ export interface Run {
   verdict: Verdict; reason?: string; gate?: boolean;
   executor?: string; mode: string; repo?: string; form?: string; commit?: string; dirty?: boolean;
   metrics: Metrics; measurement_version: number;
+  timing?: "harness" | "process"; // harness: metrics.solve_ns is the runtime; process: the harness was asked for but not used (timing_note)
+  timing_note?: string;
   seq: number; label: string;
   output?: boolean; // what it printed is recorded (GET .../runs/{id}/output)
   files?: number; files_cut?: boolean; // what it wrote to AOC_OUT (GET .../runs/{id}/files)
@@ -82,7 +85,7 @@ export interface Run {
 export interface WatchResult {
   at: string; part: number; code?: string; samples: number; passed: number; blocked?: boolean;
   sample_note?: string; error?: string;
-  input?: { id: string; verdict: Verdict; answer?: string; reason?: string; wall_ns?: number };
+  input?: { id: string; verdict: Verdict; answer?: string; reason?: string; wall_ns?: number; solve_ns?: number };
 }
 /** A day's watcher: re-runs on save (internal/watch Status). */
 export interface WatchStatus {
@@ -167,7 +170,8 @@ export interface Preview {
   warnings?: Warning[]; hints?: Warning[];
 }
 export interface Part {
-  part: number; accepted?: string; best_wall_ns?: number; latest?: Run;
+  part: number; accepted?: string; latest?: Run;
+  best_ns?: number; best_timing?: "harness" | "process"; // the fastest correct speed run: its solve time (harness), else its process time
   default_answer?: string; from_run?: number; from_run_id?: string; preview?: Preview; wrong_count: number;
   from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, number>;
@@ -205,6 +209,7 @@ export interface BenchStatus {
 /** A solved part's time: benchmark median, else the fastest correct run. */
 export interface PartTime {
   day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean;
+  timing?: "harness"; // ns is the solve call alone (aoc's timing harness), not the process
   nondeterministic?: boolean; // the benchmark's runs gave different answers: its time is unreliable
 }
 export interface BoxStats { n: number; min: number; q1: number; median: number; q3: number; max: number; total: number }
@@ -224,6 +229,7 @@ export interface BenchVersion {
   solution: string; part: number; code: string; commit?: string; dirty?: boolean;
   code_hash?: string; // the day's code it measured: of the code now when it is DayView.code_hash (absent: older results)
   median_ns?: number; lo_ns?: number; hi_ns?: number; runs: number;
+  timing?: "harness"; wall_median_ns?: number; // harness: the times are the solve call alone; wall_median_ns the process's
   verdict: string; reason?: string; canonical: boolean; team?: boolean; personal: boolean; at: string;
   nondeterministic?: boolean; differs?: string; // its runs printed different answers ("7291 ×8 · 7290 ×5"): times unreliable
 }

@@ -32,6 +32,7 @@ describe("benchmarks", () => {
     expect(timeMark({ ...t, canonical: false, nondeterministic: true }))
       .toEqual({ mark: "b≈!", title: "benchmark median (gate failed: not comparable) · unreliable: its runs printed different answers" });
     expect(timeMark({ ...t, source: "run", nondeterministic: true }).mark).toBe("r");
+    expect(timeMark({ ...t, timing: "harness" }).title).toBe("benchmark median · the solve call alone (aoc's timing harness), not the process");
   });
 });
 

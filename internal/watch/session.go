@@ -61,6 +61,7 @@ type RunResult struct {
 	Answer  string `json:"answer,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	WallNS  *int64 `json:"wall_ns,omitempty"`
+	SolveNS *int64 `json:"solve_ns,omitempty"` // the timing harness's solve time, when it measured one
 }
 
 // States of a watcher.

@@ -408,6 +408,8 @@ func dur(ns *int64) string {
 	}
 	d := time.Duration(*ns)
 	switch {
+	case d < 10*time.Microsecond:
+		return d.Round(10 * time.Nanosecond).String() // solve times (the timing harness) are this small
 	case d < time.Millisecond:
 		return d.Round(time.Microsecond).String()
 	case d < time.Second:
@@ -433,6 +435,9 @@ func mem(b *int64) string {
 
 func metricsLine(r runs.Record) string {
 	s := fmt.Sprintf("wall %s  cpu %s  mem %s", dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
+	if r.Metrics.SolveNS != nil {
+		s = fmt.Sprintf("solve %s  ", dur(r.Metrics.SolveNS)) + s
+	}
 	if r.Metrics.Instructions != nil {
 		s += fmt.Sprintf("  instr %.3gG", float64(*r.Metrics.Instructions)/1e9)
 	}
@@ -444,6 +449,9 @@ func metricsLine(r runs.Record) string {
 	}
 	if v := contract.RunMode(r.Variant); v != contract.ModeSpeed {
 		s += "  [" + v + "]" // timings with debug code in them
+	}
+	if r.TimingNote != "" {
+		s += "  [" + r.TimingNote + "]"
 	}
 	return s
 }

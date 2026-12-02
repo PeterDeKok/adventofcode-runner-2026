@@ -80,7 +80,7 @@ func partScoped(t string) bool {
 // integers, and fixed words.
 const (
 	KeyRuntime         = "Runtime"
-	KeyRuntimeMethod   = "Runtime-Method"   // benchmark-median | fastest-run
+	KeyRuntimeMethod   = "Runtime-Method"   // benchmark-median | fastest-run, -solve appended when the timing harness measured it
 	KeyRuntimeSamples  = "Runtime-Samples"  // measured runs (benchmark only)
 	KeyRuntimeGate     = "Runtime-Gate"     // canonical | non-canonical (benchmark only)
 	KeyRuntimeExecutor = "Runtime-Executor" // vm-dev | native | vm (fastest-run only)
@@ -95,13 +95,23 @@ const (
 	KeyRunner          = "Runner"           // aoc and its version
 )
 
-// Runtime methods and gates.
+// Runtime methods and gates. A Runtime the timing harness measured (the
+// solve call alone, aoc.toml timing = "harness") says so in its
+// Runtime-Method: MethodBenchmarkSolve, MethodFastestSolve.
 const (
-	MethodBenchmark = "benchmark-median"
-	MethodFastest   = "fastest-run"
-	GateCanonical   = "canonical"
-	GateNon         = "non-canonical"
+	MethodBenchmark      = "benchmark-median"
+	MethodFastest        = "fastest-run"
+	MethodBenchmarkSolve = MethodBenchmark + SolveSuffix
+	MethodFastestSolve   = MethodFastest + SolveSuffix
+	GateCanonical        = "canonical"
+	GateNon              = "non-canonical"
 )
+
+// SolveSuffix ends the Runtime-Method of a solve time.
+const SolveSuffix = "-solve"
+
+// TimingHarness is Runtime.Timing for a solve time (runs.TimingHarness).
+const TimingHarness = "harness"
 
 // Trailer is one `Key: value` line.
 type Trailer struct {
@@ -188,6 +198,18 @@ type Runtime struct {
 	Executor string `json:"executor,omitempty"` // fastest run: where it ran
 	PeakRSS  int64  `json:"peak_rss,omitempty"` // bytes; 0: not measured
 	Run      int    `json:"run,omitempty"`      // fastest run: its #N in the day's log
+	// Timing is TimingHarness when NS is the solve call alone (the timing
+	// harness), "" for the process's time.
+	Timing string `json:"timing,omitempty"`
+}
+
+// MethodValue is the Runtime-Method trailer's value: the method, with
+// SolveSuffix for a solve time.
+func (rt Runtime) MethodValue() string {
+	if rt.Timing == TimingHarness {
+		return rt.Method + SolveSuffix
+	}
+	return rt.Method
 }
 
 // Part is what is known about one part for its commit; nil pointers and
@@ -236,7 +258,7 @@ func runtimeTrailers(p Part) []Trailer {
 	if rt == nil {
 		return nil
 	}
-	ts := []Trailer{{KeyRuntime, Duration(time.Duration(rt.NS))}, {KeyRuntimeMethod, rt.Method}}
+	ts := []Trailer{{KeyRuntime, Duration(time.Duration(rt.NS))}, {KeyRuntimeMethod, rt.MethodValue()}}
 	if rt.Method == MethodBenchmark {
 		if rt.Samples > 0 {
 			ts = append(ts, Trailer{KeyRuntimeSamples, strconv.Itoa(rt.Samples)})

@@ -24,10 +24,21 @@ func TestBestWallCountsSpeedRunsOnly(t *testing.T) {
 			Metrics: runs.Metrics{WallNS: runs.I64(ns)}}
 	}
 	recs := []runs.Record{rec("debug", 10), rec("draw", 20), rec("", 300), rec("speed", 400)}
-	if b := bestWall(recs, st, 2026, 2, 1); b == nil || *b != 300 {
-		t.Fatalf("best %v, want 300 (the older run without a mode)", b)
+	if b, how := bestTime(recs, st, 2026, 2, 1); b == nil || *b != 300 || how != runs.TimingProcess {
+		t.Fatalf("best %v %s, want 300 (the older run without a mode)", b, how)
 	}
-	if b := bestWall(recs[:2], st, 2026, 2, 0); b != nil {
+	if b, _ := bestTime(recs[:2], st, 2026, 2, 0); b != nil {
 		t.Fatalf("debug and draw runs only: %v, want none", *b)
+	}
+	// A harness-timed run's solve time beats any process time, and is
+	// compared with other solve times.
+	solved := func(wall, solve int64) runs.Record {
+		r := rec("speed", wall)
+		r.Metrics.SolveNS, r.Timing = runs.I64(solve), runs.TimingHarness
+		return r
+	}
+	recs = append(recs, solved(900, 40), solved(800, 25), solved(700, 60))
+	if b, how := bestTime(recs, st, 2026, 2, 1); b == nil || *b != 25 || how != runs.TimingHarness {
+		t.Fatalf("best %v %s, want the solve time 25", b, how)
 	}
 }

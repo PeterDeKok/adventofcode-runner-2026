@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
@@ -132,8 +133,12 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 			Personal: en.input.Answers.Personal, Commit: commit, Dirty: dirty, Tree: tree,
 			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Machine: e.MachineID,
 			Bench: sum.Bench, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
-			Measurement: runs.MeasurementVersion, Warmups: e.Warmups, Key: en.key, Team: sum.Commit,
+			Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups, Key: en.key, Team: sum.Commit,
 			Code: dayCode(c, en.day, files), Answers: en.answers,
+		}
+		r.Timing, r.TimingNote = en.recordedTiming()
+		if r.Timing == runs.TimingHarness {
+			r.SolveNS = en.solves
 		}
 		if err := appendLocal(e.LocalRoot, r); err != nil {
 			return sum, err
@@ -187,6 +192,15 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 				// speed, whatever mode runs are in, so no debug or drawing
 				// code is timed.
 				plan, perr := c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
+				var hp harness.Applied
+				if perr == nil {
+					hp = e.withHarness(c, plan, day, part, sol)
+					plan = hp.Plan
+				}
+				timing := runs.TimingProcess
+				if hp.Active {
+					timing = runs.TimingHarness
+				}
 				exeVer := ""
 				if perr == nil {
 					exeVer = e.Machine.Version(plan.Executor)
@@ -198,7 +212,8 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 					sum.Entries++
 					en := &entry{member: me, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan,
 						exeVer: exeVer, recipe: recipeOf(e.Machine, plan.Executor), commit: commit,
-						key: Key(code, exeVer, in.ID, part, e.Profile, runs.MeasurementVersion, sol)}
+						key:     Key(code, exeVer, in.ID, part, e.Profile, runs.Measurement(timing), sol),
+						harness: hp.Active, timingNote: hp.Note}
 					if at, ok := done[en.key]; ok && !j.Force {
 						sum.Cached++
 						if at.After(sum.Reused) {
@@ -220,7 +235,7 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 					}
 					u := byBuild[bk]
 					if u == nil {
-						u = &unit{member: me, dir: dir, plan: plan}
+						u = &unit{member: me, dir: dir, plan: plan, harness: hp.Active, aux: hp.Aux}
 						byBuild[bk] = u
 						units = append(units, u)
 					}

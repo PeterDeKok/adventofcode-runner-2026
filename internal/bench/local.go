@@ -43,8 +43,11 @@ type LocalResult struct {
 	Verdict         string    `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed"`
 	Reason          string    `json:"reason,omitempty" doc:"why it is not correct"`
 	WallNS          []int64   `json:"wall_ns,omitempty" doc:"measured wall times, one per measured run (warmups excluded)"`
+	SolveNS         []int64   `json:"solve_ns,omitempty" doc:"the timing harness's solve times, one per measured run (timing = \"harness\" in aoc.toml; absent: process timing). When present they are the benchmark's runtime"`
+	Timing          string    `json:"timing,omitempty" doc:"harness: solve_ns is the runtime; process: the harness was asked for but not used (timing_note says why); absent: process timing"`
+	TimingNote      string    `json:"timing_note,omitempty" doc:"why a benchmark the contract wanted harness-timed is timed as a process"`
 	PeakRSS         int64     `json:"peak_rss,omitempty" doc:"highest peak memory over the measured runs, bytes"`
-	Measurement     int       `json:"measurement" doc:"measurement method version"`
+	Measurement     int       `json:"measurement" doc:"measurement method version: 1 process timing, 2 the timing harness"`
 	Warmups         int       `json:"warmups" doc:"warmup runs before the measured ones"`
 	Key             string    `json:"key" doc:"cache key: code, executor, input, part, profile, measurement, solution"`
 	Team            string    `json:"team,omitempty" doc:"stats repo commit, when the result also went to the team"`
@@ -52,6 +55,16 @@ type LocalResult struct {
 	// to the runs of the same code, Answers shows whether its runs agreed.
 	Code    string   `json:"code,omitempty" doc:"hash of the day's code that was measured, as runs record it (absent: older results)"`
 	Answers []string `json:"answers,omitempty" doc:"what each run printed, in order: the qualifying run, the warmups, the measured runs (failed and timed-out runs add nothing; absent: older results). More than one distinct answer: nondeterministic, and its times are unreliable"`
+}
+
+// Headline is the benchmark's runtimes as shown: the solve times when the
+// timing harness measured them, else the process wall times; timing says
+// which (runs.TimingHarness, runs.TimingProcess).
+func (r LocalResult) Headline() (ns []int64, timing string) {
+	if r.Timing == runs.TimingHarness && len(r.SolveNS) > 0 {
+		return r.SolveNS, runs.TimingHarness
+	}
+	return r.WallNS, runs.TimingProcess
 }
 
 // Nondeterministic reports whether the benchmark's runs printed more than
@@ -142,22 +155,28 @@ func appendLocal(root string, r LocalResult) error {
 // shown in the history: the result on your own input when there is one
 // (else the latest), with its median and trimmed range.
 type Version struct {
-	Solution  string    `json:"solution"` // "main" for main
-	Part      int       `json:"part"`
-	Code      string    `json:"code"`                // short commit, "+edits <tree>" when dirty
-	CodeHash  string    `json:"code_hash,omitempty"` // the day's code measured (LocalResult.Code): current when it is DayView.code_hash, however git stood (absent: older results)
-	Commit    string    `json:"commit,omitempty"`
-	Dirty     bool      `json:"dirty,omitempty"`
-	MedianNS  int64     `json:"median_ns,omitempty"`
-	LoNS      int64     `json:"lo_ns,omitempty"`
-	HiNS      int64     `json:"hi_ns,omitempty"`
-	Runs      int       `json:"runs"`
-	Verdict   string    `json:"verdict"`
-	Reason    string    `json:"reason,omitempty"`
-	Canonical bool      `json:"canonical"`
-	Team      bool      `json:"team,omitempty"` // also in the team's stats
-	Personal  bool      `json:"personal"`       // measured on your own input
-	At        time.Time `json:"at"`
+	Solution string `json:"solution"` // "main" for main
+	Part     int    `json:"part"`
+	Code     string `json:"code"`                // short commit, "+edits <tree>" when dirty
+	CodeHash string `json:"code_hash,omitempty"` // the day's code measured (LocalResult.Code): current when it is DayView.code_hash, however git stood (absent: older results)
+	Commit   string `json:"commit,omitempty"`
+	Dirty    bool   `json:"dirty,omitempty"`
+	// MedianNS, LoNS and HiNS are of the headline times: the solve times
+	// when Timing is harness, else the process wall times.
+	MedianNS int64  `json:"median_ns,omitempty"`
+	LoNS     int64  `json:"lo_ns,omitempty"`
+	HiNS     int64  `json:"hi_ns,omitempty"`
+	Timing   string `json:"timing,omitempty"` // harness: the solve call alone; absent: the process
+	// WallMedianNS is the process wall time's median when the headline is
+	// the solve time (for comparison).
+	WallMedianNS int64     `json:"wall_median_ns,omitempty"`
+	Runs         int       `json:"runs"`
+	Verdict      string    `json:"verdict"`
+	Reason       string    `json:"reason,omitempty"`
+	Canonical    bool      `json:"canonical"`
+	Team         bool      `json:"team,omitempty"` // also in the team's stats
+	Personal     bool      `json:"personal"`       // measured on your own input
+	At           time.Time `json:"at"`
 	// Nondeterministic: its runs printed different answers, so the times
 	// are unreliable (the code did different work between runs); Differs
 	// says which, "7291 ×8 · 7290 ×5".
@@ -226,8 +245,12 @@ func History(rs []LocalResult, n int) []Version {
 	for _, g := range groups {
 		for _, a := range byGroup[g] {
 			r, v := a.best, a.v
-			v.MedianNS = team.Median(r.WallNS)
-			v.LoNS, v.HiNS, v.Runs = team.TrimmedRange(r.WallNS)
+			ns, timing := r.Headline()
+			v.MedianNS = team.Median(ns)
+			v.LoNS, v.HiNS, v.Runs = team.TrimmedRange(ns)
+			if timing == runs.TimingHarness {
+				v.Timing, v.WallMedianNS = timing, team.Median(r.WallNS)
+			}
 			v.Verdict, v.Reason, v.Canonical, v.Team, v.Personal, v.At = r.Verdict, r.Reason, r.Bench == "canonical", r.Team != "", r.Personal, r.At
 			v.Nondeterministic, v.Differs = r.Nondeterministic(), r.Differs()
 			out = append(out, v)
