@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"net"
@@ -31,6 +32,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/daycode"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // Server serves the dashboard and API.
@@ -74,6 +76,8 @@ type Server struct {
 	// substitute the machine).
 	benchEngine func(log io.Writer) *bench.Engine
 	ctx         context.Context // the serve context (nil in tests)
+
+	clientErrs clientErrLimiter // dashboard error reports (clienterror.go)
 
 	fetches fetchQueue  // on-demand fetches of days not stored yet
 	origins originCache // repos' origin remotes, for the leaderboard rank
@@ -142,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/watch/follow", s.handleWatchFollow)
 	api.HandleFunc("GET /api/settings", s.handleSettings)
 	api.HandleFunc("PUT /api/settings", s.handleSaveSettings)
+	api.HandleFunc("POST /api/client-error", s.handleClientError)
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.requireToken(api))
@@ -243,7 +248,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "The dashboard is not built into this binary. Run `make web build` (needs Node) or use the CLI.")
 		return
 	}
-	meta := fmt.Sprintf(`<meta name="aoc-session" content="%s">`, s.Token)
+	// The version rides along for the crash screen, which must not need the API.
+	meta := fmt.Sprintf(`<meta name="aoc-session" content="%s"><meta name="aoc-version" content="%s">`,
+		s.Token, html.EscapeString(version.String()))
 	b = bytes.Replace(b, []byte(tokenPlaceholder), []byte(meta), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

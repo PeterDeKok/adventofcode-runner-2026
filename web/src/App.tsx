@@ -33,6 +33,7 @@ import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./
 import { confirmTarget, sampleKey } from "./storysamples";
 import { loadPublic, maskResult, newFaker, OFF_TO, publicApi, savePublic } from "./publicmode";
 import { PublicCtx } from "./publicview";
+import { ErrorBoundary } from "./crash";
 
 type Tab = "mine" | "team" | "settings";
 const tabs: Tab[] = ["mine", "team", "settings"];
@@ -988,29 +989,33 @@ export function App(props: { token: string }) {
           </div>
         )}
         {tab === "team" && (
+          <ErrorBoundary section="team view" resetKey={`${state.year}`}>
           <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} bench={benchView}
             onQueue={async (members, days, force) => {
               try { await api.benchJob(members, days, force); await loadBench(); return null; }
               catch (e) { return String(e instanceof Error ? e.message : e); }
             }}
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />
+          </ErrorBoundary>
         )}
-        {tab === "settings" && <Settings api={api} onSaved={() => { void loadState(); }} onPublic={setPub} />}
+        {tab === "settings" && <ErrorBoundary section="settings"><Settings api={api} onSaved={() => { void loadState(); }} onPublic={setPub} /></ErrorBoundary>}
         {/* 36: calendar, then the year overview view or the day view */}
         {tab === "mine" && <Calendar days={state.days} current={day} now={now} onPick={(d) => { pickDay(d); closeOverview(); }} />}
         {tab === "mine" && ovOpen && (overview && overview.year === state.year
-          ? <YearView v={overview} days={state.days} currentYear={state.default_year} next={state.next_unlock} now={now} day={day}
-              onOpen={(d) => { pickDay(d); closeOverview(); }} onCatchUp={() => setCatchingUp(true)} />
+          ? <ErrorBoundary section="year overview" resetKey={`${state.year}`}><YearView v={overview} days={state.days} currentYear={state.default_year} next={state.next_unlock} now={now} day={day}
+              onOpen={(d) => { pickDay(d); closeOverview(); }} onCatchUp={() => setCatchingUp(true)} /></ErrorBoundary>
           : <p className="muted">loading the year overview…</p>)}
         {tab === "mine" && !ovOpen && view && stripModel && (
+          <ErrorBoundary section="solve strip" resetKey={`${state.year}/${day}`}>
           <SolveStrip m={stripModel} onPart={(p) => setPart(p)} onAction={stripAction} busy={busy || !!running} ready={strip} onFix={(p) => void fixProblem(p)}
             onButton={() => {
               const k = stripModel.button.kind;
               if (k === "commit") { if (canCommit(view)) setCommitting(true); } else if (k === "next") goNext(); else void submit();
             }} />
+          </ErrorBoundary>
         )}
         {tab === "mine" && !ovOpen && view && view.day === day && (
-          <>
+          <ErrorBoundary section="day view" resetKey={`${state.year}/${day}`}>
             <DayTabs tab={dayTab} labels={tabLabels(view, curPart)} onTab={setDayTab} />
             <section className="daytab-body" hidden={dayTab !== "story"} aria-label="story">
               {checklistShown ? (
@@ -1077,7 +1082,7 @@ export function App(props: { token: string }) {
               <HelpBody api={api} onPick={(l) => setCmd(l)} info={upd} busy={updBusy} message={updMsg}
                 onCheck={() => void updateAction("check")} onUpdate={() => void updateAction("apply")} onRestart={() => void updateAction("restart")} />
             </section>
-          </>
+          </ErrorBoundary>
         )}
         {cmd !== null && (
           <CommandBar api={api} initial={cmd} last={fk && last ? maskResult(fk, last) : last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />

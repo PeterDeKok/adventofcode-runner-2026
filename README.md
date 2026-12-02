@@ -1052,6 +1052,8 @@ line shows what is running, another command is refused at once, and `x` or
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
 
+If the dashboard crashes it says so ("The dashboard crashed", or "The day view crashed" for one section, with `[copy]`) instead of going blank, and every dashboard error lands in the daemon's log as `dashboard error` (`journalctl --user -u aoc-daemon`; at most 5 a minute).
+
 From 10 minutes before each day's unlock, a strip at the top of every view
 (any tab, any year) counts down: `Day 2 unlocks in 9:41 · [go to day 2]`.
 Only a click or `G` goes there; the dashboard never moves by itself. On
