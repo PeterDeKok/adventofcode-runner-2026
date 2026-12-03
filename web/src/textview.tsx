@@ -15,6 +15,8 @@ import { FONT, inkOf, overviewRgba, plainStyle, runsOf, SQUARE_TEXT, TEXT, type 
 import { extent, fitScale, visibleCells, type Cells, type Size, type View } from "./viewport";
 import { drawHeight, useViewport, ZoomBar, type Start } from "./zoompan";
 import type { Style } from "./ansi";
+import type { MarkLayer } from "./marks";
+import { drawMarksExport, paintMarks } from "./markdraw";
 
 const FAMILY = `"Source Code Pro", ui-monospace, monospace`;
 /** Below this many device pixels a character is not drawn as text: the overview instead. */
@@ -242,8 +244,9 @@ function useFontGen(): number {
  * pixels at one device pixel each, as the view draws it (text cells, not
  * squashed), in fg. ov: the overview image, kept across a video's frames.
  */
-export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, content: Size, view: View, box: Size, fg: string, ov: { current: Overview | null }) {
+export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, content: Size, view: View, box: Size, fg: string, ov: { current: Overview | null }, marks?: readonly MarkLayer[]) {
   paint(canvas, { grid, view: { ...view }, content, box, g: TEXT, fg, fontGen: fontGenNow }, ov, 1);
+  if (marks?.length) drawMarksExport(canvas, marks, view, content, box, TEXT);
 }
 export type { Overview };
 
@@ -258,11 +261,13 @@ function percent(s: number): string {
  * frames keeps the view. Fit by default, never enlarging: text that fits
  * shows at its own size. A grid that does not fit as text gets square
  * cells (item 31's squash), so it keeps its shape. start: the view to start
- * in; onStart: told when the [fit] or [1:1] button is used.
+ * in; onStart: told when the [fit] or [1:1] button is used. marks: drawn
+ * over the text on a canvas of their own (a fade repaints only them).
  */
-export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void }) {
-  const { grid, content } = props;
+export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void; marks?: readonly MarkLayer[] }) {
+  const { grid, content, marks } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const over = useRef<HTMLCanvasElement>(null);
   const ov = useRef<Overview | null>(null);
   const fontGen = useFontGen();
   const maxH = drawHeight();
@@ -279,6 +284,9 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
   useLayoutEffect(() => {
     if (canvas.current && vp.box.w > 0 && fg) paint(canvas.current, { grid, view: vp.view, content, box: vp.box, g, fg, fontGen }, ov);
   }, [grid, vp.view, content, vp.box, g, fg, fontGen]);
+  useLayoutEffect(() => {
+    if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, g);
+  }, [marks, vp.view, content, vp.box, g]);
   // As tall as the fitted text, within reason, plus the box's border (the box measures inside it).
   const e = useMemo(() => extent(content, g), [content, g]);
   const height = vp.box.w > 0 ? Math.ceil(Math.min(maxH, Math.max(FONT * 3, e.h * Math.min(1, vp.box.w / e.w)))) + 2 : 240;
@@ -295,6 +303,7 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
       <div ref={vp.ref} className="pixel-box text-box" style={{ height }} tabIndex={0}
         aria-label={`${props.what}: wheel or + and - zoom, drag pans, 0 fits, 1 is actual size`}>
         <canvas ref={canvas} />
+        {marks && <canvas ref={over} className="marks" />}
       </div>
     </div>
   );

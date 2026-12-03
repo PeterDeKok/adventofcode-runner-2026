@@ -9,6 +9,7 @@ import {
   type ExportCtx, type ExportSettings, type Layout, type Rect,
 } from "./exportmodel";
 import type { Shown } from "./framemodel";
+import { marksBounds, type MarkLayer } from "./marks";
 import { drawHeatExport, heatBounds, type HeatLook } from "./heatview";
 import type { CharIndex } from "./pixels";
 import { drawPixelsExport, pixelBounds } from "./pixelview";
@@ -42,22 +43,26 @@ export interface Movie {
   at(k: number): Still;
 }
 
-/** A text grid (the replay screen, a drawing's text view). ov: the overview image, kept across a movie's frames. */
-export function textStill(grid: TextGrid, content: Size, where: string, tag: string, fg: () => string, ov: { current: Overview | null } = { current: null }): Still {
+/**
+ * A text grid (the replay screen, a drawing's text view). ov: the overview
+ * image, kept across a movie's frames. marks: a drawing's marks at that
+ * moment, drawn over it (and inside the crop).
+ */
+export function textStill(grid: TextGrid, content: Size, where: string, tag: string, fg: () => string, ov: { current: Overview | null } = { current: null }, marks?: readonly MarkLayer[]): Still {
   let b: Rect | null | undefined;
   return {
     cell: TEXT.cell, content, where, tag,
-    bounds: () => (b === undefined ? (b = gridBounds(grid)) : b),
-    draw: (canvas, view, box) => drawTextExport(canvas, grid, content, view, box, fg(), ov),
+    bounds: () => (b === undefined ? (b = unionRect(gridBounds(grid), marks ? marksBounds(marks, content) : null)) : b),
+    draw: (canvas, view, box) => drawTextExport(canvas, grid, content, view, box, fg(), ov, marks),
   };
 }
 
-/** A drawing's frame in the pixel view. */
-export function pixelStill(frame: Shown, index: CharIndex, content: Size, where: string, tag: string): Still {
+/** A drawing's frame in the pixel view, with its marks at that moment. */
+export function pixelStill(frame: Shown, index: CharIndex, content: Size, where: string, tag: string, marks?: readonly MarkLayer[]): Still {
   return {
     cell: PIXELS.cell, content, where, tag,
-    bounds: () => pixelBounds(frame, index),
-    draw: (canvas, view, box) => drawPixelsExport(canvas, frame, index, content, view, box),
+    bounds: () => unionRect(pixelBounds(frame, index), marks ? marksBounds(marks, content) : null),
+    draw: (canvas, view, box) => drawPixelsExport(canvas, frame, index, content, view, box, marks),
   };
 }
 

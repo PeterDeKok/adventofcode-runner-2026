@@ -586,6 +586,26 @@ yours, and aoc keeps it:
     ends it): values are the 16 ANSI names (`red`, `bright_red`), CSS colour
     names or hex, or `dim`/`bold`. A row's own ANSI codes win over the
     palette for their cells. Frames without either look as they always did.
+  - **Marks and timing** (text frames; lib/draw's frame options, whose
+    format comment in frames.go is the source of truth): a frame or delta
+    line may carry `"marks": [{"cells": [[y, x], …], "style": "red"},
+    {"poly": [[y, x], …], "style": "cyan"}]`, `"hold": 3` or
+    `"hold_ms": 300`, and `"fade": 5` or `"fade_ms": 500`. They belong to
+    that frame only (the next delta does not inherit them; a frame whose
+    marks changed but rows did not is a delta with an empty list). A
+    `{"defaults": {"hold": 3, "fade_ms": 500}}` line gives hold and fade
+    to the frames after it that name none, until the next one (`{}`
+    resets). The player's tick is 1000/fps ms; a frame lasts its hold
+    (else one tick). A highlight tints its cells (40%) and outlines them,
+    a poly is a closed line through cell centres, in a palette colour (an
+    unknown one: the accent); both are drawn over the text and pixel views
+    (not the heat view), clipped to the grid. When a frame ends its marks
+    fade out over its fade (else they go with it), under the later
+    frames' marks; marks fading from more than 512 frames back are not
+    drawn. Playing animates the fades smoothly; paused or scrubbed, the
+    player shows the moment the frame starts. Exports follow the same
+    timeline, with a still every tick while marks fade. Unknown fields
+    are ignored; files without these play one frame per tick as before.
   - **Heat frames:** numbers instead of text, one per cell (lib/draw's heat
     writer). The file's first line is a header,
     `{"heat": {"scale": "gyr", "min": 0, "max": 50, "zero": "clear"}}`:

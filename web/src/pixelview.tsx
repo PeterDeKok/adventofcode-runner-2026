@@ -7,9 +7,11 @@ import type { Style } from "./ansi";
 import type { Row, Shown } from "./framemodel";
 import { autoColours, autoShape, charLooks, contrast, countChars, escLook, levelFor, parseRgb, type CharIndex, type Look } from "./pixels";
 import { drawHeight, useViewport, ZoomBar } from "./zoompan";
-import { visibleCells, type Size, type View } from "./viewport";
+import { PIXELS, visibleCells, type Size, type View } from "./viewport";
 import { inkBounds, type Rect } from "./exportmodel";
 import type { Glyph } from "./viz";
+import type { MarkLayer } from "./marks";
+import { drawMarksExport, paintMarks } from "./markdraw";
 
 const TEXT = "#cccccc"; // --text: a palette entry with no colour of its own
 const DIMMED = "#55556a"; // --dim: background characters, when big enough to show
@@ -219,8 +221,9 @@ function looksOf(frame: Shown, index: CharIndex): Look[] {
 }
 
 /** A frame drawn for an export (exportdraw.ts): into canvas, box pixels, as the view draws it at that scale. */
-export function drawPixelsExport(canvas: HTMLCanvasElement, frame: Shown, index: CharIndex, content: Size, view: View, box: Size) {
+export function drawPixelsExport(canvas: HTMLCanvasElement, frame: Shown, index: CharIndex, content: Size, view: View, box: Size, marks?: readonly MarkLayer[]) {
   paint(canvas, { rows: frame.rows, index, looks: looksOf(frame, index), view, content, box }, 1);
+  if (marks?.length) drawMarksExport(canvas, marks, view, content, box, PIXELS);
 }
 
 /** A frame's drawn cells: those with a colour (background characters are not drawn). */
@@ -262,11 +265,12 @@ function Legend(props: { chars: readonly string[]; looks: Look[]; counts: Uint32
 /**
  * A frame on a canvas, zoomed and panned (zoompan.tsx), with its legend.
  * content: the drawing's largest frame in cells, so the view does not jump
- * while playing.
+ * while playing. marks: drawn over the cells on a canvas of their own.
  */
-export function PixelView(props: { frame: Shown; index: CharIndex; content: Size }) {
+export function PixelView(props: { frame: Shown; index: CharIndex; content: Size; marks?: readonly MarkLayer[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { frame, index, content } = props;
+  const over = useRef<HTMLCanvasElement>(null);
+  const { frame, index, content, marks } = props;
   const vp = useViewport(content);
   // Count first: indexing the rows may add characters the parse missed.
   const counts = useMemo(() => countChars(frame.rows, index), [frame, index]);
@@ -276,6 +280,9 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
   useLayoutEffect(() => {
     if (canvas.current && vp.box.w > 0) paint(canvas.current, { rows: frame.rows, index, looks, view: vp.view, content, box: vp.box });
   }, [frame, index, looks, vp.view, content, vp.box]);
+  useLayoutEffect(() => {
+    if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, PIXELS);
+  }, [marks, vp.view, content, vp.box]);
   // As tall as the drawing's shape asks at the box's width, within reason.
   const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   return (
@@ -284,6 +291,7 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
       <div ref={vp.ref} className="pixel-box" style={{ height }} tabIndex={0}
         aria-label="pixel view: wheel or + and - zoom, drag pans, 0 fits, 1 is one pixel per cell">
         <canvas ref={canvas} />
+        {marks && <canvas ref={over} className="marks" />}
       </div>
       <Legend chars={index.chars} looks={looks} counts={counts} />
     </div>

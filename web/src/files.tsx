@@ -3,6 +3,7 @@ import type { Api } from "./api";
 import { DRAW_MAX, nearestX, parseData, sortedSeries, thinLine, ticks, type Frames, type Points } from "./viz";
 import { fileView } from "./runtab";
 import { fileNotes, frameCounter, FrameModel, type Shown } from "./framemodel";
+import { exportSteps, Timeline, type MarkLayer } from "./marks";
 import { drawingGrids, exportBlocked, type ExportCtx } from "./exportmodel";
 import { heatStill, pixelStill, readTheme, textStill, type Movie, type Still } from "./exportdraw";
 import { ExportButtons } from "./exportdialog";
@@ -174,6 +175,11 @@ const themeFg = () => readTheme().fg;
  * compact lines as they are shown; as text, or as pixels (automatically
  * for big drawings; the choice is remembered per drawing name). A heat
  * file is numbers, not text: always the heat view, no text view.
+ *
+ * Frames play along their timeline (marks.ts): a frame lasts its hold,
+ * one tick (1000/fps ms) unless the file says otherwise. While playing,
+ * the moment advances every animation frame, so fading marks fade
+ * smoothly; paused, the player shows the moment frame i starts.
  */
 export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportCtx }) {
   const { data, name } = props;
@@ -186,50 +192,73 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
   const [i, setI] = useState(count - 1);
   const [playing, setPlaying] = useState(false);
   const [fps, setFps] = useState(10);
+  const tl = useMemo(() => new Timeline(data.frames, fps), [data, fps]);
+  const hasMarks = useMemo(() => data.frames.some((x) => x.marks), [data]);
+  // While playing, the moment on the timeline (ms) when marks fade; otherwise null: the moment frame i starts.
+  const [t, setT] = useState<number | null>(null);
+  const iRef = useRef(i);
+  iRef.current = i;
   useEffect(() => {
     if (!playing) return;
-    if (i >= count - 1) { setPlaying(false); return; }
-    const t = setTimeout(() => setI((x) => x + 1), 1000 / fps);
-    return () => clearTimeout(t);
-  }, [playing, i, fps, count]);
+    if (iRef.current >= count - 1) { setPlaying(false); return; }
+    let now = tl.start[iRef.current], last = performance.now(), raf = 0;
+    const step = (ts: number) => {
+      now += Math.min(250, Math.max(0, ts - last)); // a hidden tab pauses the clock rather than leaping on
+      last = ts;
+      const k = tl.indexAt(now);
+      if (k >= count - 1) { setI(count - 1); setPlaying(false); return; }
+      setI(k);
+      if (tl.fades) setT(now);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(raf); setT(null); };
+  }, [playing, tl, count]);
   const f = useMemo(() => model.frame(i), [model, i]);
+  const layers = useMemo(() => (hasMarks ? tl.layers(i, t ?? tl.start[i]) : undefined), [hasMarks, tl, i, t]);
   // Public mode: the text faked cell by cell, colours kept (publicmode.ts gridMasker).
   const pub = usePublic();
   const mask = useMemo(() => (pub ? gridMasker(pub) : null), [pub]);
   const grid = useMemo(() => (mask ? mask(frameGrid(f)) : frameGrid(f)), [f, mask]);
   const notes = useMemo(() => fileNotes(props.data), [props.data]);
 
-  // Export: the frame shown, in the view shown, and all frames at the player's pace.
+  // Export: the frame shown (its marks as they are now), in the view shown,
+  // and all frames along the timeline at the player's pace, with in-between
+  // stills a tick apart where marks fade (marks.ts exportSteps).
   // Text carries public mode's fakes (drawingGrids); pixels and heat are covered then, so not exported.
   const view = data.heat ? "heat" : mode === "pixels" ? "pixels" : "text";
   const blocked = exportBlocked(!!pub, view);
   const heatLook = useRef<HeatLook | null>(null);
   const exportCtx = useMemo(() => ({ ...props.ctx, name: name ?? "drawing" }), [props.ctx, name]);
   const placeOf = (s: Shown): [string, string] => [frameCounter(s, count), `frame-${s.n ?? s.index + 1}`];
-  const stillOf = (s: Shown, g: TextGrid | null): Still => {
+  const stillOf = (s: Shown, g: TextGrid | null, ml?: readonly MarkLayer[]): Still => {
     const [where, tag] = placeOf(s);
-    if (view === "text") return textStill(g ?? frameGrid(s), content, where, tag, themeFg);
-    if (view === "pixels") return pixelStill(s, index, content, where, tag);
+    if (view === "text") return textStill(g ?? frameGrid(s), content, where, tag, themeFg, undefined, ml);
+    if (view === "pixels") return pixelStill(s, index, content, where, tag, ml);
     return heatStill(s, () => heatLook.current, content, where, tag);
   };
-  const still = useMemo(() => (blocked ? null : stillOf(f, grid)), [f, grid, view, blocked, index, content, count]);
+  const still = useMemo(() => (blocked ? null : stillOf(f, grid, layers)), [f, grid, layers, view, blocked, index, content, count]);
   const movie = useMemo(() => {
     if (blocked || count < 2) return undefined;
     return (): Movie => {
       const m = new FrameModel(data);
       const grids = drawingGrids(m, pub);
       const ov = { current: null };
+      const line = new Timeline(data.frames, fps);
+      const steps = exportSteps(line);
       return {
-        times: Array.from({ length: count }, (_, k) => (k * 1000) / fps), last: 1000 / fps,
+        times: steps.times, last: steps.last,
         at(k) {
-          const s = m.frame(k);
-          if (view !== "text") return stillOf(s, null);
+          const fi = steps.frame[k];
+          const s = m.frame(fi);
+          const ml = hasMarks ? line.layers(fi, steps.times[k]) : undefined;
+          if (view !== "text") return stillOf(s, null, ml);
           const [where, tag] = placeOf(s);
-          return textStill(grids(k), content, where, tag, themeFg, ov);
+          return textStill(grids(fi), content, where, tag, themeFg, ov, ml);
         },
       };
     };
-  }, [blocked, count, data, pub, fps, view, index, content]);
+  }, [blocked, count, data, pub, fps, view, index, content, hasMarks]);
   return (
     <div className="replay">
       <div className="tabs">
@@ -253,9 +282,9 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
       {data.heat ? (
         <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} lookRef={heatLook} /></Covered>
       ) : mode === "pixels" ? (
-        <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} /></Covered>
+        <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} marks={layers} /></Covered>
       ) : (
-        <TextView grid={grid} content={content} what="drawing" />
+        <TextView grid={grid} content={content} what="drawing" marks={layers} />
       )}
     </div>
   );
