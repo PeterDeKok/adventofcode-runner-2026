@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coloured, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks } from "./viz";
+import { coloured, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks, type Frames } from "./viz";
 import { color256 } from "./ansi";
 
 describe("parseData", () => {
@@ -25,6 +25,52 @@ describe("parseData", () => {
       const d = parseData(`{"frame":["."]}\n{"delta":${bad},"h":1}\n`);
       expect(d?.kind === "frames" && d.skipped).toBe(1);
     }
+  });
+  it("reads marks and timing per frame, never inherited by a delta", () => {
+    const d = parseData([
+      '{"frame":["...."],"marks":[{"cells":[[0,1],[0,2]],"style":"red"},{"poly":[[0,0],[5,9],[0,3]],"style":"#0f0"}],"hold":3,"fade_ms":500}',
+      '{"delta":[],"h":1,"hold_ms":40,"fade":2}',
+      '{"delta":[[0,0,"#"]],"h":1}',
+    ].join("\n")) as Frames;
+    expect(d.skipped).toBe(0);
+    expect(d.frames[0].marks).toEqual([{ kind: "cells", pts: [0, 1, 0, 2], color: color256(1) }, { kind: "poly", pts: [0, 0, 5, 9, 0, 3], color: "#0f0" }]);
+    expect(d.frames[0].hold).toEqual({ ticks: 3 });
+    expect(d.frames[0].fade).toEqual({ ms: 500 });
+    expect(d.frames[1]).toEqual({ delta: [], h: 1, hold: { ms: 40 }, fade: { ticks: 2 } });
+    expect(d.frames[2]).toEqual({ delta: [[0, 0, "#"]], h: 1 });
+    expect(d.width).toBe(4); // marks outside the grid do not grow it
+  });
+  it("drops malformed marks and points, keeps unknown colours for the viewer's accent", () => {
+    const d = parseData('{"frame":["."],"marks":[{"cells":[[0,0],[1],["a",2],[0.5,1]],"style":"nocolour1"},{"poly":[]},{"other":[[0,0]]},7,{"cells":[[2,3]],"style":"bold"}]}\n') as Frames;
+    expect(d.frames[0].marks).toEqual([{ kind: "cells", pts: [0, 0], color: null }, { kind: "cells", pts: [2, 3], color: null }]);
+    expect((parseData('{"frame":["."],"marks":"x"}\n') as Frames).frames[0].marks).toBeUndefined();
+  });
+  it("takes ms over ticks, ignores bad timing, and applies defaults until the next defaults line", () => {
+    const d = parseData([
+      '{"defaults":{"hold":2,"fade_ms":300,"marks":[]}}',
+      '{"frame":["."],"hold":1,"hold_ms":70}',
+      '{"delta":[],"h":1,"hold":-1,"fade":"x"}',
+      '{"defaults":{"fade":1}}',
+      '{"delta":[],"h":1}',
+      '{"defaults":{}}',
+      '{"delta":[],"h":1}',
+    ].join("\n")) as Frames;
+    expect(d.skipped).toBe(0); // defaults lines are not skipped
+    expect(d.frames.map((f) => [f.hold, f.fade])).toEqual([
+      [{ ms: 70 }, { ms: 300 }],
+      [{ ticks: 2 }, { ms: 300 }],
+      [undefined, { ticks: 1 }],
+      [undefined, undefined],
+    ]);
+  });
+  it("ignores unknown fields, and marks and defaults in heat files", () => {
+    const d = parseData('{"frame":["ab"],"future":{"x":1},"glow":true}\n{"delta":[],"h":1,"later":[1]}\n') as Frames;
+    expect(d.skipped).toBe(0);
+    expect(d.frames).toEqual([{ rows: ["ab"] }, { delta: [], h: 1 }]);
+    const h = parseData('{"heat":{"scale":"gyr"}}\n{"defaults":{"hold":2}}\n{"frame":["A"],"enc":"u1","marks":[{"cells":[[0,0]]}],"hold":3}\n') as Frames;
+    expect(h.skipped).toBe(0);
+    expect(h.frames[0].marks).toBeUndefined();
+    expect(h.frames[0].hold).toBeUndefined();
   });
   it("is null for anything else", () => {
     expect(parseData('{"level":"info"}\n')).toBeNull();

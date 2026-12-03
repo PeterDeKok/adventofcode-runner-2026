@@ -28,6 +28,17 @@
 // lines are ignored. heat.ts decodes the cells when a frame is shown, so
 // here they stay strings; width counts cells, not characters.
 //
+// Marks and timing (lib/draw's frame options; frames.go's format comment
+// is the source of truth): a frame or delta line of a text file may carry
+// "marks": [{"cells": [[y, x], ...], "style": "red"}, {"poly": [[y, x],
+// ...], "style": "cyan"}] (cells highlighted, a closed outline through cell
+// centres), "hold" (ticks of the player) or "hold_ms", and "fade" (ticks) or
+// "fade_ms" (its marks fade out over that after the frame ends). They belong
+// to that frame only: a delta does not inherit them. A defaults line
+// {"defaults": {"hold": 3, "fade_ms": 500}} gives hold and fade to the frames
+// after it that name none, until the next defaults line ({} resets); it is
+// neither a frame nor a skipped line. marks.ts plays them.
+//
 // Lines that do not fit are skipped; a file is the kind its first fitting
 // line says (a heat file: its first line).
 import { color256, parseAnsi, type Style } from "./ansi";
@@ -40,6 +51,15 @@ export const GLYPHS = ["block", "square", "dot", "circle", "ring", "cross", "plu
 export type Glyph = (typeof GLYPHS)[number];
 /** A delta segment: text as is, or [count, "c"], one character repeated. */
 export type Segment = string | [number, string];
+/**
+ * A frame's mark: cells highlighted, or a closed polygon through cell
+ * centres. pts: flat [y0, x0, y1, x1, ...] (may lie outside the grid: the
+ * viewer clips). color: a CSS colour, null when the style names none (the
+ * viewer's accent).
+ */
+export interface Mark { kind: "cells" | "poly"; pts: number[]; color: string | null }
+/** A duration in the player's ticks (1000/fps ms each) or in ms. */
+export type Timing = { ticks: number } | { ms: number };
 /** A delta entry: [row, col, segment...]; col -1 is the whole row. */
 export type DeltaEntry = [number, number, ...Segment[]];
 /**
@@ -51,6 +71,8 @@ export interface Frame {
   palette?: Palette; glyphs?: Record<string, Glyph>;
   /** Heat files: the header in force, and the cell encoding (a delta's: its whole frame's). */
   heat?: HeatHeader; enc?: string;
+  /** Text files: the frame's own marks, and its hold and fade (its own, else the defaults line's). */
+  marks?: Mark[]; hold?: Timing; fade?: Timing;
 }
 /** The end line Close writes: frames drawn, written, dropped (thinned). */
 export interface End { frames: number; written: number; dropped: number }
@@ -126,6 +148,45 @@ export function parsePaletteLine(m: unknown): { palette?: Palette; glyphs?: Reco
 
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
+/** A line's marks: malformed marks and points left out; undefined when none is left. */
+export function parseMarks(v: unknown): Mark[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: Mark[] = [];
+  for (const m of v) {
+    if (!m || typeof m !== "object" || Array.isArray(m)) continue;
+    const o = m as Record<string, unknown>;
+    const kind = Array.isArray(o.cells) ? "cells" : Array.isArray(o.poly) ? "poly" : null;
+    if (!kind) continue;
+    const pts: number[] = [];
+    for (const p of o[kind] as unknown[]) {
+      if (Array.isArray(p) && p.length === 2 && isInt(p[0]) && isInt(p[1])) pts.push(p[0], p[1]);
+    }
+    if (pts.length === 0) continue;
+    out.push({ kind, pts, color: paletteStyle(o.style)?.fg ?? null });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** A line's hold or fade: key in ticks or key_ms in ms (both: ms), a number at least 0; undefined when neither. */
+export function parseTiming(r: Record<string, unknown>, key: "hold" | "fade"): Timing | undefined {
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const ms = r[key + "_ms"], ticks = r[key];
+  if (ok(ms)) return { ms };
+  if (ok(ticks)) return { ticks };
+  return undefined;
+}
+
+/** A defaults line's hold and fade (anything else, or nothing usable: none). */
+export function parseDefaults(v: unknown): { hold?: Timing; fade?: Timing } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const r = v as Record<string, unknown>;
+  const out: { hold?: Timing; fade?: Timing } = {};
+  const hold = parseTiming(r, "hold"), fade = parseTiming(r, "fade");
+  if (hold) out.hold = hold;
+  if (fade) out.fade = fade;
+  return out;
+}
+
 /** A delta line's entries, checked (rows within h); null when any entry is malformed. */
 function parseDelta(d: unknown, h: number): DeltaEntry[] | null {
   if (!Array.isArray(d)) return null;
@@ -196,6 +257,7 @@ export function parseData(text: string): Points | Frames | null {
   let kind: "points" | "frames" | null = null;
   let skipped = 0;
   let pal: { palette?: Palette; glyphs?: Record<string, Glyph> } = {};
+  let defaults: { hold?: Timing; fade?: Timing } = {};
   let end: End | undefined;
   const chars = new CharSet();
   let width = 0, height = 0;
@@ -204,8 +266,17 @@ export function parseData(text: string): Points | Frames | null {
   let heat: HeatHeader | null = null;
   let enc: { s: string; k: number } | null = null;
   let first = true;
-  const push = (f: Frame, n: number | undefined) => {
+  const push = (f: Frame, n: number | undefined, r?: Record<string, unknown>) => {
     if (n !== undefined) f.n = n;
+    if (r) {
+      // A text frame's marks and timing: its own, never the frame before's.
+      const marks = parseMarks(r.marks);
+      const hold = parseTiming(r, "hold") ?? defaults.hold;
+      const fade = parseTiming(r, "fade") ?? defaults.fade;
+      if (marks) f.marks = marks;
+      if (hold) f.hold = hold;
+      if (fade) f.fade = fade;
+    }
     if (heat) {
       f.heat = heat;
       f.enc = enc!.s;
@@ -232,7 +303,7 @@ export function parseData(text: string): Points | Frames | null {
     if (heat) {
       // A heat file: headers, whole frames with an enc, deltas, the end line.
       if (header) { heat = header; continue; }
-      if ("palette" in r && !("frame" in r)) continue; // ignored, not skipped
+      if (("palette" in r || "defaults" in r) && !("frame" in r) && !("delta" in r)) continue; // ignored, not skipped
       const e = typeof r.enc === "string" ? parseEnc(r.enc) : null;
       if (Array.isArray(r.frame) && r.frame.every((x) => typeof x === "string") && e) {
         kind = "frames";
@@ -260,6 +331,8 @@ export function parseData(text: string): Points | Frames | null {
       skipped++; // a heat header after the first line: this is not a heat file
     } else if ("palette" in r && !("frame" in r)) {
       pal = parsePaletteLine(r.palette); // {} (or nothing usable) ends the colouring
+    } else if ("defaults" in r && !("frame" in r) && !("delta" in r)) {
+      defaults = parseDefaults(r.defaults); // {} (or nothing usable) resets
     } else if (r.end && typeof r.end === "object" && !Array.isArray(r.end)) {
       const e = r.end as Record<string, unknown>;
       // A chart's end line has no tally: closed, nothing more to say.
@@ -272,7 +345,7 @@ export function parseData(text: string): Points | Frames | null {
     } else if (kind !== "points" && Array.isArray(r.frame) && r.frame.every((x) => typeof x === "string")) {
       kind = "frames";
       const rows = r.frame as string[];
-      push({ label, rows }, n);
+      push({ label, rows }, n, r);
       h = rows.length;
       height = Math.max(height, h);
       for (const row of rows) {
@@ -282,7 +355,7 @@ export function parseData(text: string): Points | Frames | null {
       }
     } else if (kind === "frames" && h >= 0 && isInt(r.h) && r.h >= 0 && parseDelta(r.delta, r.h)) {
       const delta = r.delta as DeltaEntry[];
-      push({ label, delta, h: r.h }, n);
+      push({ label, delta, h: r.h }, n, r);
       h = r.h;
       height = Math.max(height, h);
       for (const e of delta) {
