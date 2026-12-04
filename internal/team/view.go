@@ -222,7 +222,8 @@ var verdictRank = map[string]int{"correct": 0, "unverified": 1, "wrong": 2, "tim
 func benchCells(days map[int]BenchDay) []BenchCell {
 	var out []BenchCell
 	for d, bd := range days {
-		cell := BenchCell{Day: d, Commit: bd.Commit, Solution: bd.Solution, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical"}
+		cell := BenchCell{Day: d, Commit: bd.Commit, Solution: bd.Solution, At: bd.At, Bench: bd.Bench, Canonical: bd.Bench == "" || bd.Bench == "canonical",
+			Parts: []BenchPart{}} // never null: the dashboard maps over it (a file with no results)
 		parts := map[int]*BenchPart{}
 		medians := map[int][]int64{}
 		walls := map[int][]int64{}

@@ -222,6 +222,27 @@ func TestGitFailuresAreClassifiedWithoutPrompting(t *testing.T) {
 	}
 }
 
+// A bench file with no results still has parts, as an array: the dashboard
+// maps over every cell's parts.
+func TestBenchCellWithoutResultsHasNoParts(t *testing.T) {
+	teamtest.Isolate(t)
+	r := newRepo(t, teamtest.NewRepo(t, map[string]string{
+		"team.toml":                  teamTOML,
+		"bench/m1/2026/ada/d01.json": benchJSON(1),
+	}))
+	if _, err := r.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	v := team.Build(r, 2026, 25, dec3, "v1.0.0")
+	if v.Bench == nil {
+		t.Fatalf("bench: %+v", v)
+	}
+	b, _ := json.Marshal(v)
+	if !strings.Contains(string(b), `"parts":[]`) || strings.Contains(string(b), `"parts":null`) {
+		t.Fatalf("parts: %s", b)
+	}
+}
+
 func TestEmptyStatsRepo(t *testing.T) {
 	teamtest.Isolate(t)
 	r := newRepo(t, teamtest.NewRepo(t, nil))
