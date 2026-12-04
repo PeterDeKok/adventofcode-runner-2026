@@ -643,8 +643,11 @@ yours, and aoc keeps it:
   at least ~1200 px wide, at most 4096) or 1920×1080 (centred), a caption
   line (`2026 · day 1 · p1 · replay · frame 12/40`), `[copy]` to the
   clipboard where the browser can. A video plays the replay or drawing at
-  its own pace, or sped up to about 10 s (never slowed down), and records
-  it live: MP4 where the browser records it, else WebM (Firefox), with its
+  its own pace, or in about 10 s (never slowed down): 1.5 s at its own
+  pace, a smooth (exponential) speed-up over 1.5 s, the middle at whatever
+  speed makes it fit, a 1 s slow-down and 1 s at its own pace again, then
+  a second on the last frame; with the caption on, it shows the speed of
+  the moment (`×1` … `×240`). It records it live: MP4 where the browser records it, else WebM (Firefox), with its
   duration written in so players can seek. Keep the tab visible while it
   records. The image uses the dashboard's colours on its page background,
   and the choices are kept in this browser. In public mode the text views

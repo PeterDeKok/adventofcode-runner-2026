@@ -5,7 +5,7 @@
 // goes into offscreen canvases, at one device pixel per pixel, on the
 // theme's background.
 import {
-  captionText, exportFilename, gridBounds, layout, pickMime, rectSize, sampledSteps, speedFor, stepAt, unionRect, VIDEO_CAP, VIDEO_FPS, videoMs,
+  captionText, exportFilename, gridBounds, layout, ownMs, pickMime, rectSize, sampledSteps, speedText, stepAt, unionRect, VIDEO_CAP, VIDEO_FPS, videoMs, videoPace,
   type ExportCtx, type ExportSettings, type Layout, type Rect,
 } from "./exportmodel";
 import type { Shown } from "./framemodel";
@@ -198,7 +198,7 @@ export interface Recording {
 const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 /**
- * Records a movie: its steps played at the chosen speed into an offscreen
+ * Records a movie: its steps played at the chosen pace (videoPace) into an offscreen
  * canvas, captured live by MediaRecorder. First every step the video will
  * show is visited once for the crop (the union of what they draw), so the
  * frame stays put. progress: ms recorded of total; preparing first.
@@ -212,11 +212,10 @@ export function recordMovie(make: () => Movie, s: ExportSettings, ctx: ExportCtx
     await fontsReady();
     const theme = readTheme();
     const scan = make();
-    const own = scan.times.length ? scan.times[scan.times.length - 1] + scan.last : 0;
-    const speed = speedFor(own, s.length);
-    const total = videoMs(scan.times, scan.last, speed);
+    const pace = videoPace(ownMs(scan.times, scan.last), s.length);
+    const total = videoMs(pace);
     // The crop: every step shown, once. Yields now and then, so the page stays responsive.
-    const steps = sampledSteps(scan.times, speed, total);
+    const steps = sampledSteps(scan.times, pace, total);
     let crop: Rect | null = null;
     let t0 = performance.now();
     for (let i = 0; i < steps.length; i++) {
@@ -237,8 +236,13 @@ export function recordMovie(make: () => Movie, s: ExportSettings, ctx: ExportCtx
     const content = document.createElement("canvas");
     let k = 0, still = first;
     drawContent(content, still, crop, lay);
-    const caption = () => (s.caption ? captionText(ctx, still.where) : null);
-    compose(canvas, content, lay, theme, caption());
+    // A sped-up video says how fast it plays at the moment (own pace: no multiplier).
+    const caption = (t: number) => {
+      if (!s.caption) return null;
+      const text = captionText(ctx, still.where);
+      return pace.top > 1 ? `${text} · ${speedText(pace.speed(t))}` : text;
+    };
+    compose(canvas, content, lay, theme, caption(0));
 
     const stream = canvas.captureStream(VIDEO_FPS);
     const rec = new MediaRecorder(stream, { mimeType: fmt.mime, videoBitsPerSecond: 8_000_000 });
@@ -252,14 +256,14 @@ export function recordMovie(make: () => Movie, s: ExportSettings, ctx: ExportCtx
     let end = start;
     const frame = () => {
       const t = performance.now() - start;
-      const want = stepAt(movie.times, Math.min(t * speed, movie.times[movie.times.length - 1] ?? 0));
+      const want = stepAt(movie.times, pace.own(t));
       if (want > k) {
         k = want;
         still = movie.at(k);
         drawContent(content, still, crop, lay);
       }
       // Composed every frame, so the stream keeps getting frames while a step holds.
-      compose(canvas, content, lay, theme, caption());
+      compose(canvas, content, lay, theme, caption(t));
       progress({ phase: "recording", done: t, total });
       if (t >= total) { end = performance.now(); stop!(); return; }
       raf = requestAnimationFrame(frame);

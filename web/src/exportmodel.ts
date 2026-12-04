@@ -213,10 +213,85 @@ export const SHORT_MS = 10_000;
 export const HOLD_MS = 1_000;
 export const VIDEO_FPS = 30;
 
-/** How much faster than its own pace: total ms at its own pace into about target; never slower. */
-export function speedFor(totalMs: number, length: Length, target = SHORT_MS): number {
-  if (length === "own" || !(totalMs > target)) return 1;
-  return totalMs / target;
+/**
+ * The "~10 s" video's speed curve, over video time (ms): its own pace for
+ * start, ramping up to the top speed over up, the top speed for whatever
+ * the target leaves, ramping down to its own pace over down, its own pace
+ * for end; then HOLD_MS on the last frame. The ramps are exponential in
+ * speed (log speed linear in video time), so acceleration across orders of
+ * magnitude reads evenly. The top speed is solved so the whole is about
+ * SHORT_MS. Tune here.
+ */
+export const CURVE = { startMs: 1_500, upMs: 1_500, downMs: 1_000, endMs: 1_000 } as const;
+
+/**
+ * How a video is paced: ms, its length before the hold; top, the speed in
+ * the middle (1: its own pace throughout); own(v), the time at its own pace
+ * shown at video time v (ascending, clamped to the recording's length);
+ * speed(v), how much faster than its own pace it plays at v.
+ */
+export interface VideoPace {
+  ms: number;
+  top: number;
+  own(v: number): number;
+  speed(v: number): number;
+}
+
+/** expm1(x) / x: own time a ramp covers per ms of video, at log speed x (1 at x = 0). */
+const grow = (x: number) => (Math.abs(x) < 1e-12 ? 1 : Math.expm1(x) / x);
+
+/**
+ * The pace for a recording totalMs long at its own pace. own: its own pace
+ * throughout. short: the CURVE, its top speed solved so the video is about
+ * target; a recording that fits in target at its own pace plays at it
+ * throughout (the curve with top 1). Should the curve's fixed parts not fit
+ * in target, they shrink in proportion and there is no middle.
+ */
+export function videoPace(totalMs: number, length: Length, target = SHORT_MS): VideoPace {
+  const T = Math.max(0, totalMs || 0);
+  if (length === "own" || !(T > target)) {
+    return { ms: T, top: 1, own: (v) => Math.max(0, Math.min(T, v)), speed: () => 1 };
+  }
+  const fixed = CURVE.startMs + CURVE.upMs + CURVE.downMs + CURVE.endMs;
+  const k = fixed > target ? target / fixed : 1;
+  const A = CURVE.startMs * k, U = CURVE.upMs * k, D = CURVE.downMs * k, E = CURVE.endMs * k;
+  const M = Math.max(0, target - fixed * k);
+  // Own time covered at log top speed x: the flats, the ramps, the middle. Ascending in x.
+  const covered = (x: number) => A + E + (U + D) * grow(x) + M * Math.exp(x);
+  let lo = 0, hi = 1;
+  while (covered(hi) < T) { lo = hi; hi *= 2; }
+  for (let i = 0; i < 200 && hi - lo > 1e-13 * hi; i++) {
+    const mid = (lo + hi) / 2;
+    if (covered(mid) < T) lo = mid; else hi = mid;
+  }
+  const x = (lo + hi) / 2, S = Math.exp(x);
+  const v1 = A, v2 = v1 + U, v3 = v2 + M, v4 = v3 + D, V = v4 + E;
+  const t2 = A + U * grow(x), t3 = t2 + M * S;
+  const own = (v: number): number => {
+    if (v <= 0) return 0;
+    if (v >= V) return T;
+    let t: number;
+    if (v < v1) t = v;
+    else if (v < v2) { const u = (v - v1) / U; t = A + U * u * grow(x * u); }
+    else if (v < v3) t = t2 + (v - v2) * S;
+    else if (v < v4) { const w = (v - v3) / D; t = t3 + D * S * w * grow(-x * w); }
+    else t = t3 + D * S * grow(-x) + (v - v4);
+    return Math.min(T, t);
+  };
+  const speed = (v: number): number => {
+    if (v < v1 || v >= v4) return 1;
+    if (v < v2) return Math.exp((x * (v - v1)) / U);
+    if (v < v3) return S;
+    return Math.exp(x * (1 - (v - v3) / D));
+  };
+  return { ms: V, top: S, own, speed };
+}
+
+/** A speed for the caption: "×1" at its own pace, "×2.5" below 10, "×240" from there. */
+export function speedText(s: number): string {
+  if (!(s >= 1.05)) return "×1";
+  if (s < 9.95) return `×${s.toFixed(1)}`;
+  return `×${Math.round(s)}`;
 }
 
 /**
@@ -232,18 +307,22 @@ export function stepAt(times: readonly number[], t: number): number {
   return k;
 }
 
-/** A recording's length in ms: its steps at the speed, the last one shown for one step's time, then the hold. */
-export function videoMs(times: readonly number[], last: number, speed: number): number {
-  const own = (times.length ? times[times.length - 1] : 0) + last;
-  return own / speed + HOLD_MS;
+/** A recording's own length in ms: its steps, the last one shown for one step's time. */
+export function ownMs(times: readonly number[], last: number): number {
+  return (times.length ? times[times.length - 1] : 0) + last;
 }
 
-/** The steps a video at speed shows, sampled fps times a second over ms: each once, in order. */
-export function sampledSteps(times: readonly number[], speed: number, ms: number, fps = VIDEO_FPS): number[] {
+/** A video's length in ms: the paced recording, then the hold. */
+export function videoMs(pace: VideoPace): number {
+  return pace.ms + HOLD_MS;
+}
+
+/** The steps a paced video shows, sampled fps times a second over ms: each once, in order. */
+export function sampledSteps(times: readonly number[], pace: VideoPace, ms: number, fps = VIDEO_FPS): number[] {
   const out: number[] = [];
   const n = Math.ceil((ms / 1000) * fps);
   for (let i = 0; i <= n; i++) {
-    const k = stepAt(times, ((i * 1000) / fps) * speed);
+    const k = stepAt(times, pace.own((i * 1000) / fps));
     if (out.length === 0 || out[out.length - 1] !== k) out.push(k);
   }
   return out;

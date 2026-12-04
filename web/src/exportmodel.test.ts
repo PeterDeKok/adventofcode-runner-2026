@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   captionText, DEFAULT_SETTINGS, drawingGrids, exportBlocked, exportFilename, FIT_MIN_W, gridBounds, hdScale, inkBounds, layout, loadSettings,
-  parseSettings, pickMime, progressText, rectSize, replaySchedule, sampledSteps, saveSettings, SETTINGS_KEY, slug, speedFor, stepAt, unionRect,
-  videoMs, wholeScale,
+  ownMs, parseSettings, pickMime, progressText, rectSize, replaySchedule, sampledSteps, saveSettings, SETTINGS_KEY, slug, speedText, stepAt, unionRect,
+  videoMs, videoPace, wholeScale, CURVE, HOLD_MS, SHORT_MS,
 } from "./exportmodel";
 import { FrameModel } from "./framemodel";
 import { Faker } from "./publicmode";
@@ -120,12 +120,87 @@ describe("words", () => {
 });
 
 describe("video pacing", () => {
-  it("speeds a long recording up to about 10 s, never slows a short one down", () => {
-    expect(speedFor(60_000, "short")).toBe(6);
-    expect(speedFor(4_000, "short")).toBe(1);
-    expect(speedFor(10_000, "short")).toBe(1);
-    expect(speedFor(60_000, "own")).toBe(1);
-    expect(speedFor(0, "short")).toBe(1);
+  // The curve's segment edges in video time, for a pace with a middle.
+  const edges = (ms: number) => {
+    const { startMs: A, upMs: U, downMs: D, endMs: E } = CURVE;
+    return [A, A + U, ms - E - D, ms - E, ms];
+  };
+  const tenFps = (n: number) => n * 100; // n frames at 10 fps, in ms
+
+  it("plays a recording that fits at its own pace throughout, and own pace always", () => {
+    for (const p of [videoPace(4_000, "short"), videoPace(10_000, "short"), videoPace(0, "short"), videoPace(60_000, "own")]) {
+      expect(p.top).toBe(1);
+      for (let v = 0; v <= p.ms; v += 250) { expect(p.speed(v)).toBe(1); expect(p.own(v)).toBe(v); }
+    }
+    expect(videoPace(4_000, "short").ms).toBe(4_000);
+    expect(videoPace(60_000, "own").ms).toBe(60_000);
+  });
+
+  it("speeds a long recording up to about 10 s: own pace, ramp up, top speed, ramp down, own pace", () => {
+    for (const total of [10_001, 12_000, 60_000, tenFps(1e4), tenFps(1e5), tenFps(1e6)]) {
+      const p = videoPace(total, "short");
+      expect(p.ms).toBeCloseTo(SHORT_MS, 6);
+      expect(p.top).toBeGreaterThan(1);
+      expect(p.own(0)).toBe(0);
+      expect(p.own(p.ms)).toBe(total);
+      // The flats at own pace, the middle at the top.
+      const [v1, v2, v3, v4] = edges(p.ms);
+      expect(p.speed(0)).toBe(1);
+      expect(p.speed(v1 - 1)).toBe(1);
+      expect(p.speed((v2 + v3) / 2)).toBeCloseTo(p.top, 9);
+      expect(p.speed(v4 + 1)).toBe(1);
+      expect(p.own(v1)).toBeCloseTo(v1, 9);
+      // Exponential ramps: halfway up (and down) is the geometric mean of 1 and the top.
+      expect(p.speed((v1 + v2) / 2) / Math.sqrt(p.top)).toBeCloseTo(1, 9);
+      expect(p.speed((v3 + v4) / 2) / Math.sqrt(p.top)).toBeCloseTo(1, 9);
+      // The last second at own pace ends the recording.
+      expect(p.own(p.ms) - p.own(v4)).toBeCloseTo(CURVE.endMs, 3);
+    }
+    // Barely too long: barely sped up, the curve meets its own pace.
+    expect(videoPace(10_001, "short").top).toBeCloseTo(1, 3);
+  });
+
+  it("is continuous at the segment edges, in own time and in speed, and ascending", () => {
+    for (const total of [12_000, tenFps(1e4), tenFps(1e6)]) {
+      const p = videoPace(total, "short");
+      const eps = 1e-6;
+      for (const e of edges(p.ms).slice(0, 4)) {
+        expect(Math.abs(p.own(e + eps) - p.own(e - eps))).toBeLessThan(p.top * 1e-5);
+        expect(p.speed(e + eps) / p.speed(e - eps)).toBeCloseTo(1, 4);
+      }
+      let prev = -1;
+      for (let v = 0; v <= p.ms + 100; v += 7) {
+        const t = p.own(v);
+        expect(t).toBeGreaterThanOrEqual(prev);
+        prev = t;
+      }
+    }
+  });
+
+  it("stays sane when the curve's fixed parts are longer than the target", () => {
+    // 5 s of fixed parts into 2 s: they shrink in proportion, no middle.
+    const p = videoPace(100_000, "short", 2_000);
+    expect(p.ms).toBeCloseTo(2_000, 6);
+    expect(Number.isFinite(p.top)).toBe(true);
+    expect(p.top).toBeGreaterThan(1);
+    expect(p.own(p.ms)).toBe(100_000);
+    let prev = -1;
+    for (let v = 0; v <= p.ms; v += 5) { const t = p.own(v); expect(t).toBeGreaterThanOrEqual(prev); prev = t; }
+    expect(p.speed(0)).toBe(1);
+    expect(p.speed(p.ms - 1)).toBe(1);
+    // A target that is exactly the fixed parts: no middle, still ends on time.
+    const q = videoPace(100_000, "short", 5_000);
+    expect(q.ms).toBeCloseTo(5_000, 6);
+    expect(q.own(q.ms)).toBe(100_000);
+  });
+
+  it("says the speed: ×1 at own pace, one decimal below 10, whole above", () => {
+    expect(speedText(1)).toBe("×1");
+    expect(speedText(1.04)).toBe("×1");
+    expect(speedText(1.26)).toBe("×1.3");
+    expect(speedText(9.94)).toBe("×9.9");
+    expect(speedText(9.96)).toBe("×10");
+    expect(speedText(240.4)).toBe("×240");
   });
 
   it("finds the step shown at a time", () => {
@@ -137,21 +212,32 @@ describe("video pacing", () => {
     expect(stepAt(times, 5000)).toBe(4);
   });
 
-  it("lasts the steps at speed, the last one's time, and the hold", () => {
-    expect(videoMs([0, 100, 200], 100, 1)).toBe(300 + 1000);
-    expect(videoMs([0, 30_000, 60_000], 1000, 6.1)).toBeCloseTo(61_000 / 6.1 + 1000);
+  it("lasts the steps at their pace, the last one's time, and the hold", () => {
+    expect(ownMs([0, 100, 200], 100)).toBe(300);
+    expect(ownMs([], 0)).toBe(0);
+    expect(videoMs(videoPace(300, "short"))).toBe(300 + HOLD_MS);
+    expect(videoMs(videoPace(61_000, "own"))).toBe(61_000 + HOLD_MS);
+    expect(videoMs(videoPace(61_000, "short"))).toBeCloseTo(SHORT_MS + HOLD_MS, 6);
   });
 
   it("samples a sped-up recording: steps skipped, each kept once and in order", () => {
-    // 100 steps 100 ms apart (10 s) at 10× is 1 s: 31 samples at 30 fps.
-    const times = Array.from({ length: 100 }, (_, i) => i * 100);
-    const ks = sampledSteps(times, 10, 1000);
-    expect(ks[0]).toBe(0);
-    expect(ks[ks.length - 1]).toBe(99);
-    expect(ks.length).toBeLessThan(40);
-    expect(ks.every((k, i) => i === 0 || k > ks[i - 1])).toBe(true);
+    for (const n of [1_000, 1e4, 1e6]) {
+      // n steps 100 ms apart (10 fps).
+      const times = Array.from({ length: n }, (_, i) => i * 100);
+      const p = videoPace(ownMs(times, 100), "short");
+      const ks = sampledSteps(times, p, videoMs(p));
+      expect(ks[0]).toBe(0);
+      expect(ks[ks.length - 1]).toBe(n - 1);
+      expect(ks.length).toBeLessThanOrEqual(Math.ceil(((SHORT_MS + HOLD_MS) / 1000) * 30) + 1);
+      expect(ks.every((k, i) => i === 0 || k > ks[i - 1])).toBe(true);
+      // The first 1.5 s at own pace: every step, consecutively (0..15, the 16th at 1.5 s).
+      expect(ks.slice(0, 16)).toEqual(Array.from({ length: 16 }, (_, i) => i));
+      // The last second at own pace: the last ten steps, consecutively.
+      expect(ks.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => n - 10 + i));
+    }
     // At its own pace every step is seen.
-    expect(sampledSteps(times, 1, 10_000)).toEqual(times.map((_, i) => i));
+    const times = Array.from({ length: 100 }, (_, i) => i * 100);
+    expect(sampledSteps(times, videoPace(10_000, "short"), 10_000)).toEqual(times.map((_, i) => i));
   });
 
   it("schedules a replay from replay.ts step: frames a second, and real time", () => {
