@@ -43,6 +43,11 @@ func (r *rig) upcoming(year int) *readiness.Upcoming {
 	if string(a) != string(b) {
 		r.t.Fatalf("state and /api/upcoming differ:\n%s\n%s", a, b)
 	}
+	// The dashboard spreads problems: always an array, never null (a
+	// round trip keeps the difference: [] decodes to a non-nil slice).
+	if st.Upcoming != nil && !strings.Contains(string(a), `"problems":[`) {
+		r.t.Fatalf("problems is not an array: %s", a)
+	}
 	return st.Upcoming
 }
 

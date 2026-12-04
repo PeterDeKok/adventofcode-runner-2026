@@ -38,7 +38,7 @@ func upcomingCheck(c *Ctx, a *app.App) (*readiness.Upcoming, time.Time) {
 	}
 	at := calendar.Unlock(year, day)
 	p := a.Config.Profile
-	u := &readiness.Upcoming{Year: year, Day: day, At: at, From: from, To: to, NotifyUnlock: p.NotifyUnlock}
+	u := &readiness.Upcoming{Year: year, Day: day, At: at, From: from, To: to, NotifyUnlock: p.NotifyUnlock, Problems: []readiness.Problem{}}
 	if p.Level == "" || p.Level == config.LevelManaged {
 		u.Dir = p.DayDir(day)
 	}

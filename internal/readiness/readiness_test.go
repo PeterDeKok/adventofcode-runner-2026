@@ -1,6 +1,7 @@
 package readiness
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,10 @@ func TestProblems(t *testing.T) {
 	now := at.Add(-5 * time.Minute)
 	if ps := Problems(ready(now)); len(ps) != 0 {
 		t.Fatalf("ready: %+v", ps)
+	}
+	// Nothing in the way is [] on the wire, not null: the dashboard spreads it.
+	if b, _ := json.Marshal(Upcoming{Problems: Problems(ready(now))}); !strings.Contains(string(b), `"problems":[]`) {
+		t.Fatalf("ready: %s", b)
 	}
 	for _, tc := range []struct {
 		name   string

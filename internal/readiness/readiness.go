@@ -115,9 +115,10 @@ type Watcher struct {
 }
 
 // Problems lists what is in the way, in the order of the codes. The
-// browser's notification permission is the dashboard's to add.
+// browser's notification permission is the dashboard's to add. Never nil:
+// the dashboard spreads it, so nothing in the way is [] on the wire.
 func Problems(f Facts) []Problem {
-	var out []Problem
+	out := []Problem{}
 	switch f.Cookie {
 	case "locked":
 		out = append(out, Problem{Code: Cookie, Text: "session cookie locked", Cmd: "aoc daemon unlock", Action: ActUnlock})
