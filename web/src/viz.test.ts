@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coloured, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks, type Frames } from "./viz";
+import { coloured, isHeatFile, nearestX, paletteEntry, paletteStyle, parseData, rowWidth, sortedSeries, styleRow, thinLine, ticks, type Frames } from "./viz";
 import { color256 } from "./ansi";
 
 describe("parseData", () => {
@@ -72,8 +72,48 @@ describe("parseData", () => {
     expect(h.frames[0].marks).toBeUndefined();
     expect(h.frames[0].hold).toBeUndefined();
   });
+  it("reads labels per frame, text and heat, never inherited by a delta", () => {
+    const d = parseData([
+      '{"frame":["...."],"labels":[{"cells":[[0,1,"12"],[3,9,"far"]],"style":"red"},{"cells":[[0,1,"B2"]]}]}',
+      '{"delta":[],"h":1,"labels":[{"cells":[[0,0,"x"]],"style":"#0f0"}]}',
+      '{"delta":[[0,0,"#"]],"h":1}',
+    ].join("\n")) as Frames;
+    expect(d.skipped).toBe(0);
+    expect(d.frames[0].labels).toEqual([{ pts: [0, 1, 3, 9], texts: ["12", "far"], color: color256(1) }, { pts: [0, 1], texts: ["B2"], color: null }]);
+    expect(d.frames[1]).toEqual({ delta: [], h: 1, labels: [{ pts: [0, 0], texts: ["x"], color: "#0f0" }] });
+    expect(d.frames[2]).toEqual({ delta: [[0, 0, "#"]], h: 1 });
+    expect(d.width).toBe(4); // labels outside the grid do not grow it
+    // A heat line keeps its labels (and only them: marks and timing stay ignored there).
+    const h = parseData([
+      '{"heat":{"scale":"gyr"}}',
+      '{"frame":["AB"],"enc":"u1","labels":[{"cells":[[0,1,"hi"]],"style":"cyan"}],"marks":[{"cells":[[0,0]]}],"hold":2}',
+      '{"delta":[[0,0,"C"]],"h":1,"labels":[{"cells":[[0,0,"lo"]]}]}',
+      '{"delta":[],"h":1}',
+    ].join("\n")) as Frames;
+    expect(h.skipped).toBe(0);
+    expect(h.frames[0].labels).toEqual([{ pts: [0, 1], texts: ["hi"], color: color256(6) }]);
+    expect(h.frames[0].marks).toBeUndefined();
+    expect(h.frames[0].hold).toBeUndefined();
+    expect(h.frames[1].labels).toEqual([{ pts: [0, 0], texts: ["lo"], color: null }]);
+    expect(h.frames[2].labels).toBeUndefined();
+  });
+  it("drops malformed label groups and entries one by one", () => {
+    const d = parseData('{"frame":["."],"labels":[{"cells":[[0,0,"ok"],[0,0],[1,2,3],[0.5,1,"a"],["a",1,"b"],[1,1,""],[2,2,"x","y"],[4,5,"ü€"]],"style":"nocolour1"},{"cells":[]},{"cells":[[0,0]]},{"poly":[[0,0,"a"]]},7,{"cells":[[2,3,"b"]],"style":"bold"}]}\n') as Frames;
+    expect(d.skipped).toBe(0);
+    expect(d.frames[0].labels).toEqual([{ pts: [0, 0, 4, 5], texts: ["ok", "ü€"], color: null }, { pts: [2, 3], texts: ["b"], color: null }]);
+    for (const bad of ['"x"', "{}", "[[0,0,\"a\"]]", "null"]) expect((parseData(`{"frame":["."],"labels":${bad}}\n`) as Frames).frames[0].labels).toBeUndefined();
+  });
   it("is null for anything else", () => {
     expect(parseData('{"level":"info"}\n')).toBeNull();
+  });
+  it("tells a heat file with no frames from an unknown shape", () => {
+    const empty = '\n{"heat":{"scale":"gray"}}\n{"end":{"frames":0,"written":0,"dropped":0}}\n';
+    expect(parseData(empty)).toBeNull();
+    expect(isHeatFile(empty)).toBe(true);
+    expect(isHeatFile('{"level":"info"}\n')).toBe(false);
+    expect(isHeatFile('{"heat":[]}\n')).toBe(false);
+    expect(isHeatFile("noise\n" + empty)).toBe(false);
+    expect(isHeatFile("")).toBe(false);
   });
 });
 

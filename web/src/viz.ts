@@ -39,6 +39,14 @@
 // after it that name none, until the next defaults line ({} resets); it is
 // neither a frame nor a skipped line. marks.ts plays them.
 //
+// Labels (lib/draw's Label, Labels and LabelGrid): a frame or delta line,
+// of a text or a heat file, may carry "labels": [{"cells": [[y, x,
+// "text"], ...], "style": "red"}], groups of text on cells, one style per
+// group (left out: the view's own colour), drawn in order, later groups on
+// top. Like marks they belong to that frame only and do not fade. A heat
+// line's labels are the only frame option read there (its marks and timing
+// are ignored for now).
+//
 // Lines that do not fit are skipped; a file is the kind its first fitting
 // line says (a heat file: its first line).
 import { color256, parseAnsi, type Style } from "./ansi";
@@ -58,6 +66,12 @@ export type Segment = string | [number, string];
  * viewer's accent).
  */
 export interface Mark { kind: "cells" | "poly"; pts: number[]; color: string | null }
+/**
+ * A frame's labels of one style: text on cells. pts: flat [y0, x0, y1, x1,
+ * ...] (may lie outside the grid: the viewer clips), texts: one per cell.
+ * color: a CSS colour, null when the style names none (the view's own).
+ */
+export interface LabelGroup { pts: number[]; texts: string[]; color: string | null }
 /** A duration in the player's ticks (1000/fps ms each) or in ms. */
 export type Timing = { ticks: number } | { ms: number };
 /** A delta entry: [row, col, segment...]; col -1 is the whole row. */
@@ -73,6 +87,8 @@ export interface Frame {
   heat?: HeatHeader; enc?: string;
   /** Text files: the frame's own marks, and its hold and fade (its own, else the defaults line's). */
   marks?: Mark[]; hold?: Timing; fade?: Timing;
+  /** The frame's own labels (text and heat files), drawn in order. */
+  labels?: LabelGroup[];
 }
 /** The end line Close writes: frames drawn, written, dropped (thinned). */
 export interface End { frames: number; written: number; dropped: number }
@@ -163,6 +179,27 @@ export function parseMarks(v: unknown): Mark[] | undefined {
     }
     if (pts.length === 0) continue;
     out.push({ kind, pts, color: paletteStyle(o.style)?.fg ?? null });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** A line's labels: malformed groups and entries (and empty text) left out; undefined when none is left. */
+export function parseLabels(v: unknown): LabelGroup[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: LabelGroup[] = [];
+  for (const g of v) {
+    if (!g || typeof g !== "object" || Array.isArray(g)) continue;
+    const o = g as Record<string, unknown>;
+    if (!Array.isArray(o.cells)) continue;
+    const pts: number[] = [], texts: string[] = [];
+    for (const p of o.cells as unknown[]) {
+      if (Array.isArray(p) && p.length === 3 && isInt(p[0]) && isInt(p[1]) && typeof p[2] === "string" && p[2] !== "") {
+        pts.push(p[0], p[1]);
+        texts.push(p[2]);
+      }
+    }
+    if (texts.length === 0) continue;
+    out.push({ pts, texts, color: paletteStyle(o.style)?.fg ?? null });
   }
   return out.length > 0 ? out : undefined;
 }
@@ -266,9 +303,12 @@ export function parseData(text: string): Points | Frames | null {
   let heat: HeatHeader | null = null;
   let enc: { s: string; k: number } | null = null;
   let first = true;
-  const push = (f: Frame, n: number | undefined, r?: Record<string, unknown>) => {
+  const push = (f: Frame, n: number | undefined, r: Record<string, unknown>) => {
     if (n !== undefined) f.n = n;
-    if (r) {
+    // The frame's labels (text and heat): its own, never the frame before's.
+    const labels = parseLabels(r.labels);
+    if (labels) f.labels = labels;
+    if (!heat) {
       // A text frame's marks and timing: its own, never the frame before's.
       const marks = parseMarks(r.marks);
       const hold = parseTiming(r, "hold") ?? defaults.hold;
@@ -309,13 +349,13 @@ export function parseData(text: string): Points | Frames | null {
         kind = "frames";
         enc = { s: r.enc as string, k: e.k };
         const rows = r.frame as string[];
-        push({ label, rows }, n);
+        push({ label, rows }, n, r);
         h = rows.length;
         height = Math.max(height, h);
         for (const row of rows) width = Math.max(width, Math.floor(row.length / e.k));
       } else if (enc && isInt(r.h) && r.h >= 0 && parseDelta(r.delta, r.h)) {
         const delta = r.delta as DeltaEntry[];
-        push({ label, delta, h: r.h }, n);
+        push({ label, delta, h: r.h }, n, r);
         h = r.h;
         height = Math.max(height, h);
         for (const d of delta) width = Math.max(width, Math.floor((Math.max(d[1], 0) + entryLen(d)) / enc.k));
@@ -377,6 +417,22 @@ export function parseData(text: string): Points | Frames | null {
     return out;
   }
   return null;
+}
+
+/**
+ * Whether text is a heat file: its first line a heat header. parseData is
+ * null for one with no frames; this tells that apart from an unknown shape.
+ */
+export function isHeatFile(text: string): boolean {
+  for (const line of text.split("\n", 64)) {
+    const t = line.trim();
+    if (!t) continue;
+    try {
+      const r = JSON.parse(t) as unknown;
+      return !!r && typeof r === "object" && !Array.isArray(r) && "heat" in r && !("frame" in r) && parseHeatHeader((r as Record<string, unknown>).heat) !== null;
+    } catch { return false; }
+  }
+  return false;
 }
 
 // eslint-disable-next-line no-control-regex
