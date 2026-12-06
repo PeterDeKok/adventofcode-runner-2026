@@ -99,6 +99,30 @@ func TestDevVM(t *testing.T) {
 			t.Fatalf("AOC_MODE in a %s (%q): %q %v", m.phase, m.mode, r.Stdout, r.Err)
 		}
 	}
+	// The input kind reaches every run as AOC_INPUT_KIND and a sample's
+	// params as AOC_PARAM_<NAME>; a real input never gets params, a build
+	// gets neither, and the contract's Env cannot set them.
+	show := `env | grep -E '^AOC_(INPUT_KIND|PARAM_)' | sort | tr '\n' ' '`
+	params := map[string]string{"steps": "6", "size": "11,7"}
+	for _, m := range []struct {
+		phase, kind string
+		want        string
+	}{
+		{"run", "sample", "AOC_INPUT_KIND=sample AOC_PARAM_SIZE=11,7 AOC_PARAM_STEPS=6"},
+		{"run", "input", "AOC_INPUT_KIND=input"},
+		{"run", "", "AOC_INPUT_KIND=input"},
+		{"build", "sample", ""},
+	} {
+		r := d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: show, Phase: m.phase, InputKind: m.kind, Params: params, Timeout: time.Minute})
+		if r.Err != nil || strings.TrimSpace(string(r.Stdout)) != m.want {
+			t.Fatalf("input env in a %s on %q: %q %v", m.phase, m.kind, r.Stdout, r.Err)
+		}
+	}
+	for _, kv := range []string{"AOC_INPUT_KIND=sample", "AOC_PARAM_STEPS=1", "AOC_MODE=draw"} {
+		if r := d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: "true", Phase: "run", Env: []string{kv}, Timeout: time.Minute}); r.Err == nil {
+			t.Fatalf("Env set %s in the dev VM", kv)
+		}
+	}
 	// No network while code runs: the proxy refuses.
 	r = phase("run", "wget -q -T 5 -O- https://proxy.golang.org/ 2>&1 || curl -s -m 5 https://proxy.golang.org/ 2>&1 || echo nonet", "")
 	if strings.Contains(string(r.Stdout), "<html") {

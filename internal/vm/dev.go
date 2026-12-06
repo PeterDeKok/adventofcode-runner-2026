@@ -390,6 +390,14 @@ func (d *Dev) Run(ctx context.Context, s executor.Spec) executor.Result {
 
 func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error) {
 	var r executor.Result
+	// AOC_* is the tool's (AOC_MODE, AOC_INPUT_KIND, AOC_PARAM_*), as natively.
+	if err := executor.CheckEnv(s.Env); err != nil {
+		return r, err
+	}
+	inputEnv, err := executor.InputEnv(s.Phase, s.InputKind, s.Params)
+	if err != nil {
+		return r, err
+	}
 	v, err := d.held(ctx, s.Executor, s.Dir)
 	if err != nil {
 		return r, err
@@ -434,7 +442,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 			return r, err
 		}
 	}
-	env = append(env, executor.ModeEnv(s.Mode))
+	env = append(append(env, executor.ModeEnv(s.Mode)), inputEnv...)
 	x := agent.Exec{Command: s.Command, Dir: "/work", Env: env, TimeoutNS: int64(s.Timeout), Report: s.Report}
 	if s.Files != "" && s.Phase != "build" {
 		x.OutDir = executor.GuestOut

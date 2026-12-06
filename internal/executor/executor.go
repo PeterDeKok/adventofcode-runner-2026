@@ -13,14 +13,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/harness/report"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 )
 
 // Spec describes one phase (build or run).
@@ -54,6 +57,13 @@ type Spec struct {
 	// descriptor 3, named in its environment with the token, and the
 	// result's Solve is the one line with that token it wrote there.
 	Report string
+	// InputKind is what a run reads: "sample" or "input" ("" is input).
+	// A run phase gets it as AOC_INPUT_KIND (InputEnv); builds never do.
+	InputKind string
+	// Params are a sample part's params (inputs.Answer.Params), passed to
+	// a run on a sample as AOC_PARAM_<NAME upper-cased>; never to a run on
+	// a real input, never to a build.
+	Params map[string]string
 	// Aux are files the tool adds to a build's workspace for that build
 	// (the timing harness's sources), by path relative to the workspace.
 	// Only executors that work in a copy of the repo (Workspace) take
@@ -76,6 +86,46 @@ func ModeEnv(mode string) string {
 		mode = "speed"
 	}
 	return "AOC_MODE=" + mode
+}
+
+// InputEnv is a phase's AOC_INPUT_KIND and AOC_PARAM_<NAME> variables:
+// for a run phase, the input kind ("" is input) and, on a sample, one
+// variable per param (sorted by name); nothing for a build or test phase.
+// A real input never gets params, whatever it is given. Like AOC_MODE they
+// are chosen by the tool, never by the contract's Env (CheckEnv). Names
+// and values are checked again here (inputs.ValidateParams), so nothing
+// that could not be stored reaches a process.
+func InputEnv(phase, kind string, params map[string]string) ([]string, error) {
+	if phase != "run" {
+		return nil, nil
+	}
+	switch kind {
+	case "", inputs.KindInput:
+		return []string{"AOC_INPUT_KIND=" + inputs.KindInput}, nil
+	case inputs.KindSample:
+	default:
+		return nil, fmt.Errorf("executor: unknown input kind %q", kind)
+	}
+	if err := inputs.ValidateParams(params); err != nil {
+		return nil, fmt.Errorf("executor: %w", err)
+	}
+	env := []string{"AOC_INPUT_KIND=" + inputs.KindSample}
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		env = append(env, "AOC_PARAM_"+strings.ToUpper(k)+"="+params[k])
+	}
+	return env, nil
+}
+
+// CheckEnv refuses a Spec.Env that sets an AOC_* variable (those are the
+// tool's: AOC_MODE, AOC_OUT, AOC_INPUT_KIND, AOC_PARAM_*, never the
+// contract's) or holds something that is not KEY=VALUE.
+func CheckEnv(env []string) error {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "AOC_") || !strings.Contains(kv, "=") {
+			return fmt.Errorf("executor: refusing variable %q", strings.SplitN(kv, "=", 2)[0])
+		}
+	}
+	return nil
 }
 
 // Stream names an output stream.
@@ -237,13 +287,15 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", s.Command)
 	cmd.Dir = s.Dir
 	cmd.Env = n.Env()
-	for _, kv := range s.Env {
-		if strings.HasPrefix(kv, "AOC_") || !strings.Contains(kv, "=") {
-			return Result{Err: fmt.Errorf("executor: refusing variable %q", strings.SplitN(kv, "=", 2)[0]), ExitCode: -1}
-		}
-		cmd.Env = append(cmd.Env, kv)
+	if err := CheckEnv(s.Env); err != nil {
+		return Result{Err: err, ExitCode: -1}
 	}
-	cmd.Env = append(cmd.Env, ModeEnv(s.Mode))
+	cmd.Env = append(cmd.Env, s.Env...)
+	in, err := InputEnv(s.Phase, s.InputKind, s.Params)
+	if err != nil {
+		return Result{Err: err, ExitCode: -1}
+	}
+	cmd.Env = append(append(cmd.Env, ModeEnv(s.Mode)), in...)
 	if s.Files != "" {
 		if err := os.MkdirAll(s.Files, 0o700); err != nil {
 			return Result{Err: fmt.Errorf("AOC_OUT: %w", err), ExitCode: -1}
@@ -284,7 +336,7 @@ func (n Native) Run(ctx context.Context, s Spec) Result {
 	cmd.WaitDelay = 2 * time.Second
 
 	start = time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	r := Result{Wall: time.Since(start), Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 	if st := cmd.ProcessState; st != nil {
 		r.ExitCode = st.ExitCode()

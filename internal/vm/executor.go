@@ -203,7 +203,8 @@ func (e *Executor) run(ctx context.Context, s executor.Spec) (executor.Result, e
 		return executor.Result{}, err
 	}
 	defer v.Close()
-	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output, Files: s.Files, Report: s.Report})
+	return v.Run(vmctx, RunOptions{Command: s.Command, Input: s.Input, Timeout: s.Timeout, Output: s.Output, Files: s.Files, Report: s.Report,
+		InputKind: s.InputKind, Params: s.Params})
 }
 
 // RunVM is a run VM (no network device) holding one build's workspace, for
@@ -229,6 +230,10 @@ type RunOptions struct {
 	// Report is the run's token for the timing harness's report channel
 	// (executor.Spec.Report); "" for none.
 	Report string
+	// InputKind and Params are the run's AOC_INPUT_KIND and AOC_PARAM_*
+	// (executor.InputEnv): "" is a real input, as every benchmark's is.
+	InputKind string
+	Params    map[string]string
 }
 
 // collectFiles copies a run's AOC_OUT out of the VM into dir, within the
@@ -302,6 +307,10 @@ func (v *RunVM) Bench() string {
 // Run executes one run.
 func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) {
 	var r executor.Result
+	inputEnv, err := executor.InputEnv("run", o.InputKind, o.Params)
+	if err != nil {
+		return r, err
+	}
 	if o.Input != "" {
 		in, err := fileTar(o.Input, filepath.Base(GuestInput))
 		if err != nil {
@@ -311,7 +320,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 			return r, err
 		}
 	}
-	x := agent.Exec{Command: o.Command, Dir: "/work", Env: v.env, TimeoutNS: int64(o.Timeout), Fresh: o.Fresh, Report: o.Report}
+	x := agent.Exec{Command: o.Command, Dir: "/work", Env: append(append([]string{}, v.env...), inputEnv...), TimeoutNS: int64(o.Timeout), Fresh: o.Fresh, Report: o.Report}
 	if o.Files != "" {
 		x.OutDir = executor.GuestOut
 	}

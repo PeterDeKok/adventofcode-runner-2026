@@ -167,4 +167,13 @@ func TestRunVMFreshRuns(t *testing.T) {
 	if r, err := w.Run(ctx, RunOptions{Command: `echo "$AOC_MODE"`, Fresh: true, Timeout: 10 * time.Second}); err != nil || strings.TrimSpace(string(r.Stdout)) != "speed" {
 		t.Fatalf("AOC_MODE in a run VM: %q %v", r.Stdout, err)
 	}
+	// Benchmarks run real inputs: AOC_INPUT_KIND=input and no params; a
+	// sample run in a run VM gets its params.
+	show := `env | grep -E '^AOC_(INPUT_KIND|PARAM_)' | sort | tr '\n' ' '`
+	if r, err := w.Run(ctx, RunOptions{Command: show, Fresh: true, Timeout: 10 * time.Second}); err != nil || strings.TrimSpace(string(r.Stdout)) != "AOC_INPUT_KIND=input" {
+		t.Fatalf("input env in a benchmark run: %q %v", r.Stdout, err)
+	}
+	if r, err := w.Run(ctx, RunOptions{Command: show, Fresh: true, Timeout: 10 * time.Second, InputKind: "sample", Params: map[string]string{"steps": "6"}}); err != nil || strings.TrimSpace(string(r.Stdout)) != "AOC_INPUT_KIND=sample AOC_PARAM_STEPS=6" {
+		t.Fatalf("input env in a sample run: %q %v", r.Stdout, err)
+	}
 }
