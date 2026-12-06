@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"strings"
@@ -173,7 +174,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		case !ok:
 			out.Unconfirmed++
 		}
-		r.progress("sample %s part %d: %s %s\n", s.Short(), req.Part, rec.Verdict, describe(rec))
+		r.progress("%s part %d: %s %s\n", runs.Label("sample "+s.Short(), rec.Params), req.Part, rec.Verdict, describe(rec))
 	}
 	if out.Blocked {
 		return out, nil
@@ -246,6 +247,13 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		Code: b.code, Trigger: b.req.Trigger, Variant: contract.ModeFor(b.req.Mode, e.Answers.Kind == inputs.KindSample),
 		MeasurementVersion: runs.MeasurementVersion, ToolVersion: version.Version,
 	}
+	if e.Answers.Kind == inputs.KindSample {
+		// The part's params (AOC_PARAM_*), recorded with the run: its result
+		// counts for these only (runs.ParamsStale). Real inputs have none.
+		if exp := e.Answers.Part(b.req.Part); exp != nil && len(exp.Params) > 0 {
+			rec.Params = maps.Clone(exp.Params)
+		}
+	}
 	inputArg := e.InputPath()
 	if g, ok := b.r.Exec.(executor.GuestPaths); ok {
 		inputArg = g.GuestInput()
@@ -305,7 +313,8 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		files = runs.FilesDir(b.r.DataDir, rec.Year, rec.Day, rec.ID)
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant, Report: token})
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant, Report: token,
+		InputKind: rec.InputKind, Params: rec.Params})
 	rec.Files, rec.FilesCut, more = res.Files, res.Dropped.Files > 0, res.OutputCut
 	if d := res.Dropped; d.Files > 0 {
 		rec.FilesDropped = &runs.FilesDropped{Files: d.Files, Bytes: d.Bytes, Why: d.Why}

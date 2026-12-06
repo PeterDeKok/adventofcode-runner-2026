@@ -572,14 +572,14 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		case rec.Personal:
 			rv.Label = "personal"
 		case rec.InputKind == inputs.KindSample && sampleIdx[rec.Input] > 0:
-			rv.Label = "sample " + strconv.Itoa(sampleIdx[rec.Input])
+			rv.Label = runs.Label("sample "+strconv.Itoa(sampleIdx[rec.Input]), rec.Params)
 		case rec.InputKind == inputs.KindSample && ans.Out():
 			// A sample since declined, deleted or edited: its runs stay.
 			how := inputs.HowDropped
 			if ans.Declined != nil {
 				how = ans.Declined.How
 			}
-			rv.Label = "sample " + rec.Input[:6] + " (" + how + ")"
+			rv.Label = runs.Label("sample "+rec.Input[:6]+" ("+how+")", rec.Params)
 		default:
 			rv.Label = "input " + rec.Input[:6]
 		}
@@ -594,7 +594,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		if r.Answer == "" || r.Verdict == runs.Failed || r.Verdict == runs.TimedOut {
 			continue // no answer to compare: not part of it
 		}
-		if d, ok := differs[runs.Group{Code: r.Code, Input: r.Input, Solution: r.Solution, Part: r.Part}]; ok && r.Code != "" {
+		if d, ok := differs[runs.Group{Code: r.Code, Input: r.Input, Solution: r.Solution, Part: r.Part, Params: inputs.ParamsText(r.Params)}]; ok && r.Code != "" {
 			views[i].Differs = d.Text(" · ")
 		}
 	}

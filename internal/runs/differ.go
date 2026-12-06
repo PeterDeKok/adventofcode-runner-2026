@@ -3,6 +3,7 @@ package runs
 import (
 	"fmt"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"strings"
 	"time"
 )
@@ -30,19 +31,24 @@ type Sighting struct {
 	// Modes are compared with each other: debug and draw code must not
 	// change the answer, so a difference across modes is a finding too.
 	Variant string
+	// Params are a sample run's params (inputs.ParamsText; "" none).
+	Params string
 }
 
 // Group is what the check compares within: one code, one input, one part,
-// one solution. The code hash covers every solution of the day, so two
-// solutions under one hash are different programs and never compared.
+// one solution, one set of sample params. The code hash covers every
+// solution of the day, so two solutions under one hash are different
+// programs and never compared; a sample run with other params answered
+// another question, so it is not compared either.
 type Group struct {
 	Code, Input, Solution string
 	Part                  int
+	Params                string // inputs.ParamsText of a sample run's params
 }
 
 // Key is the group a sighting belongs to.
 func (s Sighting) Key() Group {
-	return Group{Code: s.Code, Input: s.Input, Solution: s.Solution, Part: s.Part}
+	return Group{Code: s.Code, Input: s.Input, Solution: s.Solution, Part: s.Part, Params: s.Params}
 }
 
 // Sightings are the run log's answers that can be compared: runs with a
@@ -56,7 +62,7 @@ func Sightings(recs []Record) []Sighting {
 			continue
 		}
 		out = append(out, Sighting{Code: r.Code, Input: r.Input, Personal: r.Personal, Part: r.Part, Solution: r.Solution,
-			Answer: r.Answer, At: r.At, Seq: i + 1, Count: 1, Variant: contract.RunMode(r.Variant)})
+			Answer: r.Answer, At: r.At, Seq: i + 1, Count: 1, Variant: contract.RunMode(r.Variant), Params: inputs.ParamsText(r.Params)})
 	}
 	return out
 }

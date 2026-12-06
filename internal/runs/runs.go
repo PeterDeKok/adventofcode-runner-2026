@@ -129,6 +129,8 @@ type Record struct {
 	Input     string `json:"input" doc:"sha256 of the input (its directory under inputs/)"`
 	InputKind string `json:"input_kind" doc:"input | sample"`
 	Personal  bool   `json:"personal,omitempty" doc:"the user's own input"`
+	// Params are the sample part's params the run got (AOC_PARAM_*).
+	Params map[string]string `json:"params,omitempty" doc:"samples: the part's params the run got as AOC_PARAM_<NAME> (absent: none, every run on a real input, and older runs)"`
 
 	Answer             string `json:"answer,omitempty" doc:"what the solution printed (last non-empty stdout line)"`
 	Expected           string `json:"expected,omitempty" doc:"the answer it was judged against"`
@@ -258,6 +260,26 @@ func Judge(answer string, a inputs.Answers, part int) (verdict, expected, proven
 	return Wrong, exp.Value, exp.Provenance
 }
 
+// ParamsStale reports whether a sample run ran with other params than its
+// sample's part has now (a: the sample's answers): its result no longer
+// says anything about the sample, as when the code changed since.
+func ParamsStale(r Record, a inputs.Answers) bool {
+	if r.InputKind != inputs.KindSample {
+		return false
+	}
+	exp := a.Part(r.Part)
+	return exp != nil && !inputs.SameParams(exp.Params, r.Params)
+}
+
+// Label is how a run's input is shown: what (sample 3, input 3f9a1c, your
+// input), then the params it ran with, "sample 3 · steps=6".
+func Label(what string, params map[string]string) string {
+	if len(params) == 0 {
+		return what
+	}
+	return what + " · " + inputs.ParamsText(params)
+}
+
 // Rejudge returns a record's verdict in the light of current answers: an
 // unverified run becomes correct or wrong once its input has a proven answer,
 // and a sample run follows its sample's expected answer when that was
@@ -270,7 +292,9 @@ func Rejudge(r Record, a inputs.Answers) Record {
 		return r
 	}
 	if r.InputKind == inputs.KindSample && (r.Verdict == Correct || r.Verdict == Wrong) {
-		if exp := a.Part(r.Part); exp != nil && (exp.Value != r.Expected || exp.Provenance != r.ExpectedProvenance) {
+		// A run with other params than the sample has now answered another
+		// question: it keeps its verdict and shows as stale (ParamsStale).
+		if exp := a.Part(r.Part); exp != nil && inputs.SameParams(exp.Params, r.Params) && (exp.Value != r.Expected || exp.Provenance != r.ExpectedProvenance) {
 			r.Verdict, r.Expected, r.ExpectedProvenance = Judge(r.Answer, a, r.Part)
 		}
 		return r

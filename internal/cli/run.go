@@ -606,7 +606,7 @@ func (p *passthrough) run(rec runs.Record) executor.OutputFunc {
 	what := "your input"
 	switch {
 	case rec.InputKind == inputs.KindSample:
-		what = "sample " + rec.Input[:min(10, len(rec.Input))]
+		what = runs.Label("sample "+rec.Input[:min(10, len(rec.Input))], rec.Params)
 	case !rec.Personal:
 		what = "input " + rec.Input[:min(10, len(rec.Input))]
 	}

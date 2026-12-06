@@ -128,7 +128,7 @@ func WatchResult(at time.Time, set watch.Settings, out runner.Outcome, err error
 }
 
 func sampleNote(rec runs.Record) string {
-	what := "sample " + rec.Input[:min(6, len(rec.Input))]
+	what := runs.Label("sample "+rec.Input[:min(6, len(rec.Input))], rec.Params)
 	switch rec.Verdict {
 	case runs.Wrong:
 		return fmt.Sprintf("%s: got %s, want %s", what, rec.Answer, rec.Expected)
