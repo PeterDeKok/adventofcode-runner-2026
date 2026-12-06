@@ -81,7 +81,7 @@ func init() {
 	})
 	register(&Command{
 		Name: "samples", Summary: "list, add, confirm, edit, decline or delete a day's samples",
-		Usage: "[-year Y] [-all] DAY | samples add|confirm|decline|edit|delete|restore|show ...",
+		Usage: "[-year Y] [-all] DAY | samples add|confirm|decline|edit|params|delete|restore|show ...",
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			all := fs.Bool("all", false, "also list the samples that are out (declined, deleted, edited)")
@@ -90,11 +90,13 @@ func init() {
 		Sub: []*Command{
 			{
 				Name: "add", Summary: "add your own sample (confirmed: it gates personal runs); as many per part as you like",
-				Usage: "[-year Y] -day D -part P -answer X FILE",
+				Usage: "[-year Y] -day D -part P -answer X [-param NAME=VALUE]... FILE",
 				Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 					day := fs.Int("day", 0, "puzzle day")
 					part := fs.Int("part", 0, "part 1 or 2")
 					answer := fs.String("answer", "", "the expected answer")
+					var params multiFlag
+					fs.Var(&params, "param", "a constant the example uses in place of the real puzzle's, as NAME=VALUE (steps=6): the run gets AOC_PARAM_STEPS=6; repeatable; p1: or p2: in front must name -part")
 					return func(args []string) error {
 						if len(args) != 1 {
 							return usageErr("want one FILE with the sample input")
@@ -104,6 +106,10 @@ func init() {
 						}
 						if strings.TrimSpace(*answer) == "" {
 							return usageErr("-answer is required")
+						}
+						pm, err := addParams(params, *part)
+						if err != nil {
+							return err
 						}
 						year, d, _, err := c.dayArg(*day, nil)
 						if err != nil {
@@ -136,7 +142,16 @@ func init() {
 						if err := a.Inputs.Confirm(e, *part, *answer, a.Clock.Now()); err != nil {
 							return err
 						}
-						c.Printf("added sample %s for day %d part %d (confirmed: it gates personal runs)\n", e.Short(), d, *part)
+						if len(pm) > 0 {
+							if err := a.Inputs.SetParams(e, *part, pm); err != nil {
+								return err
+							}
+						}
+						c.Printf("added sample %s for day %d part %d (confirmed: it gates personal runs)", e.Short(), d, *part)
+						if len(pm) > 0 {
+							c.Printf(" · %s", inputs.ParamsText(pm))
+						}
+						c.Printf("\n")
 						return nil
 					}
 				},
@@ -272,6 +287,7 @@ func init() {
 					}
 				},
 			},
+			samplesParamsCommand(),
 			{
 				Name: "suggest", Summary: "suggest samples again from cached stories (only adds new ones; -refresh also redoes unconfirmed suggestions)",
 				Usage: "[-year Y] [-day D] [-refresh] [-dry-run]",
@@ -715,11 +731,17 @@ func listSamples(c *Ctx, flagDay int, all bool, args []string) error {
 		return string(p)
 	}
 	tw := tabwriter.NewWriter(c.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tPART\tEXPECTED\tSTATE\tINPUT")
+	params := func(x *inputs.Answer) string {
+		if x == nil || len(x.Params) == 0 {
+			return "-"
+		}
+		return inputs.ParamsText(x.Params)
+	}
+	fmt.Fprintln(tw, "ID\tPART\tEXPECTED\tSTATE\tPARAMS\tINPUT")
 	for _, e := range list {
 		for p := 1; p <= 2; p++ {
 			if x := e.Answers.Part(p); x != nil {
-				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", e.Short(), p, x.Value, x.Provenance, preview(e))
+				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\n", e.Short(), p, x.Value, x.Provenance, params(x), preview(e))
 			}
 		}
 	}
@@ -737,9 +759,9 @@ func listSamples(c *Ctx, flagDay int, all bool, args []string) error {
 					x = d.Answer
 				}
 				if x != nil {
-					fmt.Fprintf(tw, "%s\t%d\t%s\tout: %s\t%s\n", r.Entry.Short(), p, x.Value, state, preview(r.Entry))
+					fmt.Fprintf(tw, "%s\t%d\t%s\tout: %s\t%s\t%s\n", r.Entry.Short(), p, x.Value, state, params(x), preview(r.Entry))
 				} else if r.Part == 0 && p == 1 && r.Entry.Answers.P2 == nil {
-					fmt.Fprintf(tw, "%s\t-\t-\tout: %s\t%s\n", r.Entry.Short(), state, preview(r.Entry))
+					fmt.Fprintf(tw, "%s\t-\t-\tout: %s\t-\t%s\n", r.Entry.Short(), state, preview(r.Entry))
 				}
 			}
 		}
