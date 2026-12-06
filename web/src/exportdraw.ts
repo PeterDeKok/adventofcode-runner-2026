@@ -70,11 +70,11 @@ export function pixelStill(frame: Shown, index: CharIndex, content: Size, where:
 
 const plainHeat: HeatLook = { log: false, perFrame: false, zeroPick: null, run: null };
 
-/** A heat frame, coloured by the view's choices as they are when it is drawn (null: the defaults). */
+/** A heat frame with its labels, coloured by the view's choices as they are when it is drawn (null: the defaults). */
 export function heatStill(frame: Shown, look: () => HeatLook | null, content: Size, where: string, tag: string): Still {
   return {
     cell: PIXELS.cell, content, where, tag,
-    bounds: () => heatBounds(frame, look() ?? plainHeat),
+    bounds: () => heatBounds(frame, look() ?? plainHeat, content),
     draw: (canvas, view, box) => drawHeatExport(canvas, frame, look() ?? plainHeat, content, view, box),
   };
 }

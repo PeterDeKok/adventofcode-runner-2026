@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { drawHeatExport, heatBounds } from "./heatview";
+import { contrast } from "./pixels";
 import { FrameModel } from "./framemodel";
 import { ALPHABET, cellText, decodeCells, decodedRow, exactValue, frameStats, LUT, lutOf, norm, parseEnc, parseHeatHeader, pickRange, rangeOf, runStats, scaleRgb, wholeRun, type Range } from "./heat";
 import { parseData, type Frames } from "./viz";
@@ -246,5 +248,47 @@ describe("values as text", () => {
     expect(cellText(1.23456)).toBe("1.23");
     expect(cellText(1234567)).toBe("1.2e6");
     expect(cellText(0.0001)).toBe("1.0e-4");
+  });
+});
+
+describe("labels on heat frames", () => {
+  // No canvas in node: a context that records the texts it is given.
+  class FakePath { rect() {} }
+  const saved = (globalThis as { Path2D?: unknown }).Path2D;
+  beforeAll(() => { (globalThis as { Path2D?: unknown }).Path2D = FakePath; });
+  afterAll(() => { (globalThis as { Path2D?: unknown }).Path2D = saved; });
+  function draw(scale: number) {
+    const texts: { text: string; fill: string; x: number }[] = [];
+    const ctx = {
+      fillStyle: "", font: "", textAlign: "", textBaseline: "", imageSmoothingEnabled: false,
+      setTransform() {}, clearRect() {}, fill() {}, drawImage() {},
+      fillText(text: string, x: number) { texts.push({ text, fill: this.fillStyle, x }); },
+    };
+    const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+    const d = heatFile([
+      { heat: { scale: "gray", min: 0, max: 2 } },
+      { frame: [row([1, 2, 0], "u1")], enc: "u1", labels: [{ cells: [[0, 1, "B22"], [0, 2, "z"], [5, 5, "off"]] }, { cells: [[0, 2, "w"]], style: "#00ff00" }] },
+    ]);
+    const f = new FrameModel(d).frame(0);
+    drawHeatExport(canvas, f, { log: false, perFrame: false, zeroPick: null, run: null }, { w: 3, h: 1 }, { scale, x: 0, y: 0, fit: false }, { w: 3 * scale, h: scale });
+    return { texts, f };
+  }
+  it("draws a label instead of its cell's value, in the contrast colour or its own, on clear cells too", () => {
+    const { texts } = draw(40);
+    const mid = lutOf("gray").rgb[Math.round(LUT / 2)];
+    expect(texts).toEqual([
+      { text: "1", fill: contrast(mid), x: 20 }, // unlabelled: its value
+      { text: "B22", fill: contrast(lutOf("gray").rgb[LUT]), x: 60 }, // not the value 2
+      { text: "z", fill: "#ffffff", x: 100 }, // a clear cell: as on the ground
+      { text: "w", fill: "#00ff00", x: 100 }, // a later group on top
+    ]);
+  });
+  it("shows the value again where the label does not fit, and nothing zoomed out", () => {
+    expect(draw(18).texts.map((t) => t.text)).toEqual(["1", "2", "z", "w"]); // an 18 px cell: one character 9 px, three 8
+    expect(draw(10).texts).toEqual([]);
+  });
+  it("counts labelled cells in the export's bounds", () => {
+    const { f } = draw(40);
+    expect(heatBounds(f, { log: false, perFrame: false, zeroPick: null, run: null }, { w: 3, h: 1 })).toEqual({ c0: 0, r0: 0, c1: 3, r1: 1 });
   });
 });

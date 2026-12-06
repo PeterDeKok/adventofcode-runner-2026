@@ -1,17 +1,20 @@
 // The pixel view of a heat file (heat.ts): every cell a colour on the
 // header's scale, at every zoom level. Zoomed out, one pixel per cell into
 // an image that is then scaled (as pixelview.tsx); zoomed in, one path per
-// colour, and the value as text in a contrast colour where it fits. The
+// colour, and the value as text in a contrast colour where it fits (a
+// frame's label, where it fits, instead of its cell's value). The
 // whole-run range is scanned once per file, a slice at a time, so a big
 // file opens at once (coloured by the frame's own range until it is done).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Row, Shown } from "./framemodel";
 import { cellText, decodedRow, exactValue, frameStats, gradientCss, LUT, lutOf, norm, pickRange, scanRun, wholeRun, type Lut, type Range, type RunStats, type Stats, type ZeroMode } from "./heat";
-import { inkBounds, type Rect } from "./exportmodel";
+import { inkBounds, unionRect, type Rect } from "./exportmodel";
 import { contrast } from "./pixels";
+import { labelsAt, labelsBounds, LABEL_MIN, placeLabels, type PlacedLabel } from "./marks";
+import { resolve } from "./pixelview";
 import { scaleLabel, scratchImage } from "./pixelview";
 import { visibleCells, type Size, type View } from "./viewport";
-import type { Frames } from "./viz";
+import type { Frames, LabelGroup } from "./viz";
 import { drawHeight, useViewport, ZoomBar } from "./zoompan";
 
 // Once per file: the stats survive the view being closed and opened again.
@@ -43,7 +46,10 @@ function useRunScan(data: Frames): { stats: RunStats | null; done: number } {
   return state.data === data ? state : { stats: null, done: 0 };
 }
 
-interface Paint { rows: readonly Row[]; enc: string; range: Range | null; log: boolean; zero: ZeroMode; lut: Lut; view: View; content: Size; box: Size }
+interface Paint { rows: readonly Row[]; enc: string; range: Range | null; log: boolean; zero: ZeroMode; lut: Lut; view: View; content: Size; box: Size; labels?: readonly LabelGroup[] }
+
+/** A label's colour on a cell drawn nothing (clear): as on the dark ground. */
+const ON_GROUND = "#ffffff";
 
 /** Draws the cells in sight. dpr: device pixels per CSS pixel (an export: 1). */
 function paint(canvas: HTMLCanvasElement, p: Paint, dpr = window.devicePixelRatio || 1) {
@@ -87,9 +93,18 @@ function paint(canvas: HTMLCanvasElement, p: Paint, dpr = window.devicePixelRati
   const xs = new Float64Array(c1 - c0 + 1), ys = new Float64Array(r1 - r0 + 1);
   for (let c = c0; c <= c1; c++) xs[c - c0] = Math.round(X + c * S);
   for (let r = r0; r <= r1; r++) ys[r - r0] = Math.round(Y + r * S);
+  // The frame's labels that fit, in order; a labelled cell's value is not drawn.
+  const placed = placeLabels(p.labels, { c0, c1, r0, r1 }, S, S, LABEL_MIN * dpr);
+  const vw = c1 - c0;
+  let labelled: Uint8Array | null = null, cellIdx: Int16Array | null = null;
+  if (placed.some((l) => l.length > 0)) {
+    labelled = new Uint8Array(vw * (r1 - r0));
+    cellIdx = new Int16Array(vw * (r1 - r0)).fill(-1);
+    for (const list of placed) for (const l of list) labelled[(l.r - r0) * vw + l.c - c0] = 1;
+  }
   const fills = new Map<number, Path2D>();
   const text = p.view.scale >= 14; // as the pixel view's character level
-  const labels: { x: number; y: number; w: number; h: number; v: number; i: number }[] = [];
+  const values: { x: number; y: number; w: number; h: number; v: number; i: number }[] = [];
   for (let r = r0; r < r1; r++) {
     const row = rows[r];
     if (!row) continue;
@@ -103,21 +118,39 @@ function paint(canvas: HTMLCanvasElement, p: Paint, dpr = window.devicePixelRati
       let q = fills.get(i);
       if (!q) { q = new Path2D(); fills.set(i, q); }
       q.rect(x, y, ww, hh);
-      if (text) labels.push({ x, y, w: ww, h: hh, v: vals[c], i });
+      const at = (r - r0) * vw + c - c0;
+      if (cellIdx) cellIdx[at] = i;
+      if (text && !labelled?.[at]) values.push({ x, y, w: ww, h: hh, v: vals[c], i });
     }
   }
   for (const [i, q] of fills) { ctx.fillStyle = lut.css[i]; ctx.fill(q); }
-  if (labels.length === 0) return;
-  // The value where it fits: smaller for longer values, none below 9 px.
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  for (const l of labels) {
+  // The value where it fits: smaller for longer values, none below 9 px.
+  for (const l of values) {
     const t = cellText(l.v);
     const size = Math.floor(Math.min(l.h * 0.55, (l.w * 0.9) / (t.length * 0.62)));
     if (size < 9 * dpr) continue;
     ctx.font = `400 ${size}px "Source Code Pro", ui-monospace, monospace`;
     ctx.fillStyle = contrast(lut.rgb[l.i]);
     ctx.fillText(t, l.x + l.w / 2, l.y + l.h / 2);
+  }
+  if (cellIdx) drawHeatLabels(ctx, placed, p.labels!, cellIdx, lut, { c0, r0, vw }, xs, ys);
+}
+
+/** The placed labels on their cells, in their colour or the cell's contrast colour (cellIdx: the visible cells' colour index, -1 clear). */
+function drawHeatLabels(ctx: CanvasRenderingContext2D, placed: PlacedLabel[][], groups: readonly LabelGroup[], cellIdx: Int16Array, lut: Lut, vis: { c0: number; r0: number; vw: number }, xs: Float64Array, ys: Float64Array) {
+  let font = -1;
+  for (let k = 0; k < placed.length; k++) {
+    const own = groups[k].color;
+    const colour = own && resolve(own) ? own : null;
+    for (const l of placed[k]) {
+      const ci = l.c - vis.c0, ri = l.r - vis.r0;
+      const i = cellIdx[ri * vis.vw + ci];
+      if (l.size !== font) { ctx.font = `400 ${l.size}px "Source Code Pro", ui-monospace, monospace`; font = l.size; }
+      ctx.fillStyle = colour ?? (i >= 0 ? contrast(lut.rgb[i]) : ON_GROUND);
+      ctx.fillText(l.text, (xs[ci] + xs[ci + 1]) / 2, (ys[ri] + ys[ri + 1]) / 2);
+    }
   }
 }
 
@@ -130,7 +163,7 @@ function heatPaintOf(frame: Shown, look: HeatLook) {
   const enc = frame.enc ?? "u1";
   const zero: ZeroMode = look.zeroPick ?? header?.zero ?? "clear";
   const range = pickRange({ header, zero, perFrame: look.perFrame, frame: frameStats(frame.rows, enc), run: look.run });
-  return { rows: frame.rows, enc, range, log: look.log, zero, lut: lutOf(header?.scale ?? "gyr") };
+  return { rows: frame.rows, enc, range, log: look.log, zero, lut: lutOf(header?.scale ?? "gyr"), labels: frame.labels };
 }
 
 /** A frame drawn for an export (exportdraw.ts): into canvas, box pixels, as the view draws it at that scale. */
@@ -138,13 +171,13 @@ export function drawHeatExport(canvas: HTMLCanvasElement, frame: Shown, look: He
   paint(canvas, { ...heatPaintOf(frame, look), view, content, box }, 1);
 }
 
-/** A frame's drawn cells: those with a colour (clear zeros, NaN and Inf are not drawn). */
-export function heatBounds(frame: Shown, look: HeatLook): Rect | null {
+/** A frame's drawn cells: those with a colour (clear zeros, NaN and Inf are not drawn), and its labelled cells within content. */
+export function heatBounds(frame: Shown, look: HeatLook, content: Size): Rect | null {
   const p = heatPaintOf(frame, look);
   const range = p.range;
   if (!range) return null;
   const vals = p.rows.map((r) => decodedRow(r, p.enc).vals);
-  return inkBounds(vals.length, (r) => vals[r].length, (r, c) => !Number.isNaN(norm(vals[r][c], range, p.log, p.zero)));
+  return unionRect(inkBounds(vals.length, (r) => vals[r].length, (r, c) => !Number.isNaN(norm(vals[r][c], range, p.log, p.zero))), labelsBounds(frame.labels, content));
 }
 
 /** A range end, short. */
@@ -180,7 +213,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size; loo
     if (lookRef) lookRef.current = { log, perFrame, zeroPick, run };
   }, [lookRef, log, perFrame, zeroPick, run]);
   useLayoutEffect(() => {
-    if (canvas.current && vp.box.w > 0) paint(canvas.current, { rows: frame.rows, enc, range, log, zero, lut, view: vp.view, content, box: vp.box });
+    if (canvas.current && vp.box.w > 0) paint(canvas.current, { rows: frame.rows, enc, range, log, zero, lut, view: vp.view, content, box: vp.box, labels: frame.labels });
     // range by value: a new object each render
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frame, enc, rangeKey, log, zero, lut, vp.view, content, vp.box]);
@@ -197,7 +230,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size; loo
     const vals = row ? decodedRow(row, enc).vals : null;
     const v = vals && hover.c < vals.length ? vals[hover.c] : undefined;
     const what = v === undefined ? "no cell" : exactValue(v, enc) + (v === 0 && zero === "clear" ? " (clear)" : Number.isFinite(v) ? "" : " (not drawn)");
-    tip = `row ${hover.r} · col ${hover.c}: ${what}`;
+    tip = `row ${hover.r} · col ${hover.c}: ${what}` + labelsAt(frame.labels, hover.r, hover.c).map((t) => ` · "${t}"`).join("");
   }
   const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
   const scanning = !fixed && !perFrame && !scan.stats;
