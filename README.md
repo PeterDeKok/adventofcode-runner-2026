@@ -217,6 +217,8 @@ aoc samples 3            # list the samples (-all: also the ones that are out: d
 aoc samples confirm -day 3 ID [-part P -answer X]   # -answer also corrects a confirmed or added sample
 aoc samples decline -day 3 [-part P] ID             # not a sample: no longer run, never suggested again
 aoc samples edit -day 3 [-input FILE|-] [-part P -answer X] ID   # new text is a new (confirmed) sample; the old one goes out
+aoc samples add -day 3 -part 1 -answer 16 -param steps=6 FILE   # your own sample; -param (repeatable) is the example's own constant
+aoc samples params 3 ID [-part P] steps=6 size=11,7   # set params (steps= removes one, -clear all; no NAME=VALUE: list them)
 aoc samples delete -day 3 [-part P] ID              # a sample, or one part's answer; remembered (reject -part P is the same)
 aoc samples restore -day 3 [-part P] ID             # undo a decline, delete or edit
 aoc samples suggest [-day 3] [-dry-run]   # after an upgrade: read cached stories again; only adds suggestions for content the day lacks
@@ -697,6 +699,57 @@ debug and drawing code costs nothing when it is not wanted:
   `aoc run` marks timings taken with debug code in them (`[debug]`). The
   dashboard's run list tags debug and draw runs (speed has no tag), and
   their details say the mode.
+
+### Sample params: `AOC_INPUT_KIND`, `AOC_PARAM_<NAME>`
+
+Some examples use other constants than the real puzzle ("after 6 steps",
+"the example grid is 11 wide", "expand by 10 instead of 1000000"). A
+sample's part can carry **params** for that, so you never edit the
+constant by hand between runs:
+
+- **Every run** gets `AOC_INPUT_KIND=sample` or `AOC_INPUT_KIND=input`.
+  A run on a sample also gets one `AOC_PARAM_<NAME>` per param of the part
+  being run, the name upper-cased: `steps = "6"` is `AOC_PARAM_STEPS=6`.
+  Builds and `aoc test` get neither; a run on a real input never gets
+  params, so your solution's default is the real puzzle's value. Like
+  `AOC_MODE` they are aoc's: the contract cannot set any `AOC_` variable.
+  Natively and in the VMs alike; benchmarks run real inputs only.
+- **Reading them:** any language can read its environment, with the real
+  puzzle's value as the default:
+
+  ```go
+  steps, err := strconv.Atoi(cmp.Or(os.Getenv("AOC_PARAM_STEPS"), "64"))
+  if err != nil { panic("AOC_PARAM_STEPS: " + err.Error()) }
+  ```
+
+  ```python
+  steps = int(os.environ.get("AOC_PARAM_STEPS", "64"))
+  is_sample = os.environ.get("AOC_INPUT_KIND") == "sample"
+  ```
+
+  A managed Go repo's `lib/aoc` has `aoc.Param("steps", 64)`,
+  `aoc.ParamString` and `aoc.Sample()` for the same.
+- **Per part:** params belong to the statement that gives the expected
+  answer, so part 2 can differ (`steps = 6` for 16, `steps = 10` for 50).
+  Names are `[a-z][a-z0-9_]*`, at most 32 characters and 16 per part;
+  values are one line of at most 256 bytes (numbers, or `11,7`: parsing is
+  the solution's business). They live in the sample's `answers.toml` as
+  `[p1.params]` / `[p2.params]` (FORMATS.md); real inputs refuse them.
+- **Setting them:** `aoc samples add … -param steps=6` (repeatable;
+  `p1:`/`p2:` in front must name the part added), `aoc samples params DAY
+  ID [-part P] steps=6` (`steps=` removes one, `-clear` all, no assignment
+  lists them; without `-part`, every part with an answer), or the
+  dashboard's sample form: a params field per part (one `name = value` per
+  line) with "same params for both parts", ticked when both parts are there
+  with the same params. Suggestions from the story never guess params.
+- **Runs:** each run records the params it got (`params` in the run log).
+  `aoc run`, the watcher and the dashboard show them next to the input:
+  `sample 3 · steps=6`; the story badge and the inputs list after the
+  answer: `sample 2 · p1 → 16 · steps=6`. Changing a part's params makes
+  its earlier runs **stale** (◷, "not run with these params"), as a code
+  change does; a stale run keeps the verdict it got, and the determinism
+  check never compares runs with different params. Params are puzzle
+  constants, not answers or input: safe to print.
 
 ### Re-run on save
 
