@@ -1323,12 +1323,12 @@ they got when they ran.
 ```sh
 make build   # bin/aoc
 make test    # go test -race; never contacts adventofcode.com
-make check   # gofmt + vet + test + fresh-clone (+ the VM tests when images are built)
+make check   # gofmt + vet + test + dashboard tsc/vitest + fresh-clone (+ the VM tests when images are built)
 make dist    # release archives + SHA256SUMS + install.sh (RELEASING.md)
-make fresh-clone  # build, vet and test only the tracked files, as a clone would
+make fresh-clone  # build, vet and test (and tsc the dashboard) from only the tracked files, as a clone would
 ```
 
-Requires Go 1.27; Node 24 only to build the dashboard (`make web`, `make web-test`). Rehearse an unlock against the fake server with scratch dirs:
+Requires Go 1.27; Node 24 for the dashboard (`make web`, `make web-test`, and `make check`, which fails without it; it installs `web/node_modules` from the lockfile when missing or stale). Rehearse an unlock against the fake server with scratch dirs:
 
 ```sh
 bin/aoc dev fake-server -now 2026-12-01T04:59:50Z      # prints the env to use

@@ -3,6 +3,8 @@ GO      ?= go
 BIN     ?= bin/aoc
 PKGS    ?= ./...
 FRESH   := bin/fresh-clone
+# npm ci rewrites this file, so it stamps web/node_modules against the lockfile.
+WEB_DEPS := web/node_modules/.package-lock.json
 DIST    := bin/dist
 PREFIX  ?= $(HOME)/.local
 
@@ -16,7 +18,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 RELEASE_KEY ?= $(HOME)/.config/aoc-release/release.pub
 DIST_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/version.Channel=release
 
-.PHONY: help build release install dist web web-test test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm test-vm-if-built
+.PHONY: help build release install dist web web-test web-check web-node test vet fmt check fresh-clone cross perf-helper clean formats vm-agent vm test-vm test-vm-if-built
 VM_ASSETS ?= $(HOME)/.cache/aoc/vm
 
 help: ## list targets
@@ -29,8 +31,21 @@ web: ## build the dashboard into web/dist (needs Node; only for building)
 	cd web && npm ci --no-audit --no-fund && npm run build
 	@touch web/dist/.gitkeep
 
-web-test: ## dashboard unit tests (vitest)
+web-test: $(WEB_DEPS) ## dashboard unit tests (vitest, one run)
 	cd web && npm run test
+
+web-check: $(WEB_DEPS) ## dashboard type check (tsc) + unit tests (vitest)
+	cd web && npm run typecheck && npm run test
+
+# web/node_modules from the lockfile, only when it is missing or older than
+# package.json/package-lock.json. Never adds or upgrades anything.
+$(WEB_DEPS): web/package.json web/package-lock.json | web-node
+	cd web && npm ci --no-audit --no-fund
+	@touch $@
+
+# check runs the dashboard checks, so no Node is a failure, not a skip.
+web-node:
+	@command -v npm >/dev/null 2>&1 || { echo "web: npm not found; make check runs the dashboard checks and needs Node (README: Requires)"; exit 1; }
 
 release: web build ## dashboard + binary; the result runs without Node
 
@@ -104,7 +119,7 @@ fmt: ## fail if any Go file needs gofmt
 cross: ## vet every release platform (catches Linux-only code in shared packages)
 	$(foreach p,$(PLATFORMS),GOOS=$(word 1,$(subst /, ,$(p))) GOARCH=$(word 2,$(subst /, ,$(p))) $(GO) vet ./... &&) true
 
-check: fmt vet cross test fresh-clone test-vm-if-built ## gofmt + vet + cross-platform vet + test + fresh-clone + VM tests when images are built
+check: fmt vet cross test web-check fresh-clone test-vm-if-built ## gofmt + vet + cross-platform vet + test + dashboard tsc/vitest + fresh-clone + VM tests when images are built
 
 # The VM tests, when this machine can run them (images from `make vm`, a
 # usable /dev/kvm); otherwise say why they were skipped. Images built for an
@@ -117,11 +132,14 @@ test-vm-if-built:
 # What a fresh clone contains: the tracked files, including uncommitted edits
 # to them (git stash create makes a commit object without touching anything),
 # but no untracked or ignored files and no dashboard build. Catches files that
-# were never git-added, like web/dist/.gitkeep once was.
-fresh-clone: ## build + vet + test from the tracked files only, as a clone would
+# were never git-added, like web/dist/.gitkeep once was. The dashboard gets a
+# type check only, against the working tree's node_modules: tsc follows every
+# import the tests make, and web-check already ran the tests themselves.
+fresh-clone: $(WEB_DEPS) ## build + vet + test (+ dashboard tsc) from the tracked files only, as a clone would
 	@rm -rf $(FRESH) && mkdir -p $(FRESH)
 	@rev=$$(git stash create); git archive --format=tar $${rev:-HEAD} | tar -x -C $(FRESH)
 	cd $(FRESH) && $(GO) build ./... && $(GO) vet ./... && { $(GO) test -count=1 ./... >test.log 2>&1 || { grep -E -- "--- FAIL|_test.go:|^FAIL|panic:" test.log | head -40; exit 1; }; }
+	ln -s $(abspath web/node_modules) $(FRESH)/web/node_modules && cd $(FRESH)/web && npm run --silent typecheck
 	@rm -rf $(FRESH)
 	@echo "fresh-clone: ok"
 
