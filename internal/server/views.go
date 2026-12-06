@@ -393,6 +393,9 @@ type sampleView struct {
 	// from (inputs.Store.Origin): the story finds its block by it.
 	Original string   `json:"original,omitempty"`
 	Last     *runView `json:"last,omitempty"`
+	// Params are the part's params (inputs.Answer.Params); a Last with
+	// other params is stale (runs.ParamsStale).
+	Params map[string]string `json:"params,omitempty"`
 }
 
 // declinedView is one sample (Part 0) or one part that is out.
@@ -609,7 +612,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			if x == nil {
 				continue
 			}
-			sv := sampleView{ID: e.ID, Short: e.Short(), Index: sampleIdx[e.ID], Part: p, Expected: x.Value, Provenance: x.Provenance, Input: b}
+			sv := sampleView{ID: e.ID, Short: e.Short(), Index: sampleIdx[e.ID], Part: p, Expected: x.Value, Provenance: x.Provenance, Input: b, Params: x.Params}
 			if o, ok := a.Inputs.Origin(e); ok {
 				sv.Original, _ = readCapped(o.InputPath(), 4096)
 			}

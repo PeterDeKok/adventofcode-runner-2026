@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Api, Chunk, DayView, InputDetail, Run, State, TeamView, YearOverview } from "./api";
 import {
   blockedLine, differs, Faker, gridMasker, loadPublic, maskChunks, maskDay, maskInput, maskOverview, maskSettings, maskState, maskStory, maskTeam,
-  pickFactors, publicApi, rng, savePublic,
+  maskRun, pickFactors, publicApi, rng, savePublic,
 } from "./publicmode";
 import type { TextGrid } from "./textgrid";
 import { badge, mapStory, type Token } from "./storysamples";
@@ -167,6 +167,18 @@ describe("fakes", () => {
     expect(f.verdicts('sample ab12 part 2: wrong (got "6,0", want "14")')).toBe(`sample ab12 part 2: wrong (got "${f.answer("6,0")}", want "${f.answer("14")}")`);
     expect(f.verdicts("sample ab12: got 12, want 14")).toBe(`sample ab12: got ${f.answer("12")}, want ${f.answer("14")}`);
     expect(f.verdicts("sample ab12: failed")).toBe("sample ab12: failed");
+  });
+  it("fake a sample's params like answers: in its run's label and result lines", () => {
+    const f = fk();
+    const r = maskRun(f, { id: "r", at: "2026-12-01T05:01:00Z", year: 2026, day: 1, part: 1, input: "s1", input_kind: "sample", verdict: "correct", mode: "native",
+      metrics: {}, measurement_version: 1, seq: 1, label: "sample 2 · steps=64", params: { steps: "64" } } as Run);
+    expect(r.params).toEqual({ steps: f.answer("64") });
+    expect(r.label).toBe(`sample 2 · steps=${f.answer("64")}`);
+    const out = f.output("── sample ab12 · steps=64 · part 1 ──\nsum 14\nsample ab12 · steps=64 part 1: correct (14)").split("\n");
+    expect(out[0]).toBe(`── sample ab12 · steps=${f.answer("64")} · part 1 ──`);
+    expect(out[1]).toBe(f.text("sum 14"));
+    expect(out[2]).toContain(`part 1: correct (${f.answer("14")})`);
+    expect(out[2]).not.toContain("=64");
   });
   it("fake a sample run's output like any other", () => {
     const f = fk();

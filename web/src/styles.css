@@ -407,6 +407,10 @@ table.runs.folds tr { cursor: pointer; }
 .sample-editor textarea { width: 100%; resize: vertical; padding: 8px 10px; white-space: pre; }
 .sample-editor .field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sample-editor .field input { min-width: 8em; }
+/* A sample part's params (one name = value per line), in the add form and the editor. */
+.params-field { display: flex; flex-direction: column; gap: 4px; }
+.params-field textarea { width: 100%; resize: vertical; white-space: pre; }
+.params-same { display: flex; align-items: center; gap: 6px; }
 .declined-list .input-row.declined { cursor: default; }
 
 /* The input drawer (i, or a row of the inputs card): over the page from the

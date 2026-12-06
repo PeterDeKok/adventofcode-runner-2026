@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeclinedSample } from "./api";
 import {
-  declinedLine, declinePrompt, declineScope, deletePrompt, dropPrompt, editHint, editPlan, editStart, sampleConfirmLine,
+  declinedLine, declinePrompt, declineScope, deletePrompt, dropPrompt, editHint, editParams, editPlan, editStart, paramsShared, sampleConfirmLine,
   sampleDeclineLine, sampleDeleteLine, sampleRestoreLine, storedText,
 } from "./sampleedit";
 
@@ -45,22 +45,49 @@ describe("sample commands", () => {
 describe("sample editor", () => {
   const start = editStart("1 2\n3\n", [{ part: 1, expected: "6" }]);
   it("opens with the text and each part's answer", () => {
-    expect(start).toEqual({ text: "1 2\n3\n", p1: "6", p2: "" });
+    expect(start).toEqual({ text: "1 2\n3\n", p1: "6", p2: "", params1: "", params2: "", same: false });
   });
   it("stores text with LF and one final newline, as the story's blocks", () => {
     expect(storedText("a\r\nb")).toBe("a\nb\n");
     expect(storedText("a\nb\n\n\n")).toBe("a\nb\n");
   });
   it("saves new text as a new sample, the same text with new answers in place", () => {
-    expect(editPlan(start, { ...start, text: "1 2\n4" }, false)).toEqual({ kind: "save", newText: true, input: "1 2\n4\n", p1: "6", p2: "" });
+    expect(editPlan(start, { ...start, text: "1 2\n4" }, false)).toEqual({ kind: "save", newText: true, input: "1 2\n4\n", p1: "6", p2: "", params: { p1: {}, p2: {} } });
     expect(editPlan(start, { ...start, text: "1 2\r\n3\n\n" }, false)).toEqual({ kind: "none" });
-    expect(editPlan(start, { ...start, p2: " 9 " }, false)).toEqual({ kind: "save", newText: false, input: "1 2\n3\n", p1: "6", p2: "9" });
+    expect(editPlan(start, { ...start, p2: " 9 " }, false)).toEqual({ kind: "save", newText: false, input: "1 2\n3\n", p1: "6", p2: "9", params: { p1: {}, p2: {} } });
     // An unchanged suggestion is saved: saving confirms it.
     expect(editPlan(start, start, true)).toMatchObject({ kind: "save", newText: false });
   });
   it("refuses an empty text, no answer at all", () => {
     expect(editPlan(start, { ...start, text: " \n" }, false)).toMatchObject({ kind: "error" });
     expect(editPlan(start, { ...start, p1: " " }, false)).toMatchObject({ kind: "error" });
+  });
+  it("opens with each part's params, ticked as shared when both parts have the same", () => {
+    const both = editStart("g\n", [{ part: 1, expected: "16", params: { steps: "6" } }, { part: 2, expected: "50", params: { steps: "6" } }]);
+    expect(both).toMatchObject({ params1: "steps = 6", params2: "steps = 6", same: true });
+    expect(paramsShared(both)).toBe(true);
+    const apart = editStart("g\n", [{ part: 1, expected: "16", params: { steps: "6" } }, { part: 2, expected: "50", params: { steps: "10", size: "11,7" } }]);
+    expect(apart).toMatchObject({ params2: "size = 11,7\nsteps = 10", same: false });
+    // One part: never shared, whatever the tick says.
+    expect(paramsShared({ ...start, same: true })).toBe(false);
+  });
+  it("saves params per part: shared copies part 1's, a part without an answer gets none", () => {
+    const both = editStart("g\n", [{ part: 1, expected: "16" }, { part: 2, expected: "50" }]);
+    expect(both.same).toBe(true); // no params on either: the same
+    expect(editPlan(both, { ...both, params1: "steps = 6" }, false)).toMatchObject({ kind: "save", params: { p1: { steps: "6" }, p2: { steps: "6" } } });
+    expect(editPlan(both, { ...both, same: false, params1: "steps = 6", params2: "steps=10" }, false)).toMatchObject({ params: { p1: { steps: "6" }, p2: { steps: "10" } } });
+    expect(editPlan(both, { ...both, same: false, p2: "", params2: "steps = 10" }, false)).toMatchObject({ params: { p1: {}, p2: {} } });
+    // A params change alone is a change; the same params again are none.
+    const withP = editStart("g\n", [{ part: 1, expected: "16", params: { steps: "6" } }]);
+    expect(editPlan(withP, { ...withP, params1: "steps=6\n" }, false)).toEqual({ kind: "none" });
+    expect(editPlan(withP, { ...withP, params1: "steps = 7" }, false)).toMatchObject({ kind: "save", params: { p1: { steps: "7" } } });
+    expect(editPlan(withP, { ...withP, params1: "" }, false)).toMatchObject({ kind: "save", params: { p1: {} } });
+  });
+  it("refuses params that break the rules, inline", () => {
+    const both = editStart("g\n", [{ part: 1, expected: "16" }, { part: 2, expected: "50" }]);
+    expect(editParams({ ...both, params1: "Steps = 6" }).error).toMatch(/^params: line 1: a name is/);
+    expect(editParams({ ...both, same: false, params2: "\nsteps" }).error).toBe("part 2 params: line 2: want name = value");
+    expect(editPlan(both, { ...both, params1: "a=1\na=2" }, false)).toMatchObject({ kind: "error", why: "params: line 2: a is given twice" });
   });
   it("says new text makes a new sample", () => {
     expect(editHint(start, start)).not.toContain("new sample");

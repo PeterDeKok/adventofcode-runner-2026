@@ -15,15 +15,22 @@ import (
 )
 
 type addSampleRequest struct {
-	Part   int    `json:"part"`
-	Input  string `json:"input"`
-	Answer string `json:"answer"`
+	Part   int               `json:"part"`
+	Input  string            `json:"input"`
+	Answer string            `json:"answer"`
+	Params map[string]string `json:"params,omitempty"` // the part's params (absent: none)
 }
 
 type editSampleRequest struct {
 	Input string `json:"input"`
 	P1    string `json:"p1"` // "": no answer for part 1
 	P2    string `json:"p2"`
+	// Params, when present, are each part's params, replacing what they
+	// were (absent: they stay as they are).
+	Params *struct {
+		P1 map[string]string `json:"p1"`
+		P2 map[string]string `json:"p2"`
+	} `json:"params,omitempty"`
 }
 
 // handleEditSample edits a sample's text and expected answers, as `aoc
@@ -43,7 +50,11 @@ func (s *Server) handleEditSample(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, errors.New("the sample is larger than 1 MiB"))
 		return
 	}
-	ne, err := s.App.Inputs.Edit(e, []byte(req.Input), [3]string{"", req.P1, req.P2}, s.App.Clock.Now())
+	var params *[3]map[string]string
+	if req.Params != nil {
+		params = &[3]map[string]string{1: req.Params.P1, 2: req.Params.P2}
+	}
+	ne, err := s.App.Inputs.EditParams(e, []byte(req.Input), [3]string{"", req.P1, req.P2}, params, s.App.Clock.Now())
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
@@ -83,6 +94,8 @@ func (s *Server) handleAddSample(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("the sample input is empty")
 	case strings.TrimSpace(req.Answer) == "" || strings.ContainsAny(req.Answer, "\r\n"):
 		err = errors.New("give the expected answer (one line)")
+	default:
+		err = inputs.ValidateParams(req.Params)
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
@@ -97,6 +110,9 @@ func (s *Server) handleAddSample(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		err = a.Inputs.Confirm(e, req.Part, req.Answer, a.Clock.Now())
+	}
+	if err == nil && len(req.Params) > 0 {
+		err = a.Inputs.SetParams(e, req.Part, req.Params)
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)

@@ -1052,8 +1052,8 @@ export function App(props: { token: string }) {
             </section>
             <section className="daytab-body inputs-tab" hidden={dayTab !== "inputs"} aria-label="inputs">
               <InputsCard entries={view.inputs} samples={view.samples} part={curPart} open={drawer} onOpen={setDrawer}
-                onAdd={async (p, input, answer) => {
-                  try { await api.addSample(view.day, p, input, answer); await loadDay(view.day); return null; }
+                onAdd={async (p, input, answer, params) => {
+                  try { await api.addSample(view.day, p, input, answer, params); await loadDay(view.day); return null; }
                   catch (e) { return String(e instanceof Error ? e.message : e); }
                 }}
                 onConfirm={(s) => { if (!pub) void runCommand(sampleConfirmLine(view.day, s)); }} cTarget={cSample} prefill={prefill}
@@ -1067,7 +1067,7 @@ export function App(props: { token: string }) {
                   onEditSample={async (id, plan) => {
                     if (pub) return OFF_TO("edit a sample");
                     try {
-                      const r = await api.editSample(view.day, id, plan.input, plan.p1, plan.p2);
+                      const r = await api.editSample(view.day, id, plan.input, plan.p1, plan.p2, plan.params);
                       await loadDay(view.day);
                       if (r.replaced) setDrawer(r.id); // the new text is the new sample
                       return null;

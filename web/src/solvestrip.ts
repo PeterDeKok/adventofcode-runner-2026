@@ -8,6 +8,7 @@ import type { BenchVersion, CommitStatus, DayView, Part, Preview, Sample, Submis
 import { countdown, clock, pad2 } from "./format";
 import { mmss } from "./readystrip";
 import { solveTime } from "./solvetime";
+import { paramsStale } from "./sampleparams";
 import { submitButton } from "./submitflow";
 
 /** How an item is coloured; "link" items are clickable (their action). */
@@ -60,16 +61,16 @@ export interface SampleRatio { total: number; pass: number; fail: number; notRun
 /**
  * Each of the part's samples counted by its latest run: passed (correct),
  * failed (any other verdict), not run; stale when that run saw other code
- * than the day's code now.
+ * than the day's code now, or other params than the sample's part has now.
  */
-export function sampleRatio(samples: Pick<Sample, "part" | "last">[], part: number, codeHash?: string): SampleRatio {
+export function sampleRatio(samples: Pick<Sample, "part" | "last" | "params">[], part: number, codeHash?: string): SampleRatio {
   const r: SampleRatio = { total: 0, pass: 0, fail: 0, notRun: 0, stale: 0 };
   for (const s of samples) {
     if (s.part !== part) continue;
     r.total++;
     if (!s.last) { r.notRun++; continue; }
     if (s.last.verdict === "correct") r.pass++; else r.fail++;
-    if (codeHash && s.last.code && s.last.code !== codeHash) r.stale++;
+    if ((codeHash && s.last.code && s.last.code !== codeHash) || paramsStale(s)) r.stale++;
   }
   return r;
 }

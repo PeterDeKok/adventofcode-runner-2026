@@ -18,6 +18,7 @@ import type {
   WatchStatus, YearOverview,
 } from "./api";
 import type { TextGrid, TextLine } from "./textgrid";
+import { paramsText, type Params } from "./sampleparams";
 
 const KEY = "aoc.public";
 
@@ -235,11 +236,21 @@ export class Faker {
     const ans = (v: string) => (v === "" ? v : this.answer(v));
     // A value: quoted (aoc run's %q, may hold commas) or bare (the watcher's).
     const val = (q: string | undefined, b: string | undefined) => (q !== undefined ? `"${ans(q)}"` : ans(b ?? ""));
-    const out = s
+    const out = this.params(s)
       .replace(/\bgot (?:"([^"]*)"|([^,)]*)), want (?:"([^"]*)"|([^,)\s]*))/g,
         (_m, qa?: string, a?: string, qb?: string, b?: string) => `got ${val(qa, a)}, want ${val(qb, b)}`)
-      .replace(/(^\s*(?:\x1b\[[0-9;]*m)*sample \S+ part \d+: correct \()([^)]*)(\))/, (_m, a: string, v: string, b: string) => a + ans(v) + b);
+      .replace(/(^\s*(?:\x1b\[[0-9;]*m)*sample \S+(?: · [^:]*?)? part \d+: correct \()([^)]*)(\))/, (_m, a: string, v: string, b: string) => a + ans(v) + b);
     return this.scrub(out);
+  }
+
+  /**
+   * A sample's params in a line ("sample ab12 · steps=6 part 1:", "── sample
+   * ab12 · steps=6 · part 1 ──"): the values faked like answers (they are
+   * the story's numbers), the names kept.
+   */
+  params(s: string): string {
+    return s.replace(/(sample \S+ · )([^:─]*?)( · part \d+| part \d+:)/, (_m, a: string, ps: string, b: string) =>
+      a + ps.split(" ").map((kv) => { const i = kv.indexOf("="); return i < 0 ? kv : kv.slice(0, i + 1) + this.answer(kv.slice(i + 1)); }).join(" ") + b);
   }
 
   /** An answer (or anything answer-like): its fake, remembered for scrub. */
@@ -377,10 +388,10 @@ export class Faker {
     return s.split("\n").map((l) => {
       const bare = l.replace(ESC, "");
       // A sample's section is faked like your input's (the sample is faked like the story's block it came from).
-      if (/^── .* ─+\s*$/.test(bare)) { inside = true; return l; }
-      if (inside && /^(?:day \d+ part \d+:|sample \S+ part \d+:|build \(|── )/.test(bare)) inside = false;
+      if (/^── .* ─+\s*$/.test(bare)) { inside = true; return this.params(l); }
+      if (inside && /^(?:day \d+ part \d+:|sample \S+(?: · [^:]*?)? part \d+:|build \(|── )/.test(bare)) inside = false;
       if (inside) return this.text(l);
-      return /^\s*sample \S+ part \d+:/.test(bare) ? this.verdicts(l) : this.scrub(l);
+      return /^\s*sample \S+(?: · [^:]*?)? part \d+:/.test(bare) ? this.verdicts(l) : this.scrub(l);
     }).join("\n");
   }
 
@@ -446,10 +457,12 @@ function star(f: Faker, s: Star, year: number, day: number): Star {
  */
 export function maskRun(f: Faker, r: Run): Run {
   const m = r.metrics;
+  const params = maskParams(f, r.params);
   return {
     ...r,
     at: f.moment(r.at, r.year, r.day),
-    label: r.input_kind === "input" && !r.personal ? f.text(r.label) : r.label,
+    label: r.input_kind === "input" && !r.personal ? f.text(r.label) : maskParamsLabel(r.label, r.params, params),
+    params,
     answer: f.answer(r.answer),
     expected: f.answer(r.expected),
     reason: f.scrub(r.reason),
@@ -496,7 +509,21 @@ function part(f: Faker, p: Part, year: number, day: number): Part {
   };
 }
 
-const inputAnswer = (f: Faker, a: InputAnswer | undefined): InputAnswer | undefined => a && { ...a, value: f.answer(a.value) };
+const inputAnswer = (f: Faker, a: InputAnswer | undefined): InputAnswer | undefined => a && { ...a, value: f.answer(a.value), params: maskParams(f, a.params) };
+
+/** A sample's params: their values faked like answers (they are the story's numbers: "after 6 steps"). */
+export function maskParams(f: Faker, p: Params | undefined): Params | undefined {
+  if (!p) return p;
+  const out: Params = {};
+  for (const k of Object.keys(p)) out[k] = f.answer(p[k]) ?? "";
+  return out;
+}
+
+/** A run label's params ("sample 2 · steps=6") with the faked values. */
+function maskParamsLabel(label: string, real: Params | undefined, fake: Params | undefined): string {
+  const tail = real && ` · ${paramsText(real)}`;
+  return tail && label.endsWith(tail) ? label.slice(0, -tail.length) + ` · ${paramsText(fake)}` : label;
+}
 
 /** A stored input: a person's input has its answers, label and owner faked; a sample its answers (its label is "sample n"). */
 export function maskEntry<T extends InputEntry>(f: Faker, e: T): T {
@@ -605,7 +632,7 @@ export function maskDay(f: Faker, v: DayView): DayView {
     title: f.title(v.title),
     articles: v.articles.map((a) => maskStory(f, a)),
     // The samples are the story's examples: faked the same way, so the story still shows where each came from.
-    samples: v.samples.map((s) => ({ ...s, input: f.text(s.input), original: s.original && f.text(s.original), expected: f.answer(s.expected), last: s.last && maskRun(f, s.last) })),
+    samples: v.samples.map((s) => ({ ...s, input: f.text(s.input), original: s.original && f.text(s.original), expected: f.answer(s.expected), params: maskParams(f, s.params), last: s.last && maskRun(f, s.last) })),
     declined: v.declined?.map((d) => ({ ...d, input: f.text(d.input), p1: inputAnswer(f, d.p1), p2: inputAnswer(f, d.p2) })),
     inputs: v.inputs.map((e) => maskEntry(f, e)),
     submissions: v.submissions.map((s) => submission(f, s)),

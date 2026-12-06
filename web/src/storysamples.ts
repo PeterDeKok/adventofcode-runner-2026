@@ -7,6 +7,7 @@
 // was first made from (Sample.original), and stays where it was. Pure functions of the story's blocks and emphasized answers, in
 // page order, and the day's samples and runs.
 import type { Run, Sample } from "./api";
+import { paramsStale, paramsSuffix, runHasParams } from "./sampleparams";
 
 /**
  * The story in page order: example blocks (<pre>), emphasized answers
@@ -125,7 +126,7 @@ export function confirmTarget(order: string[], samples: Sample[]): Sample | null
 
 export interface Badge {
   tone: "unconfirmed" | "pass" | "fail" | "stale" | "idle";
-  /** "sample 1 · p1 → 14" */
+  /** "sample 1 · p1 → 14", with the part's params after it: "sample 2 · p1 → 16 · steps=6" */
   head: string;
   /** After the head: "3/3 runs pass", "got 12", "not run on this code"… */
   note: string;
@@ -135,20 +136,23 @@ export interface Badge {
 /**
  * A sample's badge: unconfirmed (waiting for [confirm]); confirmed and its
  * runs of the code as it is all pass ("k/k runs pass"); its latest run
- * failed (red); its runs were all of older code (◷, muted); never run.
+ * failed (red); its runs were all of older code or other params (◷,
+ * muted); never run. Only runs with the part's params as they are now
+ * count: a run with other params answered another question.
  */
-export function badge(s: Sample, runs: Pick<Run, "input" | "part" | "verdict" | "code" | "answer">[], codeHash?: string): Badge {
-  const head = `sample ${s.index} · p${s.part} → ${s.expected}`;
-  const mine = runs.filter((r) => r.input === s.id && r.part === s.part);
+export function badge(s: Sample, runs: Pick<Run, "input" | "part" | "verdict" | "code" | "answer" | "params">[], codeHash?: string): Badge {
+  const head = `sample ${s.index} · p${s.part} → ${s.expected}${paramsSuffix(s.params)}`;
+  const mine = runs.filter((r) => r.input === s.id && r.part === s.part && runHasParams(s, r));
   const now = codeHash ? mine.filter((r) => r.code === codeHash) : mine;
-  const stale = !!s.last && !!codeHash && !!s.last.code && s.last.code !== codeHash;
+  const otherParams = paramsStale(s);
+  const stale = !!s.last && (otherParams || (!!codeHash && !!s.last.code && s.last.code !== codeHash));
   if (s.provenance === "suggested") {
     const got = s.last ? (s.last.verdict === "correct" ? " · passes" : ` · got ${s.last.answer ?? s.last.verdict.replace("_", " ")}`) : "";
     return { tone: "unconfirmed", head, note: `unconfirmed${got}`, stale };
   }
   if (!s.last) return { tone: "idle", head, note: "not run yet", stale: false };
   if (s.last.verdict !== "correct") return { tone: "fail", head, note: `got ${s.last.answer ?? s.last.verdict.replace("_", " ")}`, stale };
-  if (stale || now.length === 0) return { tone: "stale", head, note: "not run on this code", stale: true };
+  if (stale || now.length === 0) return { tone: "stale", head, note: otherParams ? "not run with these params" : "not run on this code", stale: true };
   const pass = now.filter((r) => r.verdict === "correct").length;
   return { tone: pass === now.length ? "pass" : "fail", head, note: `${pass}/${now.length} runs pass`, stale: false };
 }

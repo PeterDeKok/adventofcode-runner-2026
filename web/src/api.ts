@@ -62,6 +62,7 @@ export type Verdict = "correct" | "wrong" | "unverified" | "timed_out" | "failed
 export interface Run {
   id: string; at: string; year: number; day: number; part: number; solution?: string;
   input: string; input_kind: "input" | "sample"; personal?: boolean;
+  params?: Record<string, string>; // a sample run's params (AOC_PARAM_*); absent: none
   answer?: string; expected?: string; expected_provenance?: string;
   verdict: Verdict; reason?: string; gate?: boolean;
   executor?: string; mode: string; repo?: string; form?: string; commit?: string; dirty?: boolean;
@@ -103,6 +104,8 @@ export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut";
 export interface Sample {
   id: string; short: string; index: number; part: number; expected: string;
   provenance: "suggested" | "confirmed"; input: string; last?: Run;
+  /** The part's params (answers.toml [pN.params]): passed to its runs as AOC_PARAM_<NAME>. */
+  params?: Record<string, string>;
   /** An edited sample: the text it was first made from (the story finds its block by it). */
   original?: string;
 }
@@ -114,7 +117,7 @@ export interface DeclinedSample {
   input: string; // its text, the first 4 KiB
 }
 /** An input's known answer for a part (answers.toml; internal/inputs Answer). */
-export interface InputAnswer { value: string; provenance: "accepted" | "attested" | "suggested" | "confirmed"; at?: string }
+export interface InputAnswer { value: string; provenance: "accepted" | "attested" | "suggested" | "confirmed"; at?: string; params?: Record<string, string> }
 /** One stored entry of a day (internal/server/inputs.go inputView): your input, a hand-placed one, or a sample. */
 export interface InputEntry {
   id: string; short: string; kind: "input" | "sample"; personal?: boolean;
@@ -429,12 +432,12 @@ export class Api {
       }
     }
   }
-  addSample(day: number, part: number, input: string, answer: string): Promise<{ id: string; short: string }> {
-    return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer }) });
+  addSample(day: number, part: number, input: string, answer: string, params?: Record<string, string>): Promise<{ id: string; short: string }> {
+    return this.call(`/api/day/${day}/samples${this.q()}`, { method: "POST", body: JSON.stringify({ part, input, answer, params }) });
   }
-  /** Edits a sample's text and answers ("": none for that part); new text is a new sample (replaced). */
-  editSample(day: number, id: string, input: string, p1: string, p2: string): Promise<{ id: string; short: string; replaced: boolean }> {
-    return this.call(`/api/day/${day}/inputs/${encodeURIComponent(id)}/edit${this.q()}`, { method: "POST", body: JSON.stringify({ input, p1, p2 }) });
+  /** Edits a sample's text and answers ("": none for that part); new text is a new sample (replaced). params, when given, are each part's params (replacing what they were). */
+  editSample(day: number, id: string, input: string, p1: string, p2: string, params?: { p1: Record<string, string>; p2: Record<string, string> }): Promise<{ id: string; short: string; replaced: boolean }> {
+    return this.call(`/api/day/${day}/inputs/${encodeURIComponent(id)}/edit${this.q()}`, { method: "POST", body: JSON.stringify({ input, p1, p2, params }) });
   }
   /** An entry for the drawer: lines [from, from + n), with the stats unless stats is false. */
   input(day: number, id: string, from: number, n: number, stats = true): Promise<InputDetail> {

@@ -1,6 +1,7 @@
 // The inputs card and drawer, the parts that are plain logic (tested
 // without a DOM): names, order, and the lines facts are shown in.
 import type { InputAnswer, InputEntry, InputStats, Sample, Section } from "./api";
+import { paramsStale, paramsSuffix } from "./sampleparams";
 
 /** The picker's name: label, else owner, else the short hash. */
 export function entryName(e: Pick<InputEntry, "label" | "owner" | "short">): string {
@@ -124,11 +125,13 @@ export function answerFact(part: number, a?: InputAnswer): string {
 export type FactTone = "ok" | "bad" | "warn" | "muted";
 
 /** A sample part's facts, compact: tag, text and colour. */
-export function sampleFact(s: Pick<Sample, "part" | "expected" | "provenance" | "last">): { tag: string; text: string; tone: FactTone } {
-  if (s.provenance === "suggested") return { tag: "??", text: `p${s.part} suggested ${s.expected}`, tone: "warn" };
-  if (!s.last) return { tag: "--", text: `p${s.part} expects ${s.expected}`, tone: "muted" };
+export function sampleFact(s: Pick<Sample, "part" | "expected" | "provenance" | "last" | "params">): { tag: string; text: string; tone: FactTone } {
+  const params = paramsSuffix(s.params);
+  if (s.provenance === "suggested") return { tag: "??", text: `p${s.part} suggested ${s.expected}${params}`, tone: "warn" };
+  if (!s.last) return { tag: "--", text: `p${s.part} expects ${s.expected}${params}`, tone: "muted" };
+  if (paramsStale(s)) return { tag: "◷", text: `p${s.part} expects ${s.expected}${params} · not run with these params`, tone: "muted" };
   const pass = s.last.verdict === "correct";
-  return { tag: pass ? "pass" : "fail", text: `p${s.part} expects ${s.expected}${pass ? "" : ` · got ${s.last.answer ?? s.last.reason ?? "–"}`}`, tone: pass ? "ok" : "bad" };
+  return { tag: pass ? "pass" : "fail", text: `p${s.part} expects ${s.expected}${params}${pass ? "" : ` · got ${s.last.answer ?? s.last.reason ?? "–"}`}`, tone: pass ? "ok" : "bad" };
 }
 
 /** Where [more] continues, or null when the snapshot reached the end. */

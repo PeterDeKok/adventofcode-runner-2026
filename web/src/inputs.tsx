@@ -8,7 +8,8 @@ import {
   answerFact, cardEntries, cellReadout, charLabel, colAt, displayText, entryName, entryTag, nextFrom, numbersLine,
   pickerOrder, rareLine, sampleFact, sectionsLine, shapeLine, thousands,
 } from "./inputsmodel";
-import { declinedLine, editHint, editPlan, editStart, type EditFields, type EditPlan } from "./sampleedit";
+import { declinedLine, editHint, editParams, editPlan, editStart, paramsShared, type EditFields, type EditPlan } from "./sampleedit";
+import { parseParams, type Params } from "./sampleparams";
 import { OFF_TO } from "./publicmode";
 import { sendBtn, usePublic } from "./publicview";
 
@@ -30,7 +31,7 @@ export function InputsCard(props: {
   onDecline: (s: Sample) => void;
   /** The samples that are out, and [restore] for one. */
   declined?: DeclinedSample[]; onRestore: (d: DeclinedSample) => void;
-  onAdd: (part: number, input: string, answer: string) => Promise<string | null>;
+  onAdd: (part: number, input: string, answer: string, params: Params) => Promise<string | null>;
   /** The sample c confirms (App: the first unconfirmed one in story order). */
   cTarget?: Sample | null;
   /** The story's [use as sample]: the add form opens filled in (n: a new request). */
@@ -43,19 +44,22 @@ export function InputsCard(props: {
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
   const [addPart, setAddPart] = useState(props.part);
+  const [addParams, setAddParams] = useState("");
+  const parsed = parseParams(addParams);
   const [err, setErr] = useState<string | null>(null);
   const [showDeclined, setShowDeclined] = useState(false);
   const declined = props.declined ?? [];
   const pf = props.prefill;
   useEffect(() => {
     if (!pf || pub) return;
-    setAdding(true); setInput(pf.input); setAnswer(pf.answer); setAddPart(pf.part); setErr(null);
+    setAdding(true); setInput(pf.input); setAnswer(pf.answer); setAddPart(pf.part); setAddParams(""); setErr(null);
   }, [pf?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = async () => {
     if (pub) { setErr(OFF_TO("add a sample")); return; }
-    const e = await props.onAdd(addPart, input, answer);
+    if (parsed.error) { setErr(`params: ${parsed.error}`); return; }
+    const e = await props.onAdd(addPart, input, answer, parsed.params);
     setErr(e);
-    if (!e) { setAdding(false); setInput(""); setAnswer(""); }
+    if (!e) { setAdding(false); setInput(""); setAnswer(""); setAddParams(""); }
   };
   const rows = cardEntries(props.entries);
   const others = props.entries.filter((e) => e.kind === "input" && !e.personal).length;
@@ -105,9 +109,10 @@ export function InputsCard(props: {
               <option value={1}>part 1</option><option value={2}>part 2</option>
             </select>
             <input aria-label="expected answer" placeholder="expected answer" value={answer} onChange={(e) => setAnswer(e.target.value)} autoComplete="off" spellCheck={false} />
-            <button className="primary" disabled={!input.trim() || !answer.trim()}>[add]</button>
+            <button className="primary" disabled={!input.trim() || !answer.trim() || !!parsed.error}>[add]</button>
           </div>
-          <div className="hint">added samples are confirmed: they gate your runs{err && <span className="bad"> · {err}</span>}</div>
+          <ParamsField id="sample-add-params" label={`part ${addPart} params`} value={addParams} onChange={(v) => { setAddParams(v); setErr(null); }} />
+          <div className="hint">added samples are confirmed: they gate your runs{parsed.error && <span className="bad"> · params: {parsed.error}</span>}{err && <span className="bad"> · {err}</span>}</div>
         </form>
       )}
       <div className="list">
@@ -379,6 +384,12 @@ function SampleEditor(props: {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "INPUT")) { e.preventDefault(); void save(); }
   };
   const set = (k: keyof EditFields) => (e: { target: { value: string } }) => { setCur({ ...cur, [k]: e.target.value }); setErr(null); };
+  const setParams = (k: "params1" | "params2") => (v: string) => { setCur({ ...cur, [k]: v }); setErr(null); };
+  const both = !!cur.p1.trim() && !!cur.p2.trim();
+  const shared = paramsShared(cur);
+  const paramsErr = editParams(cur).error;
+  // Unticking "same" starts part 2 from the shared params, so nothing typed is lost.
+  const tick = (on: boolean) => { setCur({ ...cur, same: on, params2: on ? cur.params2 : cur.params1 }); setErr(null); };
   return (
     <div className="sample-edit sample-editor" onKeyDown={keys}>
       <label className="field-label" htmlFor="sample-edit-text">sample input</label>
@@ -394,7 +405,33 @@ function SampleEditor(props: {
         <button className="link-btn" disabled={saving} onClick={() => void save()}>[save]</button>
         <button className="link-btn" disabled={saving} onClick={props.onClose}>[cancel]</button>
       </div>
-      <div className="hint">{saving ? "saving…" : `enter (ctrl+enter in the text) saves · ${editHint(props.start, cur)}`}{err && <span className="bad"> · {err}</span>}</div>
+      {both && (
+        <label className="params-same muted">
+          <input type="checkbox" checked={cur.same} disabled={saving} onChange={(e) => tick(e.target.checked)} /> same params for both parts
+        </label>
+      )}
+      {shared
+        ? <ParamsField id="sample-edit-params" label="params (both parts)" value={cur.params1} onChange={setParams("params1")} disabled={saving} />
+        : <>
+          {cur.p1.trim() && <ParamsField id="sample-edit-params1" label="part 1 params" value={cur.params1} onChange={setParams("params1")} disabled={saving} />}
+          {cur.p2.trim() && <ParamsField id="sample-edit-params2" label="part 2 params" value={cur.params2} onChange={setParams("params2")} disabled={saving} />}
+        </>}
+      <div className="hint">{saving ? "saving…" : `enter (ctrl+enter in the text) saves · ${editHint(props.start, cur)}`}{paramsErr && <span className="bad"> · {paramsErr}</span>}{err && err !== paramsErr && <span className="bad"> · {err}</span>}</div>
+    </div>
+  );
+}
+
+/**
+ * A part's params: the constants the example uses in place of the real
+ * puzzle's, one "name = value" per line (sampleparams.ts parseParams),
+ * passed to the part's runs as AOC_PARAM_<NAME>. Real inputs never get any.
+ */
+function ParamsField(props: { id: string; label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="params-field">
+      <label className="field-label" htmlFor={props.id}>{props.label} <span className="muted">· one name = value per line · the run gets AOC_PARAM_NAME</span></label>
+      <textarea id={props.id} value={props.value} onChange={(e) => props.onChange(e.target.value)} disabled={props.disabled}
+        rows={Math.min(6, Math.max(1, props.value.split("\n").length))} placeholder="steps = 6" spellCheck={false} autoComplete="off" />
     </div>
   );
 }
