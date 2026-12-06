@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api";
-import { DRAW_MAX, nearestX, parseData, sortedSeries, thinLine, ticks, type Frames, type Points } from "./viz";
+import { DRAW_MAX, isHeatFile, nearestX, parseData, sortedSeries, thinLine, ticks, type Frames, type Points } from "./viz";
 import { fileView } from "./runtab";
 import { fileNotes, frameCounter, FrameModel, type Shown } from "./framemodel";
 import { exportSteps, Timeline, type MarkLayer } from "./marks";
@@ -74,6 +74,7 @@ export function FileTab(props: { api: Api; day: number; id: string; name: string
   if (view === "none") return <div className="muted">no viewer for this kind of file here: [open ↗] opens it, or copy its path</div>;
   if (text === null) return <div className="muted">loading {name}…</div>;
   if (view === "text") return <pre className="snippet out-text">{text || "(empty)"}</pre>;
+  if (!data && isHeatFile(text)) return <div className="muted">a heat file with no frames: nothing was drawn to it</div>;
   if (!data) return <div className="muted">not a known shape: one JSON object per line, either {"{\"x\": 1, \"y\": 2, \"series\": \"name\"}"} or {"{\"frame\": [\"row\", …], \"label\": \"…\"}"}</div>;
   return (
     <div className="data-view">
