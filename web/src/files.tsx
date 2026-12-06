@@ -226,7 +226,8 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
   // Export: the frame shown (its marks as they are now), in the view shown,
   // and all frames along the timeline at the player's pace, with in-between
   // stills a tick apart where marks fade (marks.ts exportSteps).
-  // Text carries public mode's fakes (drawingGrids); pixels and heat are covered then, so not exported.
+  // Text carries public mode's fakes (drawingGrids) and no labels (real
+  // text next to fakes); pixels and heat are covered then, so not exported.
   const view = data.heat ? "heat" : mode === "pixels" ? "pixels" : "text";
   const blocked = exportBlocked(!!pub, view);
   const heatLook = useRef<HeatLook | null>(null);
@@ -234,11 +235,11 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
   const placeOf = (s: Shown): [string, string] => [frameCounter(s, count), `frame-${s.n ?? s.index + 1}`];
   const stillOf = (s: Shown, g: TextGrid | null, ml?: readonly MarkLayer[]): Still => {
     const [where, tag] = placeOf(s);
-    if (view === "text") return textStill(g ?? frameGrid(s), content, where, tag, themeFg, undefined, ml);
+    if (view === "text") return textStill(g ?? frameGrid(s), content, where, tag, themeFg, undefined, ml, pub ? undefined : s.labels);
     if (view === "pixels") return pixelStill(s, index, content, where, tag, ml);
     return heatStill(s, () => heatLook.current, content, where, tag);
   };
-  const still = useMemo(() => (blocked ? null : stillOf(f, grid, layers)), [f, grid, layers, view, blocked, index, content, count]);
+  const still = useMemo(() => (blocked ? null : stillOf(f, grid, layers)), [f, grid, layers, view, blocked, index, content, count, pub]);
   const movie = useMemo(() => {
     if (blocked || count < 2) return undefined;
     return (): Movie => {
@@ -255,7 +256,7 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
           const ml = hasMarks ? line.layers(fi, steps.times[k]) : undefined;
           if (view !== "text") return stillOf(s, null, ml);
           const [where, tag] = placeOf(s);
-          return textStill(grids(fi), content, where, tag, themeFg, ov, ml);
+          return textStill(grids(fi), content, where, tag, themeFg, ov, ml, pub ? undefined : s.labels);
         },
       };
     };
@@ -285,7 +286,7 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
       ) : mode === "pixels" ? (
         <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} marks={layers} /></Covered>
       ) : (
-        <TextView grid={grid} content={content} what="drawing" marks={layers} />
+        <TextView grid={grid} content={content} what="drawing" marks={layers} labels={pub ? undefined : f.labels} />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exportSteps, LOOKBACK, marksBounds, Timeline } from "./marks";
-import { parseData, type Frame, type Frames, type Mark } from "./viz";
+import { exportSteps, labelsAt, labelsBounds, labelSize, LOOKBACK, marksBounds, placeLabels, Timeline } from "./marks";
+import { parseData, type Frame, type Frames, type LabelGroup, type Mark } from "./viz";
 
 const frames = (text: string): Frame[] => (parseData(text) as Frames).frames;
 const mark = (y: number, x: number): Mark[] => [{ kind: "cells", pts: [y, x], color: "red" }];
@@ -101,5 +101,38 @@ describe("marksBounds", () => {
     expect(marksBounds([], content)).toBeNull();
     expect(marksBounds([{ marks: [{ kind: "cells", pts: [1, 2, 3, 4, 9, 9], color: null }], alpha: 1 }], content)).toEqual({ c0: 2, r0: 1, c1: 5, r1: 4 });
     expect(marksBounds([{ marks: [{ kind: "poly", pts: [-3, 1, 2, 20], color: null }], alpha: 0.5 }], content)).toEqual({ c0: 1, r0: 0, c1: 10, r1: 3 });
+  });
+});
+
+describe("labels", () => {
+  const groups: LabelGroup[] = [
+    { pts: [0, 0, 1, 1, 2, 9, -1, 0], texts: ["a", "abcdefgh", "far", "up"], color: "#f00" },
+    { pts: [1, 1], texts: ["ü€"], color: null },
+  ];
+  const all = { c0: 0, c1: 4, r0: 0, r1: 3 };
+  it("sizes a label as the heat view sizes a value: by the cell's height, or its width per character", () => {
+    expect(labelSize(40, 20, 1)).toBe(11); // 20 * 0.55
+    expect(labelSize(40, 40, 4)).toBe(14); // 36 / 2.48
+  });
+  it("places the labels in sight that fit, per group in order", () => {
+    const p = placeLabels(groups, all, 40, 40, 9);
+    expect(p).toEqual([
+      [{ r: 0, c: 0, text: "a", size: 22 }], // "abcdefgh" comes to 7 px: waits for zoom; (2, 9) and (-1, 0) are off the grid
+      [{ r: 1, c: 1, text: "ü€", size: 22 }], // code points, not UTF-16 units
+    ]);
+    expect(placeLabels(groups, all, 80, 80, 9)[0].map((l) => l.text)).toEqual(["a", "abcdefgh"]);
+    expect(placeLabels(groups, { c0: 1, c1: 4, r0: 0, r1: 3 }, 40, 40, 9)[0]).toEqual([]); // column 0 out of sight
+  });
+  it("places nothing when not even one character fits, or there is nothing to place", () => {
+    expect(placeLabels(groups, all, 10, 10, 9)).toEqual([]);
+    expect(placeLabels(undefined, all, 40, 40, 9)).toEqual([]);
+    expect(placeLabels(groups, { c0: 2, c1: 2, r0: 0, r1: 3 }, 40, 40, 9)).toEqual([]);
+  });
+  it("bounds the labelled cells within the grid, and finds a cell's labels in order", () => {
+    expect(labelsBounds(groups, { w: 4, h: 3 })).toEqual({ c0: 0, r0: 0, c1: 2, r1: 2 });
+    expect(labelsBounds(groups, { w: 10, h: 3 })).toEqual({ c0: 0, r0: 0, c1: 10, r1: 3 });
+    expect(labelsBounds(undefined, { w: 4, h: 3 })).toBeNull();
+    expect(labelsAt(groups, 1, 1)).toEqual(["abcdefgh", "ü€"]);
+    expect(labelsAt(groups, 3, 3)).toEqual([]);
   });
 });

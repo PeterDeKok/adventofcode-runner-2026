@@ -9,7 +9,7 @@ import {
   type ExportCtx, type ExportSettings, type Layout, type Rect,
 } from "./exportmodel";
 import type { Shown } from "./framemodel";
-import { marksBounds, type MarkLayer } from "./marks";
+import { labelsBounds, marksBounds, type MarkLayer } from "./marks";
 import { drawHeatExport, heatBounds, type HeatLook } from "./heatview";
 import type { CharIndex } from "./pixels";
 import { drawPixelsExport, pixelBounds } from "./pixelview";
@@ -17,6 +17,7 @@ import { TEXT, type TextGrid } from "./textgrid";
 import { drawTextExport, type Overview } from "./textview";
 import { PIXELS, type Size, type View } from "./viewport";
 import { patchWebmDuration } from "./webmduration";
+import type { LabelGroup } from "./viz";
 
 /** One frame to export. */
 export interface Still {
@@ -46,22 +47,23 @@ export interface Movie {
 /**
  * A text grid (the replay screen, a drawing's text view). ov: the overview
  * image, kept across a movie's frames. marks: a drawing's marks at that
- * moment, drawn over it (and inside the crop).
+ * moment, drawn over it (and inside the crop), and labels: its frame's
+ * labels, over the marks (public mode passes none).
  */
-export function textStill(grid: TextGrid, content: Size, where: string, tag: string, fg: () => string, ov: { current: Overview | null } = { current: null }, marks?: readonly MarkLayer[]): Still {
+export function textStill(grid: TextGrid, content: Size, where: string, tag: string, fg: () => string, ov: { current: Overview | null } = { current: null }, marks?: readonly MarkLayer[], labels?: readonly LabelGroup[]): Still {
   let b: Rect | null | undefined;
   return {
     cell: TEXT.cell, content, where, tag,
-    bounds: () => (b === undefined ? (b = unionRect(gridBounds(grid), marks ? marksBounds(marks, content) : null)) : b),
-    draw: (canvas, view, box) => drawTextExport(canvas, grid, content, view, box, fg(), ov, marks),
+    bounds: () => (b === undefined ? (b = unionRect(unionRect(gridBounds(grid), marks ? marksBounds(marks, content) : null), labelsBounds(labels, content))) : b),
+    draw: (canvas, view, box) => drawTextExport(canvas, grid, content, view, box, fg(), ov, marks, labels),
   };
 }
 
-/** A drawing's frame in the pixel view, with its marks at that moment. */
+/** A drawing's frame in the pixel view, with its marks at that moment and its labels. */
 export function pixelStill(frame: Shown, index: CharIndex, content: Size, where: string, tag: string, marks?: readonly MarkLayer[]): Still {
   return {
     cell: PIXELS.cell, content, where, tag,
-    bounds: () => unionRect(pixelBounds(frame, index), marks ? marksBounds(marks, content) : null),
+    bounds: () => unionRect(unionRect(pixelBounds(frame, index), marks ? marksBounds(marks, content) : null), labelsBounds(frame.labels, content)),
     draw: (canvas, view, box) => drawPixelsExport(canvas, frame, index, content, view, box, marks),
   };
 }

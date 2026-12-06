@@ -16,7 +16,8 @@ import { extent, fitScale, visibleCells, type Cells, type Size, type View } from
 import { drawHeight, useViewport, ZoomBar, type Start } from "./zoompan";
 import type { Style } from "./ansi";
 import type { MarkLayer } from "./marks";
-import { drawMarksExport, paintMarks } from "./markdraw";
+import { drawMarksExport, labelLook, paintMarks } from "./markdraw";
+import type { LabelGroup } from "./viz";
 
 const FAMILY = `"Source Code Pro", ui-monospace, monospace`;
 /** Below this many device pixels a character is not drawn as text: the overview instead. */
@@ -244,9 +245,9 @@ function useFontGen(): number {
  * pixels at one device pixel each, as the view draws it (text cells, not
  * squashed), in fg. ov: the overview image, kept across a video's frames.
  */
-export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, content: Size, view: View, box: Size, fg: string, ov: { current: Overview | null }, marks?: readonly MarkLayer[]) {
+export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, content: Size, view: View, box: Size, fg: string, ov: { current: Overview | null }, marks?: readonly MarkLayer[], labels?: readonly LabelGroup[]) {
   paint(canvas, { grid, view: { ...view }, content, box, g: TEXT, fg, fontGen: fontGenNow }, ov, 1);
-  if (marks?.length) drawMarksExport(canvas, marks, view, content, box, TEXT);
+  if (marks?.length || labels?.length) drawMarksExport(canvas, marks, view, content, box, TEXT, labels, { bg: labelLook().bg, fg });
 }
 export type { Overview };
 
@@ -262,10 +263,12 @@ function percent(s: number): string {
  * shows at its own size. A grid that does not fit as text gets square
  * cells (item 31's squash), so it keeps its shape. start: the view to start
  * in; onStart: told when the [fit] or [1:1] button is used. marks: drawn
- * over the text on a canvas of their own (a fade repaints only them).
+ * over the text on a canvas of their own (a fade repaints only them), and
+ * the frame's labels over them (public mode passes none: they would show
+ * real text next to the fakes).
  */
-export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void; marks?: readonly MarkLayer[] }) {
-  const { grid, content, marks } = props;
+export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void; marks?: readonly MarkLayer[]; labels?: readonly LabelGroup[] }) {
+  const { grid, content, marks, labels } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
   const ov = useRef<Overview | null>(null);
@@ -284,9 +287,10 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
   useLayoutEffect(() => {
     if (canvas.current && vp.box.w > 0 && fg) paint(canvas.current, { grid, view: vp.view, content, box: vp.box, g, fg, fontGen }, ov);
   }, [grid, vp.view, content, vp.box, g, fg, fontGen]);
+  const look = useMemo(() => (fg ? { bg: labelLook().bg, fg } : undefined), [fg]);
   useLayoutEffect(() => {
-    if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, g);
-  }, [marks, vp.view, content, vp.box, g]);
+    if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, g, labels, look);
+  }, [marks, labels, look, vp.view, content, vp.box, g]);
   // As tall as the fitted text, within reason, plus the box's border (the box measures inside it).
   const e = useMemo(() => extent(content, g), [content, g]);
   const height = vp.box.w > 0 ? Math.ceil(Math.min(maxH, Math.max(FONT * 3, e.h * Math.min(1, vp.box.w / e.w)))) + 2 : 240;
@@ -303,7 +307,7 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
       <div ref={vp.ref} className="pixel-box text-box" style={{ height }} tabIndex={0}
         aria-label={`${props.what}: wheel or + and - zoom, drag pans, 0 fits, 1 is actual size`}>
         <canvas ref={canvas} />
-        {marks && <canvas ref={over} className="marks" />}
+        {(marks || labels) && <canvas ref={over} className="marks" />}
       </div>
     </div>
   );

@@ -5,7 +5,13 @@
 // to the grid. The views draw marks on a canvas of their own over the
 // frame's, so a fade repaints the marks only; an export draws them over
 // the frame in the same canvas.
-import type { MarkLayer } from "./marks";
+//
+// A frame's labels (marks.ts placeLabels) go on the same canvas, after the
+// marks: per group, in order, a backing in the view's background at 85% on
+// each labelled cell, so the character under it does not show through,
+// then the texts in the group's colour (none: the view's foreground).
+import { LABEL_MIN, placeLabels, type MarkLayer } from "./marks";
+import type { LabelGroup } from "./viz";
 import { resolve } from "./pixelview";
 import { visibleCells, type Cells, type Size, type View } from "./viewport";
 
@@ -71,8 +77,55 @@ export function drawMarks(ctx: CanvasRenderingContext2D, layers: readonly MarkLa
   ctx.restore();
 }
 
-/** The marks on a canvas of their own (sized to box, cleared): the views' overlay. */
-export function paintMarks(canvas: HTMLCanvasElement, layers: readonly MarkLayer[], view: View, content: Size, box: Size, g: Cells, dpr = window.devicePixelRatio || 1) {
+/** The colours labels are drawn with: the view's background (their backing) and foreground (a label without a colour of its own). */
+export interface LabelLook { bg: string; fg: string }
+/** A label backing's alpha. */
+const BACKING = 0.85;
+const LABEL_FAMILY = `"Source Code Pro", ui-monospace, monospace`;
+
+/** The dashboard's colours for labels as shown now: the page background and bright text (the tokens on :root, as exportdraw.ts readTheme). */
+export function labelLook(): LabelLook {
+  const st = getComputedStyle(document.documentElement);
+  const v = (name: string, dflt: string) => st.getPropertyValue(name).trim() || dflt;
+  return { bg: v("--ground", "#0f0f23"), fg: v("--bright", "#ffffff") };
+}
+
+/** Draws a frame's labels into ctx (not cleared) for a grid of g's cells at view, only those in sight; dpr: device pixels per CSS pixel. */
+export function drawLabels(ctx: CanvasRenderingContext2D, groups: readonly LabelGroup[] | undefined, view: View, content: Size, box: Size, g: Cells, dpr: number, look: LabelLook) {
+  if (!groups?.length) return;
+  const S = view.scale * dpr, X = view.x * dpr, Y = view.y * dpr;
+  const cw = g.cell.w * S, ch = g.cell.h * S;
+  const placed = placeLabels(groups, visibleCells(view, content, box, g), cw, ch, LABEL_MIN * dpr);
+  if (placed.length === 0) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  let font = -1;
+  for (let k = 0; k < placed.length; k++) {
+    const list = placed[k];
+    if (list.length === 0) continue;
+    const backing = new Path2D();
+    for (const l of list) {
+      const x = Math.round(X + l.c * cw), y = Math.round(Y + l.r * ch);
+      backing.rect(x, y, Math.round(X + (l.c + 1) * cw) - x, Math.round(Y + (l.r + 1) * ch) - y);
+    }
+    ctx.globalAlpha = BACKING;
+    ctx.fillStyle = look.bg;
+    ctx.fill(backing);
+    ctx.globalAlpha = 1;
+    const c = groups[k].color;
+    ctx.fillStyle = c && resolve(c) ? c : look.fg;
+    for (const l of list) {
+      if (l.size !== font) { ctx.font = `400 ${l.size}px ${LABEL_FAMILY}`; font = l.size; }
+      ctx.fillText(l.text, X + (l.c + 0.5) * cw, Y + (l.r + 0.5) * ch);
+    }
+  }
+  ctx.restore();
+}
+
+/** The marks, then the labels, on a canvas of their own (sized to box, cleared): the views' overlay. */
+export function paintMarks(canvas: HTMLCanvasElement, layers: readonly MarkLayer[], view: View, content: Size, box: Size, g: Cells, labels?: readonly LabelGroup[], look?: LabelLook, dpr = window.devicePixelRatio || 1) {
   const W = Math.max(1, Math.round(box.w * dpr)), H = Math.max(1, Math.round(box.h * dpr));
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -81,10 +134,13 @@ export function paintMarks(canvas: HTMLCanvasElement, layers: readonly MarkLayer
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
   drawMarks(ctx, layers, view, content, box, g, dpr);
+  if (labels?.length) drawLabels(ctx, labels, view, content, box, g, dpr, look ?? labelLook());
 }
 
-/** The marks over an export's frame (exportdraw.ts): the same canvas, one device pixel per pixel. */
-export function drawMarksExport(canvas: HTMLCanvasElement, layers: readonly MarkLayer[], view: View, content: Size, box: Size, g: Cells) {
+/** The marks, then the labels, over an export's frame (exportdraw.ts): the same canvas, one device pixel per pixel. */
+export function drawMarksExport(canvas: HTMLCanvasElement, layers: readonly MarkLayer[] | undefined, view: View, content: Size, box: Size, g: Cells, labels?: readonly LabelGroup[], look?: LabelLook) {
   const ctx = canvas.getContext("2d");
-  if (ctx) drawMarks(ctx, layers, view, content, box, g, 1);
+  if (!ctx) return;
+  if (layers?.length) drawMarks(ctx, layers, view, content, box, g, 1);
+  if (labels?.length) drawLabels(ctx, labels, view, content, box, g, 1, look ?? labelLook());
 }

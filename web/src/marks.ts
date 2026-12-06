@@ -10,7 +10,7 @@
 // one frame per tick, as it always did.
 import type { Rect } from "./exportmodel";
 import type { Size } from "./viewport";
-import type { Frame, Mark, Timing } from "./viz";
+import { cpLen, type Frame, type LabelGroup, type Mark, type Timing } from "./viz";
 
 /** How far back (in frames) marks still fading are looked for: frame(i) stays cheap in 100k-frame files. */
 export const LOOKBACK = 512;
@@ -144,4 +144,73 @@ export function marksBounds(layers: readonly MarkLayer[], content: Size): Rect |
     }
   }
   return c0 === Infinity ? null : { c0, r0, c1, r1 };
+}
+
+// ---- labels ----
+//
+// A frame's labels (viz.ts LabelGroup) show while their frame shows: no
+// fade, no look-back. A label is centred in its cell, monospace, as large
+// as fits the cell (the heat view's value-text rule) and not drawn below
+// LABEL_MIN CSS pixels: no ellipsis, it fits or waits for zoom (the heat
+// view's hover line shows it in full).
+
+/** The smallest label drawn, CSS pixels. */
+export const LABEL_MIN = 9;
+
+/** A label's font size in a cell w × h (pixels) for text of len characters: the heat view's value-text rule. */
+export function labelSize(w: number, h: number, len: number): number {
+  return Math.floor(Math.min(h * 0.55, (w * 0.9) / (len * 0.62)));
+}
+
+/** A label to draw: its cell, text and font size. */
+export interface PlacedLabel { r: number; c: number; text: string; size: number }
+
+/**
+ * Per group, in order, its labels on cells within vis (columns c0..c1, rows
+ * r0..r1, ends excluded) whose size in a cell cw × ch comes to min or more.
+ * Nothing at all when not even one character would fit, without looking at
+ * a single label (a zoomed-out grid with a label on every cell).
+ */
+export function placeLabels(groups: readonly LabelGroup[] | undefined, vis: { c0: number; c1: number; r0: number; r1: number }, cw: number, ch: number, min: number): PlacedLabel[][] {
+  const out: PlacedLabel[][] = [];
+  if (!groups?.length || vis.c1 <= vis.c0 || vis.r1 <= vis.r0 || labelSize(cw, ch, 1) < min) return out;
+  const { c0, c1, r0, r1 } = vis;
+  for (const g of groups) {
+    const placed: PlacedLabel[] = [];
+    const p = g.pts;
+    for (let k = 0, j = 0; k < p.length; k += 2, j++) {
+      const r = p[k], c = p[k + 1];
+      if (r < r0 || r >= r1 || c < c0 || c >= c1) continue; // out of sight or off the grid
+      const text = g.texts[j];
+      const size = labelSize(cw, ch, cpLen(text));
+      if (size >= min) placed.push({ r, c, text, size });
+    }
+    out.push(placed);
+  }
+  return out;
+}
+
+/** The cells the labels are on, within content (cells c, rows r): null when none. */
+export function labelsBounds(groups: readonly LabelGroup[] | undefined, content: Size): Rect | null {
+  let c0 = Infinity, r0 = Infinity, c1 = -Infinity, r1 = -Infinity;
+  for (const g of groups ?? []) {
+    const p = g.pts;
+    for (let k = 0; k < p.length; k += 2) {
+      const y = p[k], x = p[k + 1];
+      if (y < 0 || x < 0 || y >= content.h || x >= content.w) continue;
+      c0 = Math.min(c0, x); c1 = Math.max(c1, x + 1);
+      r0 = Math.min(r0, y); r1 = Math.max(r1, y + 1);
+    }
+  }
+  return c0 === Infinity ? null : { c0, r0, c1, r1 };
+}
+
+/** The texts labelling cell (r, c), in drawing order. */
+export function labelsAt(groups: readonly LabelGroup[] | undefined, r: number, c: number): string[] {
+  const out: string[] = [];
+  for (const g of groups ?? []) {
+    const p = g.pts;
+    for (let k = 0; k < p.length; k += 2) if (p[k] === r && p[k + 1] === c) out.push(g.texts[k >> 1]);
+  }
+  return out;
 }

@@ -9,7 +9,7 @@
 // it) and a renderer can skip rows that are the same object as before.
 import { parseAnsi, type Style } from "./ansi";
 import type { HeatHeader } from "./heat";
-import { type DeltaEntry, type Frame, type Frames, type Glyph, type Palette, type Segment } from "./viz";
+import { type DeltaEntry, type Frame, type Frames, type Glyph, type LabelGroup, type Palette, type Segment } from "./viz";
 
 /** One row of a frame. */
 export interface Row {
@@ -39,6 +39,8 @@ export interface Shown {
   /** Heat files: the header in force and the cell encoding (rows are the encoded characters; heat.ts decodes them). */
   heat?: HeatHeader;
   enc?: string;
+  /** The frame's own labels (viz.ts). */
+  labels?: LabelGroup[];
 }
 
 const empty = new Uint32Array(0);
@@ -211,6 +213,7 @@ export class FrameModel {
     const gap = f.n !== undefined && prevN !== undefined ? Math.max(0, f.n - prevN - 1) : 0;
     const out: Shown = { index: i, n: f.n, gap, label: f.label, palette: f.palette, glyphs: f.glyphs, rows, width, painted };
     if (f.heat) { out.heat = f.heat; out.enc = f.enc; }
+    if (f.labels) out.labels = f.labels;
     return out;
   }
 }
