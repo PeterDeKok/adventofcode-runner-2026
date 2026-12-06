@@ -221,7 +221,17 @@ func SampleText(b []byte) ([]byte, error) {
 // sample in play, or to an input, is refused: edit that one instead. Text
 // equal to a sample that is out (the text before an edit, say) brings that
 // one back with these answers. The same text only changes the answers.
+//
+// The parts' params stay as they were (carried to new text too); EditParams
+// sets them in the same change.
 func (s Store) Edit(e Entry, content []byte, answers [3]string, now time.Time) (Entry, error) {
+	return s.EditParams(e, content, answers, nil, now)
+}
+
+// EditParams is Edit that also sets the params of each part with an answer
+// (params[1], params[2]; nil or empty: none). A nil params keeps them as
+// they were, as Edit does. Params for a part without an answer are refused.
+func (s Store) EditParams(e Entry, content []byte, answers [3]string, params *[3]map[string]string, now time.Time) (Entry, error) {
 	if e.Answers.Kind != KindSample {
 		return e, errNotSample
 	}
@@ -240,6 +250,29 @@ func (s Store) Edit(e Entry, content []byte, answers [3]string, now time.Time) (
 	if !has {
 		return e, errors.New("give at least one expected answer (a sample without any is not run: delete it instead)")
 	}
+	if params != nil {
+		for p := 1; p <= 2; p++ {
+			if len(params[p]) > 0 && answers[p] == "" {
+				return e, fmt.Errorf("part %d has params but no expected answer", p)
+			}
+			if err := ValidateParams(params[p]); err != nil {
+				return e, fmt.Errorf("part %d: %w", p, err)
+			}
+		}
+	}
+	// The params a part keeps: the ones given, else the ones it had (in
+	// this entry, or in the one being edited when the text is new).
+	keep := func(cur *Answer, p int) map[string]string {
+		switch {
+		case params != nil:
+			return cloneParams(params[p])
+		case cur != nil:
+			return cloneParams(cur.Params)
+		case e.Answers.Part(p) != nil:
+			return cloneParams(e.Answers.Part(p).Params)
+		}
+		return nil
+	}
 	set := func(a *Answers) {
 		for p := 1; p <= 2; p++ {
 			cur := a.Part(p)
@@ -247,9 +280,14 @@ func (s Store) Edit(e Entry, content []byte, answers [3]string, now time.Time) (
 			case answers[p] == "" && cur != nil:
 				declinePart(a, p, HowDeleted, now)
 			case answers[p] != "" && (cur == nil || cur.Value != answers[p] || cur.Provenance != Confirmed):
-				a.SetPart(p, &Answer{Value: answers[p], Provenance: Confirmed, At: stamp(now)})
+				a.SetPart(p, &Answer{Value: answers[p], Provenance: Confirmed, At: stamp(now), Params: keep(cur, p)})
 				a.SetDeclinedPart(p, nil)
 			case answers[p] != "":
+				if !SameParams(cur.Params, keep(cur, p)) {
+					x := *cur
+					x.Params = keep(cur, p)
+					a.SetPart(p, &x)
+				}
 				a.SetDeclinedPart(p, nil)
 			}
 		}

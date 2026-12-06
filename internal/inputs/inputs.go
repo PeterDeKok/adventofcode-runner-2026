@@ -98,6 +98,8 @@ type Answer struct {
 	Provenance string `toml:"provenance" json:"provenance" doc:"accepted | attested (inputs); suggested | confirmed (samples)"`
 	At         string `toml:"at,omitempty" json:"at,omitempty" doc:"when the provenance was recorded (RFC 3339)"`
 	Source     string `toml:"source,omitempty" json:"source,omitempty" doc:"raw AoC response it came from, relative to the data dir"`
+	// Params are samples' only: the example's constants for this part.
+	Params map[string]string `toml:"params,omitempty" json:"params,omitempty" doc:"samples only: the example's own constants for this part ([p1.params] steps = \"6\"), passed to its runs as AOC_PARAM_<NAME upper-cased>; names [a-z][a-z0-9_]* (at most 32 characters, 16 per part), values one line of at most 256 bytes; refused on kind = \"input\""`
 }
 
 // Proven reports whether a runs's output can be judged against this answer.
@@ -126,6 +128,10 @@ aoc samples suggest -refresh re-reads the page with the current parser: a part s
 "suggested" gets the answer the parser now gives, or goes out with how = "withdrawn" when
 the parser no longer suggests that text for that part (the whole sample when nothing of it
 is left in play); withdrawn is out like declined, and restorable the same way.
+A sample part may carry params ([p1.params], [p2.params]): the example's own constants
+("after 6 steps"), passed to that part's runs as AOC_PARAM_<NAME>; changing them is an update
+of the same sample (its ID stays the text's hash), and earlier runs with other params show as
+stale. Inputs never have params.
 All of these keys are optional: older files read as before.`,
 		Example: Answers{},
 	})
@@ -285,8 +291,16 @@ func (s Store) Update(e Entry, fn func(a *Answers, exists bool) error) error {
 		return err
 	}
 	before, _ := tomlx.Marshal(a)
+	params := a.paramsKey()
 	if err := fn(&a, exists); err != nil {
 		return err
+	}
+	// Params are checked when a change touches them, so a hand edit that
+	// broke the rules does not stop unrelated writes (an accepted answer).
+	if a.paramsKey() != params {
+		if err := a.checkParams(); err != nil {
+			return err
+		}
 	}
 	a.Schema = AnswersSchema
 	after, err := tomlx.Marshal(a)
@@ -544,7 +558,15 @@ func (s Store) Confirm(e Entry, part int, value string, now time.Time) error {
 			}
 			v = cur.Value
 		}
-		a.SetPart(part, &Answer{Value: v, Provenance: Confirmed, At: now.UTC().Format(time.RFC3339)})
+		// The params stay: confirming is about the answer (a part coming
+		// back from out brings the params it had).
+		params := map[string]string(nil)
+		if cur != nil {
+			params = cur.Params
+		} else if d := a.DeclinedPart(part); d != nil && d.Answer != nil {
+			params = d.Answer.Params
+		}
+		a.SetPart(part, &Answer{Value: v, Provenance: Confirmed, At: now.UTC().Format(time.RFC3339), Params: cloneParams(params)})
 		// Confirming (or adding the same text again) is wanting it: a
 		// sample that was out is back in play.
 		a.Declined = nil

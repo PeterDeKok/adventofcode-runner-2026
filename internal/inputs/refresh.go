@@ -92,7 +92,7 @@ func refreshAnswers(a *Answers, want map[int]string, confirmed map[int]bool, sou
 		case !ok:
 			withdrawn = append(withdrawn, RefreshChange{Part: p, What: RefreshWithdrawn, Old: cur.Value})
 		case v != cur.Value:
-			a.SetPart(p, &Answer{Value: v, Provenance: Suggested, At: stamp(now), Source: source})
+			a.SetPart(p, &Answer{Value: v, Provenance: Suggested, At: stamp(now), Source: source, Params: cloneParams(cur.Params)})
 			out = append(out, RefreshChange{Part: p, What: RefreshUpdated, Old: cur.Value, New: v})
 			inPlay++
 		default:
