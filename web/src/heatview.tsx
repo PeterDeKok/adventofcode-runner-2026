@@ -15,7 +15,8 @@ import { resolve } from "./pixelview";
 import { scaleLabel, scratchImage } from "./pixelview";
 import { visibleCells, type Size, type View } from "./viewport";
 import type { Frames, LabelGroup } from "./viz";
-import { drawHeight, useViewport, ZoomBar } from "./zoompan";
+import { ResizeHandle, useDrawHeight, useHeightChoice, useViewport, ZoomBar } from "./zoompan";
+import { boxHeight, PIXEL_MIN, shapeHeight } from "./boxheight";
 
 // Once per file: the stats survive the view being closed and opened again.
 const scanned = new WeakMap<Frames, RunStats>();
@@ -188,12 +189,15 @@ function endLabel(v: number): string {
 /**
  * A heat frame on a canvas, zoomed and panned (zoompan.tsx), with the
  * range controls, the legend and the value under the pointer. content: the
- * file's largest frame in cells.
+ * file's largest frame in cells. name: the file's, to remember the box
+ * height the handle sets.
  */
-export function HeatView(props: { data: Frames; frame: Shown; content: Size; lookRef?: { current: HeatLook | null } }) {
+export function HeatView(props: { data: Frames; frame: Shown; content: Size; lookRef?: { current: HeatLook | null }; name?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { data, frame, content } = props;
   const vp = useViewport(content);
+  const pick = useHeightChoice(props.name);
+  const maxH = useDrawHeight();
   const header = frame.heat;
   const enc = frame.enc ?? "u1";
   const [perFrame, setPerFrame] = useState(false);
@@ -232,7 +236,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size; loo
     const what = v === undefined ? "no cell" : exactValue(v, enc) + (v === 0 && zero === "clear" ? " (clear)" : Number.isFinite(v) ? "" : " (not drawn)");
     tip = `row ${hover.r} · col ${hover.c}: ${what}` + labelsAt(frame.labels, hover.r, hover.c).map((t) => ` · "${t}"`).join("");
   }
-  const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
+  const height = boxHeight(shapeHeight(vp.box.w, content, maxH), pick.chosen, PIXEL_MIN, maxH);
   const scanning = !fixed && !perFrame && !scan.stats;
   return (
     <div className="pixel-view">
@@ -248,6 +252,7 @@ export function HeatView(props: { data: Frames; frame: Shown; content: Size; loo
         aria-label="heat view: wheel or + and - zoom, drag pans, 0 fits, 1 is one pixel per cell">
         <canvas ref={canvas} />
       </div>
+      <ResizeHandle height={height} min={PIXEL_MIN} max={maxH} choice={pick} />
       <div className="pixel-legend heat-legend">
         {range ? (
           <span>

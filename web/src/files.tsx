@@ -282,11 +282,11 @@ export function FramesPlayer(props: { data: Frames; name?: string; ctx?: ExportC
       <input className="replay-pos" type="range" min={0} max={count - 1} value={i} aria-label="frame"
         onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
       {data.heat ? (
-        <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} lookRef={heatLook} /></Covered>
+        <Covered on={!!pub} what="a heat map of values from your input"><HeatView data={data} frame={f} content={content} lookRef={heatLook} name={name} /></Covered>
       ) : mode === "pixels" ? (
-        <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} marks={layers} /></Covered>
+        <Covered on={!!pub} what="a drawing of your input ([text] shows it faked)"><PixelView frame={f} index={index} content={content} marks={layers} name={name} /></Covered>
       ) : (
-        <TextView grid={grid} content={content} what="drawing" marks={layers} labels={pub ? undefined : f.labels} />
+        <TextView grid={grid} content={content} what="drawing" marks={layers} labels={pub ? undefined : f.labels} name={name} />
       )}
     </div>
   );

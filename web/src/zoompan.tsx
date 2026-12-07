@@ -4,8 +4,10 @@
 // pans, and with the box focused + - zoom, 0 fits and 1 is 1:1 (keys and
 // buttons around the middle of the content in sight). Used by
 // every grid-like view: pixels, heat, draw text frames, the replay screen.
+// Under the box, a handle sets its height (ResizeHandle, useHeightChoice).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { drawSpace } from "./runtab";
+import { clampHeight, loadHeight, saveHeight, stepHeight } from "./boxheight";
 import { actualView, clampView, fitView, panBy, PIXELS, shapeChanged, wheelFactor, zoomAt, zoomKey, type Cells, type Size, type View } from "./viewport";
 
 export interface Viewport {
@@ -160,4 +162,96 @@ export function drawHeight(): number {
   const cs = getComputedStyle(document.documentElement);
   const px = (v: string) => parseFloat(cs.getPropertyValue(v)) || 0;
   return drawSpace(window.innerHeight, px("--strip-h") + px("--pin-h"));
+}
+
+/** drawHeight, kept current: on window resizes and when what sticks above a drawing changes height. */
+export function useDrawHeight(): number {
+  const [h, setH] = useState(drawHeight);
+  useEffect(() => {
+    const update = () => setH(drawHeight());
+    update();
+    window.addEventListener("resize", update);
+    // The strip and the pinned row publish their heights on the root's style.
+    const mo = new MutationObserver(update);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    return () => { window.removeEventListener("resize", update); mo.disconnect(); };
+  }, []);
+  return h;
+}
+
+/** A box height the user chose (null: automatic), and setting it (save: remember it for the drawing). */
+export interface HeightChoice { chosen: number | null; set: (h: number | null, save: boolean) => void }
+
+/**
+ * The box height chosen with the handle, remembered per drawing name
+ * (boxheight.ts; no name: this view only). A view clamps it (boxHeight)
+ * every render, so a smaller window or a taller strip shrinks the box
+ * without forgetting what was picked.
+ */
+export function useHeightChoice(name: string | undefined): HeightChoice {
+  const [pick, setPick] = useState(() => ({ name, h: name ? loadHeight(name) : null }));
+  let chosen = pick.h;
+  if (pick.name !== name) {
+    chosen = name ? loadHeight(name) : null;
+    setPick({ name, h: chosen });
+  }
+  return {
+    chosen,
+    set: (h, save) => {
+      setPick({ name, h });
+      if (save && name) saveHeight(name, h);
+    },
+  };
+}
+
+/**
+ * The handle on a drawing box's bottom edge: drag (or ArrowUp/ArrowDown,
+ * shift for bigger steps) sets the box's height within [min, max];
+ * double-click goes back to the automatic height. A drag is remembered
+ * when it ends, not on every move.
+ */
+export function ResizeHandle(props: { height: number; min: number; max: number; choice: HeightChoice }) {
+  const { height, min, max, choice } = props;
+  const drag = useRef<{ id: number; y: number; h: number; last: number | null } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const end = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+    if (d.last !== null) choice.set(d.last, true);
+  };
+  return (
+    <div className={"box-grip" + (dragging ? " dragging" : "")} tabIndex={0} role="separator" aria-orientation="horizontal"
+      aria-valuenow={height} aria-valuemin={Math.min(min, max)} aria-valuemax={max}
+      aria-label="drawing height: drag to resize; double-click: automatic height; arrow keys step"
+      title="drag to resize; double-click: automatic height"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); // no text selection while dragging
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { id: e.pointerId, y: e.clientY, h: height, last: null };
+        setDragging(true);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId) return;
+        const h = clampHeight(d.h + e.clientY - d.y, min, max);
+        if (h === (d.last ?? d.h)) return;
+        d.last = h;
+        choice.set(h, false);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => choice.set(null, true)}
+      onKeyDown={(e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const h = stepHeight(height, e.key, e.shiftKey, min, max);
+        if (h === null) return;
+        choice.set(h, true);
+        // Handled here: not a page scroll or a dashboard shortcut too.
+        e.preventDefault();
+        e.stopPropagation();
+      }} />
+  );
 }

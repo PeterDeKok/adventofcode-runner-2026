@@ -6,7 +6,8 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import type { Style } from "./ansi";
 import type { Row, Shown } from "./framemodel";
 import { autoColours, autoShape, charLooks, contrast, countChars, escLook, levelFor, parseRgb, type CharIndex, type Look } from "./pixels";
-import { drawHeight, useViewport, ZoomBar } from "./zoompan";
+import { ResizeHandle, useDrawHeight, useHeightChoice, useViewport, ZoomBar } from "./zoompan";
+import { boxHeight, PIXEL_MIN, shapeHeight } from "./boxheight";
 import { PIXELS, visibleCells, type Size, type View } from "./viewport";
 import { inkBounds, type Rect } from "./exportmodel";
 import type { Glyph } from "./viz";
@@ -266,13 +267,15 @@ function Legend(props: { chars: readonly string[]; looks: Look[]; counts: Uint32
  * A frame on a canvas, zoomed and panned (zoompan.tsx), with its legend.
  * content: the drawing's largest frame in cells, so the view does not jump
  * while playing. marks: drawn over the cells on a canvas of their own,
- * and the frame's labels over them.
+ * and the frame's labels over them. name: the drawing's, to remember the
+ * box height the handle sets.
  */
-export function PixelView(props: { frame: Shown; index: CharIndex; content: Size; marks?: readonly MarkLayer[] }) {
+export function PixelView(props: { frame: Shown; index: CharIndex; content: Size; marks?: readonly MarkLayer[]; name?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
   const { frame, index, content, marks } = props;
   const vp = useViewport(content);
+  const pick = useHeightChoice(props.name);
   // Count first: indexing the rows may add characters the parse missed.
   const counts = useMemo(() => countChars(frame.rows, index), [frame, index]);
   const n = index.chars.length;
@@ -286,8 +289,9 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
   useLayoutEffect(() => {
     if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, PIXELS, labels, look);
   }, [marks, labels, look, vp.view, content, vp.box]);
-  // As tall as the drawing's shape asks at the box's width, within reason.
-  const height = vp.box.w > 0 ? Math.round(Math.min(drawHeight(), Math.max(160, (vp.box.w * content.h) / content.w))) : 240;
+  // As tall as the drawing's shape asks at the box's width, within reason, or as the handle set it.
+  const maxH = useDrawHeight();
+  const height = boxHeight(shapeHeight(vp.box.w, content, maxH), pick.chosen, PIXEL_MIN, maxH);
   return (
     <div className="pixel-view">
       <ZoomBar vp={vp} what="drawing" oneToOne="one pixel per cell" scale={`${scaleLabel(vp.view.scale)} per cell`} />
@@ -296,6 +300,7 @@ export function PixelView(props: { frame: Shown; index: CharIndex; content: Size
         <canvas ref={canvas} />
         {(marks || labels) && <canvas ref={over} className="marks" />}
       </div>
+      <ResizeHandle height={height} min={PIXEL_MIN} max={maxH} choice={pick} />
       <Legend chars={index.chars} looks={looks} counts={counts} />
     </div>
   );

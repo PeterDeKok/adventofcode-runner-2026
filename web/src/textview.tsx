@@ -12,8 +12,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pack, parseRgb } from "./pixels";
 import { resolve } from "./pixelview";
 import { FONT, inkOf, overviewRgba, plainStyle, runsOf, SQUARE_TEXT, TEXT, type TextGrid } from "./textgrid";
-import { extent, fitScale, visibleCells, type Cells, type Size, type View } from "./viewport";
-import { drawHeight, useViewport, ZoomBar, type Start } from "./zoompan";
+import { extent, fitScale, maxScale, visibleCells, type Cells, type Size, type View } from "./viewport";
+import { ResizeHandle, useDrawHeight, useHeightChoice, useViewport, ZoomBar, type Start } from "./zoompan";
+import { boxHeight } from "./boxheight";
 import type { Style } from "./ansi";
 import type { MarkLayer } from "./marks";
 import { drawMarksExport, labelLook, paintMarks } from "./markdraw";
@@ -251,6 +252,10 @@ export function drawTextExport(canvas: HTMLCanvasElement, grid: TextGrid, conten
 }
 export type { Overview };
 
+// The text grids once the user has set the box's height: fit fills the box, enlarging too (up to the zoom limit).
+const TEXT_FILL: Cells = { ...TEXT, fitMax: maxScale(TEXT) };
+const SQUARE_FILL: Cells = { ...SQUARE_TEXT, fitMax: maxScale(SQUARE_TEXT) };
+
 /** A scale as a percentage of actual size. */
 function percent(s: number): string {
   return `${s >= 0.1 ? Math.round(s * 100) : (s * 100).toFixed(1)}%`;
@@ -266,16 +271,21 @@ function percent(s: number): string {
  * over the text on a canvas of their own (a fade repaints only them), and
  * the frame's labels over them (public mode passes none: they would show
  * real text next to the fakes).
+ *
+ * The box is as tall as the fitted text until the handle under it sets a
+ * height (name: the drawing's, to remember it). Then fit fills the box,
+ * enlarging too: a small frame in a box made taller grows with it.
  */
-export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void; marks?: readonly MarkLayer[]; labels?: readonly LabelGroup[] }) {
+export function TextView(props: { grid: TextGrid; content: Size; what: string; start?: Start; onStart?: (s: Start) => void; marks?: readonly MarkLayer[]; labels?: readonly LabelGroup[]; name?: string }) {
   const { grid, content, marks, labels } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
   const ov = useRef<Overview | null>(null);
   const fontGen = useFontGen();
-  const maxH = drawHeight();
+  const maxH = useDrawHeight();
+  const pick = useHeightChoice(props.name);
   const [squash, setSquash] = useState(false);
-  const g = squash ? SQUARE_TEXT : TEXT;
+  const g = pick.chosen === null ? (squash ? SQUARE_TEXT : TEXT) : (squash ? SQUARE_FILL : TEXT_FILL);
   const vp = useViewport(content, g, props.start);
   // Squash when the screen does not fit as text in the widest box it can have.
   const want = vp.box.w > 0 && fitScale(content, { w: vp.box.w, h: maxH }, TEXT) < 1;
@@ -291,9 +301,11 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
   useLayoutEffect(() => {
     if (over.current && vp.box.w > 0) paintMarks(over.current, marks ?? [], vp.view, content, vp.box, g, labels, look);
   }, [marks, labels, look, vp.view, content, vp.box, g]);
-  // As tall as the fitted text, within reason, plus the box's border (the box measures inside it).
+  // As tall as the fitted text, within reason, plus the box's border (the box measures inside it); or as the handle set it.
   const e = useMemo(() => extent(content, g), [content, g]);
-  const height = vp.box.w > 0 ? Math.ceil(Math.min(maxH, Math.max(FONT * 3, e.h * Math.min(1, vp.box.w / e.w)))) + 2 : 240;
+  const minH = FONT * 3 + 2, topH = maxH + 2;
+  const auto = vp.box.w > 0 ? Math.ceil(Math.min(maxH, Math.max(FONT * 3, e.h * Math.min(1, vp.box.w / e.w)))) + 2 : 240;
+  const height = boxHeight(auto, pick.chosen, minH, topH);
   const [copied, setCopied] = useState(false);
   const copy = () => {
     navigator.clipboard?.writeText(grid.text()).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => { /* nothing to say */ });
@@ -309,6 +321,7 @@ export function TextView(props: { grid: TextGrid; content: Size; what: string; s
         <canvas ref={canvas} />
         {(marks || labels) && <canvas ref={over} className="marks" />}
       </div>
+      <ResizeHandle height={height} min={minH} max={topH} choice={pick} />
     </div>
   );
 }
