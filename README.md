@@ -326,19 +326,26 @@ suggestions) to the CLI's or the dashboard's commands.
 Above the calendar, a line sums the year up: stars, total and median
 runtime, the slowest part, how many parts are benchmarked. `o` opens the
 overview: box plots of the runtimes per part (log scale; every part a dot,
-click to open its day) and a table per day. A part's runtime is your
-benchmark median where there is one (marked b; b! when its runs gave
-different answers, so the time is unreliable), else its fastest correct run
-in `speed` (r; a debug or draw run times its logging and drawing too); main
-solution, your input. The day's "best" is the same fastest speed run. The same table lists each star's solve
+click to open its day) and a table per day. A part's runtime is that of
+the day's code as it is now (its code hash): the newest benchmark median of
+that code (marked b; b≈ when the benchmark gate failed), else that code's
+fastest correct run in `speed` (r, "dev" on the day view: a dev run, not a
+benchmark; a debug or draw run times its logging and drawing too); main
+solution, your input. Runs and benchmarks of other code never count, and a
+benchmark whose runs gave different answers (nondeterministic, so its times
+are unreliable) is skipped for an older benchmark of the same code. The day
+view's "best", the header's total, the calendar blocks, the README table
+and a commit's Runtime all follow this one rule. The same table lists each star's solve
 times (see [Solve times](#solve-times)).
 
 ### A stars and times table in your README
 
 With `readme_stats` on (`aoc setup`), each year's `README.md` gets a table
-of stars and benchmark medians per day, between `<!-- aoc:stats … -->`
-markers (solve times with `timing = "harness"`, and the note under the
-table says so; in a table with both, process times are marked †). aoc
+of stars and part times per day, between `<!-- aoc:stats … -->`
+markers: benchmark medians of the code now (≈ when the benchmark gate
+failed), else its fastest correct dev run, marked ‡ (the rule above);
+solve times with `timing = "harness"`, and the note under the
+table says so; in a table with both, process times are marked †. aoc
 rewrites only that section, after an accepted submit and after
 your benchmarks (`aoc bench`, `b`); `aoc readme` does it by hand
 (`-print` shows it). Days link to their puzzles, so no puzzle text lands in
@@ -488,11 +495,12 @@ of its own:
   runtime (the runs list `⏱`, best times, benchmark medians, the year
   overview, commit trailers, the README table) it is the solve time when the
   run has one, else the process time, and it says which.
-- **Best times never mix the two.** A part's best (the day's part line, per
-  solution, the year overview and its totals) is a solve time wherever the
-  part has one, from a run or else a benchmark median (labelled `bench`); a
-  process time only when it has none, and then without `⏱`. A total or
-  median over solve and process times together is marked `~` (mixed).
+- **Best times prefer the solve time.** A part's best (the day's part line,
+  per solution, the year overview and its totals) is a benchmark median of
+  the code now (labelled `bench`), a solve time where there is one; without
+  a benchmark, the code's fastest dev run, a solve time beating any process
+  time; a process time is shown without `⏱`. A total or median over solve
+  and process times together is marked `~` (mixed).
 - **Fallbacks say so:** a speed run or benchmark that asked for the harness
   and got process timing is marked `~` with the reason (`aoc run` prints it
   under the run, `aoc bench` under the row, the dashboard on hover).
@@ -890,7 +898,9 @@ VM per input instead of the warm dev VM:
 - **Run:** each input runs in a fresh run VM with no network device.
 - **Isolation:** the code and the input are copied in through the guest agent.
   Nothing else from your machine is visible, including the session cookie.
-- **Metrics:** wall time is measured on the host. User and system CPU time and
+- **Metrics:** wall time is the process's own, measured next to it by the
+  guest agent (as benchmarks record it; runs before this recorded the host's
+  round trip, transport included, and keep it). User and system CPU time and
   peak memory (cgroup `memory.peak`) come from the guest, plus instruction
   counts where the host virtualises its performance counters. With
   `timing = "harness"`, the solve time comes from inside the process
@@ -1039,7 +1049,8 @@ suggested.
   holds: `solution` while the part has no solution commit in git history
   (`solution(dDD:pN)` or `solution(dDD)`; a part that has one is never
   suggested `solution`); `perf` when its Runtime is below the part's last
-  committed one; `refactor` when shared code changed together with other
+  committed one and both are benchmark medians (with a dev run on either
+  side, the plan says to bench first instead); `refactor` when shared code changed together with other
   days; `lib` when only shared code changed (and whatever the type, changed
   shared code goes first in a `lib` commit); `repo` when only repo-level
   files changed. Otherwise nothing is
@@ -1164,14 +1175,14 @@ Runner: aoc 61984d0
 
 | Trailer | Value | Types |
 | --- | --- | --- |
-| `Runtime` | Go duration, exact (`1.320412ms`): the benchmark median of exactly this code (bench code hash = the day's code hash), else its fastest correct `speed` run on your input | solution, fix, perf, measure |
+| `Runtime` | Go duration, exact (`1.320412ms`): the newest benchmark median of exactly this code (bench code hash = the day's code hash; a nondeterministic one is skipped), else its fastest correct `speed` run on your input | solution, fix, perf, measure |
 | `Runtime-Method` | `benchmark-median` \| `fastest-run`; `benchmark-median-solve` \| `fastest-run-solve` when Runtime is the solve call alone (`timing = "harness"`; a solve time wins over process times for the fastest run, and Runtime-Before only ever compares like with like) | with Runtime |
 | `Runtime-Samples` | integer: the benchmark's measured runs | benchmark only |
 | `Runtime-Gate` | `canonical` \| `non-canonical` | benchmark only |
 | `Runtime-Executor` | `vm-dev` \| `native` \| `vm` (the run's executor) | fastest-run only |
 | `Peak-Memory` | integer, bytes | with Runtime |
 | `Runtime-Before` | Go duration: the part's newest Runtime in git history (same solution), from whichever commit comes first: `Runtime` on one scoped to the part (solution, fix, perf, measure), or `P1-`/`P2-Runtime` on a `solution(d03)` | perf |
-| `Speedup` | decimal, Runtime-Before / Runtime, at most two decimals (`3.2`) | perf |
+| `Speedup` | decimal, Runtime-Before / Runtime, at most two decimals (`3.2`); only when both are benchmark medians (`Runtime-Method: benchmark-median*` on both sides): a dev run is one call in a warm VM, a benchmark a median under the gate, and their ratio says nothing. With a dev run on either side there is no Speedup and perf is not suggested; the plan says why ("bench first") | perf |
 | `Solve-Time` | Go duration to the second, unlock to star (the real value, never `>24h`) | solution, measure |
 | `Solve-Time-Mine` | Go duration to the second, your start to star | solution, measure |
 | `Wrong-Answers` | integer, only when above 0 | solution, measure |

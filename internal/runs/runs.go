@@ -198,7 +198,7 @@ type FilesDropped struct {
 
 // Metrics are best effort: a nil field was not available.
 type Metrics struct {
-	WallNS       *int64 `json:"wall_ns,omitempty" doc:"run wall time, measured by the host (comparable)"`
+	WallNS       *int64 `json:"wall_ns,omitempty" doc:"run wall time: the process's own, measured next to it in the VM (older VM runs: the host's round trip); native runs: measured by the host (comparable)"`
 	UserNS       *int64 `json:"user_ns,omitempty" doc:"user CPU time (comparable)"`
 	SysNS        *int64 `json:"sys_ns,omitempty" doc:"system CPU time (comparable)"`
 	PeakRSS      *int64 `json:"peak_rss,omitempty" doc:"peak memory in bytes (native: max RSS; vm: cgroup memory.peak) (comparable)"`
