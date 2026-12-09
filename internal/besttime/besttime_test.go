@@ -45,7 +45,7 @@ func TestPart(t *testing.T) {
 	// 1, main, of the code now, measured as process times.
 	bn := func(ns int64, mod ...func(*bench.LocalResult)) bench.LocalResult {
 		b := bench.LocalResult{Day: day, Part: 1, Input: in, Personal: true, Verdict: runs.Correct, Bench: "canonical", Code: now,
-			WallNS: []int64{ns, ns, ns}, Answers: []string{"7", "7", "7"}, PeakRSS: 4096}
+			WallNS: []int64{ns, ns, ns}, Answers: []string{"7", "7", "7"}, PeakRSS: 4096, Protocol: bench.Protocol}
 		for _, m := range mod {
 			m(&b)
 		}
@@ -88,6 +88,9 @@ func TestPart(t *testing.T) {
 		{name: "a non-canonical benchmark counts and says so",
 			recs: []runs.Record{run(500)}, benches: []bench.LocalResult{bn(900, gate)},
 			want: &Best{NS: 900, Timing: runs.TimingProcess, Source: Bench, Samples: 3, PeakRSS: 4096}},
+		{name: "a benchmark of an older protocol counts and says so",
+			recs: []runs.Record{run(500)}, benches: []bench.LocalResult{bn(900, func(b *bench.LocalResult) { b.Protocol = 0 })},
+			want: &Best{NS: 900, Timing: runs.TimingProcess, Source: Bench, Canonical: true, OlderMethod: true, Samples: 3, PeakRSS: 4096}},
 		{name: "a solve-time benchmark before a newer process one",
 			benches: []bench.LocalResult{bn(900, harness(40)), bn(800)},
 			want:    &Best{NS: 40, Timing: runs.TimingHarness, Source: Bench, Canonical: true, Samples: 3, PeakRSS: 4096}},

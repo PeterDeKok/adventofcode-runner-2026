@@ -6,7 +6,8 @@
 // The rule: only the day's code as it is now counts (its code hash). The
 // newest benchmark median of that code on your input, a solve time (the
 // timing harness) before a process time; a benchmark that failed the gate
-// counts and says so (Canonical false); a nondeterministic one never
+// counts and says so (Canonical false), and so does one measured by an
+// older benchmark protocol (OlderMethod); a nondeterministic one never
 // counts (its runs did different work, so its times are unreliable), and
 // an older benchmark of the same code takes its place. Without any, the
 // fastest correct speed run of that code on your input, a dev run and not
@@ -35,8 +36,12 @@ type Best struct {
 	// Canonical: a benchmark measured with the benchmark gate passed
 	// (false: non-canonical, shown with ≈; always false for a run).
 	Canonical bool
-	Samples   int   // a benchmark's measured runs
-	PeakRSS   int64 // bytes; 0 unknown
+	// OlderMethod: a benchmark measured by an older benchmark protocol
+	// (bench.Protocol; each warmup in its own VM): not comparable with
+	// current ones until the code is benchmarked again.
+	OlderMethod bool
+	Samples     int   // a benchmark's measured runs
+	PeakRSS     int64 // bytes; 0 unknown
 	// Run is the run's #N in the day's log (recs as given, from 1), and
 	// Executor where it ran (runs.Record.Mode); Source Run only.
 	Run      int
@@ -70,7 +75,8 @@ func Part(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, year
 			if how != timing || !usableBench(b, part, solution, hash) || len(ns) == 0 || !benchCorrect(b, answersOf(b.Input)) {
 				continue
 			}
-			return &Best{NS: team.Median(ns), Timing: timing, Source: Bench, Canonical: b.Bench == "canonical", Samples: len(ns), PeakRSS: b.PeakRSS}
+			return &Best{NS: team.Median(ns), Timing: timing, Source: Bench, Canonical: b.Bench == "canonical", OlderMethod: b.OlderMethod(),
+				Samples: len(ns), PeakRSS: b.PeakRSS}
 		}
 	}
 	var best *Best

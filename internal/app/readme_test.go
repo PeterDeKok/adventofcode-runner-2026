@@ -36,7 +36,7 @@ func TestReadmeTableSolveTimes(t *testing.T) {
 	at := calendar.Unlock(2026, 3).Add(time.Hour)
 	store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
 		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", Code: c.hash, WallNS: []int64{1_300_000, 1_320_000, 1_400_000},
-		SolveNS: []int64{1_700, 1_600, 1_650}, Timing: runs.TimingHarness, Measurement: runs.MeasurementHarness})
+		SolveNS: []int64{1_700, 1_600, 1_650}, Timing: runs.TimingHarness, Measurement: runs.MeasurementHarness, Protocol: bench.Protocol})
 	table := c.a.ReadmeTable(2026)
 	if !strings.Contains(table, "| [3](https://adventofcode.com/2026/day/3) | ★☆ | 1.6 µs | – |") ||
 		!strings.Contains(table, "Times: the solve call alone") || strings.Contains(table, "†") {
@@ -47,7 +47,7 @@ func TestReadmeTableSolveTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 2, Input: c.input.ID, Personal: true,
-		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", Code: c.hash, WallNS: []int64{2_000_000, 2_100_000, 2_200_000}, Measurement: runs.MeasurementVersion})
+		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", Code: c.hash, WallNS: []int64{2_000_000, 2_100_000, 2_200_000}, Measurement: runs.MeasurementVersion, Protocol: bench.Protocol})
 	table = c.a.ReadmeTable(2026)
 	if !strings.Contains(table, "| ★★ | 1.6 µs | 2.1 ms † |") || !strings.Contains(table, "† the whole process") {
 		t.Fatalf("mixed:\n%s", table)
@@ -65,10 +65,11 @@ func TestReadmeTableCurrentCode(t *testing.T) {
 	}
 	path := filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl")
 	at := calendar.Unlock(2026, 3).Add(time.Hour)
+	protocol := bench.Protocol
 	add := func(at time.Time, commit, code string, wall int64, gate string, answers ...string) {
 		store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
 			Verdict: runs.Correct, Bench: gate, Commit: commit, Code: code, WallNS: []int64{wall, wall, wall}, Measurement: runs.MeasurementVersion,
-			Answers: answers})
+			Answers: answers, Protocol: protocol})
 	}
 	row := func(want string) string {
 		t.Helper()
@@ -108,5 +109,13 @@ func TestReadmeTableCurrentCode(t *testing.T) {
 	add(at.Add(5*time.Minute), "ffff", c.hash, 2_500_000, "non-canonical: turbo on", testAnswer, testAnswer)
 	if table := row("2.5 ms ≈"); !strings.Contains(table, "≈ measured on a machine that failed the benchmark gate") {
 		t.Fatalf("≈ note:\n%s", table)
+	}
+
+	// A benchmark of an older protocol (no protocol recorded) counts,
+	// marked °.
+	protocol = 0
+	add(at.Add(6*time.Minute), "gggg", c.hash, 1_500_000, "canonical", testAnswer, testAnswer)
+	if table := row("1.5 ms °"); !strings.Contains(table, "° measured by an older benchmark method") {
+		t.Fatalf("° note:\n%s", table)
 	}
 }

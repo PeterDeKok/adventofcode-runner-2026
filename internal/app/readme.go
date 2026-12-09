@@ -48,7 +48,7 @@ func (a *App) ReadmeTable(year int) string {
 	stars, days := 0, a.Calendar.DaysIn(year)
 	var totals [3]int64
 	var timed [3]int
-	approx, dev := false, false
+	approx, dev, older := false, false, false
 	// The cells' timings: solve times (the timing harness) and process
 	// times; a table with both marks the process ones.
 	type cell struct {
@@ -93,6 +93,10 @@ func (a *App) ReadmeTable(year int) string {
 			case !v.Canonical:
 				c.text += " ≈"
 				approx = true
+			}
+			if v.Source == besttime.Bench && v.OlderMethod {
+				c.text += " °"
+				older = true
 			}
 			if c.solve {
 				solves++
@@ -141,6 +145,9 @@ func (a *App) ReadmeTable(year int) string {
 	}
 	if approx {
 		b.WriteString("; ≈ measured on a machine that failed the benchmark gate (not comparable)")
+	}
+	if older {
+		b.WriteString("; ° measured by an older benchmark method (each warmup in its own VM; not comparable until benchmarked again)")
 	}
 	if dev {
 		b.WriteString("; ‡ no benchmark of this code yet: its fastest correct dev run (a single run, not the benchmark protocol; not comparable)")

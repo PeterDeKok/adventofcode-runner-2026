@@ -343,7 +343,7 @@ times (see [Solve times](#solve-times)).
 With `readme_stats` on (`aoc setup`), each year's `README.md` gets a table
 of stars and part times per day, between `<!-- aoc:stats … -->`
 markers: benchmark medians of the code now (≈ when the benchmark gate
-failed), else its fastest correct dev run, marked ‡ (the rule above);
+failed, ° when measured by an older benchmark protocol), else its fastest correct dev run, marked ‡ (the rule above);
 solve times with `timing = "harness"`, and the note under the
 table says so; in a table with both, process times are marked †. aoc
 rewrites only that section, after an accepted submit and after
