@@ -1,0 +1,1 @@
+{"harness":"aoc-harness/2","go":"go1.27.4","calls":1040,"cpu_calls":1000,"alloc_calls":30,"trace_calls":10,"median_ns":9000000,"min_ns":8500000,"loop_ns":10200000000,"target":1000,"stop":"samples","repeatable":"consistent","trace_bytes":40000}

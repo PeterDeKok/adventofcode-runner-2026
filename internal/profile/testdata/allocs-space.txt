@@ -1,0 +1,26 @@
+File: bin
+Type: alloc_space
+-----------+-------------------------------------------------------
+     bytes:  48B
+     1440B   fmt.newPrinter
+             fmt.Sprint
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  8kB
+   240480B   runtime.makeslice
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  320B
+    96000B   main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  48B
+     2880B   fmt.Sprint
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------

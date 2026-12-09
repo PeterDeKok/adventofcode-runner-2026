@@ -1,0 +1,49 @@
+File: bin
+Type: cpu
+Duration: 10.20s, Total samples = 10000000000ns (98.04%)
+-----------+-------------------------------------------------------
+3000000000ns   runtime.mapaccess2_fast64
+             runtime.mapaccess1_fast64
+             example.com/invented/lib.Neighbors (inline)
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+2000000000ns   runtime.mapaccess2_fast64
+             runtime.mapaccess1_fast64
+             example.com/invented/lib.Neighbors (inline)
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+1500000000ns   internal/runtime/maps.memHash64AES
+             runtime.mapaccess1_fast64
+             example.com/invented/lib.Neighbors (inline)
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+1000000000ns   main.(*grid).at (inline)
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+500000000ns   main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+300000000ns   runtime.mallocgc
+             fmt.Sprint
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+1200000000ns   runtime.scanobject
+             runtime.gcDrain
+             runtime.gcBgMarkWorker
+-----------+-------------------------------------------------------
+500000000ns   fmt.(*pp).doPrint
+             fmt.Sprint
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------

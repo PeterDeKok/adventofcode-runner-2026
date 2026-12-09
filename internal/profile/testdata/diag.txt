@@ -1,0 +1,14 @@
+# example.com/invented/lib
+../lib/lib.go:3:6: can inline Neighbors with cost 26 as: func(map[int]int, int) int { s := 0; for loop; return s }
+../lib/lib.go:3:16: m does not escape
+# example.com/invented/d04
+./main.go:12:6: can inline (*grid).at with cost 9 as: method(*grid) func(int) int { return g.cells[i % len(g.cells)] }
+./main.go:14:6: cannot inline solve: function too complex: cost 349 exceeds budget 80
+./main.go:27:6: can inline main with cost 0 as: func() {  }
+/usr/local/go/src/fmt/print.go:100:6: can inline something
+./main.go:12:46: Found IsInBounds
+./main.go:19:20: make([]int, len(m) + 1) escapes to heap in solve:
+./main.go:19:20:   flow: {heap} <- &{storage for make([]int, len(m) + 1)}:
+./main.go:19:20: make([]int, len(m) + 1) escapes to heap
+./main.go:24:23: s escapes to heap
+./main.go:22:8: Found IsInBounds

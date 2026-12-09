@@ -1,0 +1,26 @@
+File: bin
+Type: alloc_objects
+-----------+-------------------------------------------------------
+     bytes:  48B
+        30   fmt.newPrinter
+             fmt.Sprint
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  8kB
+        30   runtime.makeslice
+             main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  320B
+       300   main.solve
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
+     bytes:  48B
+        60   fmt.Sprint
+             main.main
+             runtime.main
+-----------+-------------------------------------------------------
