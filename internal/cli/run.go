@@ -49,7 +49,7 @@ func init() {
 			stdout := fs.Bool("o", false, "also show what the solution prints on stdout, as it prints it")
 			quiet := fs.Bool("q", false, "don't show what the solution prints (it is still recorded)")
 			mode := fs.String("mode", contract.ModeAuto, "run mode, passed to build and run as AOC_MODE and {tags}: speed, debug, draw, or auto (samples debug, your input speed)")
-			outputCap := fs.Int("output-cap", 0, "MiB of this run's output to record, 1 to 64 (default: the profile's output_cap, else 4)")
+			outputCap := fs.Int("output-cap", 0, "MiB of this run's output to record, 1 to 256 (default: the profile's output_cap, else 16)")
 			watchMode := fs.Bool("watch", false, "re-run on every save (samples, then your input) and print a line per run, until ctrl-c; with a daemon, its watcher (the dashboard shows it too)")
 			return func(args []string) error {
 				year, d, _, err := c.dayArg(*day, args)

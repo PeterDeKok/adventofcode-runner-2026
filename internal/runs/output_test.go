@@ -15,7 +15,7 @@ func TestRecorderStopsAtItsCap(t *testing.T) {
 	}{{0, OutputMax}, {1 << 20, 1 << 20}, {6 << 20, 6 << 20}} {
 		r := NewRecorder(root, 2026, 1, "r1", c.limit)
 		chunk := []byte(strings.Repeat("x", 64<<10))
-		for i := 0; i < (8<<20)/len(chunk); i++ {
+		for i := 0; i < (20<<20)/len(chunk); i++ {
 			r.Write(StreamOut, time.Duration(i), chunk)
 		}
 		r.Write(StreamErr, time.Hour, []byte("after the cut"))
@@ -37,12 +37,15 @@ func TestRecorderStopsAtItsCap(t *testing.T) {
 }
 
 func TestOutputCapSetting(t *testing.T) {
-	for mib, want := range map[int]int{0: 4 << 20, 1: 1 << 20, 16: 16 << 20, 64: 64 << 20, 65: 64 << 20, -3: 1 << 20} {
+	if OutputMax != 16<<20 {
+		t.Fatalf("default %d", OutputMax)
+	}
+	for mib, want := range map[int]int{0: 16 << 20, 1: 1 << 20, 16: 16 << 20, 64: 64 << 20, 256: 256 << 20, 257: 256 << 20, -3: 1 << 20} {
 		if got := OutputCap(mib); got != want {
 			t.Errorf("OutputCap(%d) = %d, want %d", mib, got, want)
 		}
 	}
-	for mib, ok := range map[int]bool{0: false, 1: true, 4: true, 64: true, 65: false} {
+	for mib, ok := range map[int]bool{0: false, 1: true, 4: true, 65: true, 256: true, 257: false} {
 		if err := CheckOutputCap(mib); (err == nil) != ok {
 			t.Errorf("CheckOutputCap(%d) = %v", mib, err)
 		}

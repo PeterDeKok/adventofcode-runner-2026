@@ -38,7 +38,7 @@ func init() {
 			fs.StringVar(&o.shared, "shared", "", "managed: where shared code lives, written to aoc.toml as [shared]: lib, another path (comma-separated for several), or none")
 			fs.StringVar(&o.carryShared, "carry-shared", "", "yes|no: a new repo starts with a copy of the previous year's [shared] code (tracked files; never overwrites; default yes)")
 			fs.StringVar(&o.buildTags, "build-tags", "", "yes|no: add -tags \"{tags}\" to an older managed repo's go build and go test, so the run mode reaches the compiler (asked; never done silently)")
-			fs.StringVar(&o.outputCap, "output-cap", "", "MiB of each run's output to record, 1 to 64 (default 4)")
+			fs.StringVar(&o.outputCap, "output-cap", "", "MiB of each run's output to record, 1 to 256 (default 16)")
 			fs.StringVar(&o.repo, "repo", "", "the year's solution repo (default: as runs find it, else ~/adventofcode-YEAR; created if missing); for a year other than the profile repo's it is saved as [years.YEAR] repo")
 			fs.StringVar(&o.defaultYear, "default-year", "", "YEAR|current: the default event year in the profile (current: the current or upcoming event); -year only picks which year's repo setup works on")
 			fs.StringVar(&o.level, "level", "", "handholding: managed (scaffolded days), assisted (your commands), byo (existing aoc.toml or Makefile)")

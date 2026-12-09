@@ -699,7 +699,7 @@ func Fields() []Field {
 			// Not CLIOnly: it changes only how much of a run is kept.
 			Key: "output_cap", Section: "Runs", Title: "Run output kept",
 			Kind: KindText,
-			Help: "How much of what a run prints (stdout, stderr and build output, with timings) is recorded for the dashboard's output and replay views, in MiB, 1 to 64. " +
+			Help: "How much of what a run prints (stdout, stderr and build output, with timings) is recorded for the dashboard's output and replay views, in MiB, 1 to 256 (default 16). " +
 				"Past it, recording stops and the view says so. A solution that animates a large grid may need more than the default. aoc run -output-cap MiB overrides it once.",
 			Get: func(d *Draft) string { return strconv.Itoa(runs.OutputCap(d.P.OutputCap) >> 20) },
 			Display: func(d *Draft) string {

@@ -20,17 +20,18 @@ import (
 const OutputSchema = 1
 
 // OutputMax is the default bound of a recording (profile output_cap):
-// past it, output is only counted. Enough for logs and a few hundred redrawn
-// screens; a solution that animates a large grid needs more, hence the
-// setting.
-const OutputMax = 4 << 20
+// past it, output is only counted. Enough for logs and a few thousand
+// redrawn screens; a solution that animates a large grid needs more, hence
+// the setting.
+const OutputMax = 16 << 20
 
 // OutputCapMiB bounds the setting (profile output_cap, aoc run
-// -output-cap), in MiB. The dashboard loads a whole recording into the
-// page, so the ceiling is what a browser tab handles without trouble.
+// -output-cap), in MiB. The ceiling is what one stream may send (the
+// executors' 256 MiB per stream); the dashboard reads a recording in
+// pages, so its size no longer has to fit a browser tab.
 const (
 	OutputCapMinMiB = 1
-	OutputCapMaxMiB = 64
+	OutputCapMaxMiB = 256
 )
 
 // CheckOutputCap validates a cap in MiB (the setting, the flag).
@@ -79,8 +80,8 @@ func init() {
 		Encoding: "JSON Lines",
 		Schema:   OutputSchema,
 		Doc: "What a run printed, as it printed it: a header line, then one [at_ns, stream, data] array per write (stream out, err or build; " +
-			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 4 MiB of output per run by default " +
-			"(profile output_cap, aoc run -output-cap: 1 to 64 MiB): a [at_ns, \"cut\", \"\"] line marks where recording stopped. " +
+			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 16 MiB of output per run by default " +
+			"(profile output_cap, aoc run -output-cap: 1 to 256 MiB): a [at_ns, \"cut\", \"\"] line marks where recording stopped. " +
 			"Benchmark runs are never recorded.",
 		Example: OutputHeader{},
 	})

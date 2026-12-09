@@ -12,21 +12,21 @@ import (
 )
 
 // The run-output cap is a setting like any other: aoc setup -output-cap,
-// 1 to 64 MiB, the default left out of the profile.
+// 1 to 256 MiB, the default (16) left out of the profile.
 func TestSetupOutputCap(t *testing.T) {
 	h := newHarness(t, calendar.Unlock(2026, 1).Add(-time.Hour))
-	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-output-cap", "16"); code != 0 {
+	if _, e, code := h.run("setup", "-yes", "-contact", "me@example.invalid", "-lang", "go", "-output-cap", "64"); code != 0 {
 		t.Fatal(e)
 	}
-	if h.profile().OutputCap != 16 {
+	if h.profile().OutputCap != 64 {
 		t.Fatalf("output_cap %d", h.profile().OutputCap)
 	}
-	for _, bad := range []string{"0", "65", "lots"} {
-		if _, e, code := h.run("setup", "-yes", "-output-cap", bad); code == 0 || !strings.Contains(e, "-output-cap: ") || h.profile().OutputCap != 16 {
+	for _, bad := range []string{"0", "257", "lots"} {
+		if _, e, code := h.run("setup", "-yes", "-output-cap", bad); code == 0 || !strings.Contains(e, "-output-cap: ") || h.profile().OutputCap != 64 {
 			t.Fatalf("%s: %d %s", bad, code, e)
 		}
 	}
-	if _, e, code := h.run("setup", "-yes", "-output-cap", "4"); code != 0 || h.profile().OutputCap != 0 {
+	if _, e, code := h.run("setup", "-yes", "-output-cap", "16"); code != 0 || h.profile().OutputCap != 0 {
 		t.Fatalf("the default: %d %s (%d)", code, e, h.profile().OutputCap)
 	}
 	for _, f := range Fields() {
@@ -92,13 +92,13 @@ func TestRunOutputCap(t *testing.T) {
 		t.Fatalf("-output-cap 1: %d %v", n, cut)
 	}
 	if n, cut := kept(); n <= 3000000 || cut {
-		t.Fatalf("default 4 MiB: %d %v", n, cut)
+		t.Fatalf("default 16 MiB: %d %v", n, cut)
 	}
 	os.WriteFile(filepath.Join(h.env["AOC_CONFIG_DIR"], "profile.toml"), []byte("schema = 1\nyear = 2026\noutput_cap = 2\n"), 0o600)
 	if n, cut := kept(); n != 2<<20 || !cut {
 		t.Fatalf("profile 2 MiB: %d %v", n, cut)
 	}
-	for _, bad := range []string{"0", "65"} {
+	for _, bad := range []string{"0", "257"} {
 		if _, e, code := h.run("run", "1", "-p", "1", "-q", "-repo", repo, "-output-cap", bad); code != 2 || !strings.Contains(e, "-output-cap") {
 			t.Fatalf("-output-cap %s: %d %s", bad, code, e)
 		}
