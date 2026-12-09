@@ -20,7 +20,7 @@ const (
 
 // Colours by frame kind (the validated default categorical order: blue,
 // orange, aqua), labels in white; the root is neutral.
-var flameFill = map[string]string{KindOwn: "#257de0", KindRuntime: "#f47230", KindOther: "#00a888", "root": "#666666"}
+var flameFill = map[string]string{KindOwn: "#257de0", KindRuntime: "#f47230", KindOther: "#00a888", KindHarness: "#666666", "root": "#666666"}
 
 type node struct {
 	name     string
@@ -84,7 +84,7 @@ func Flame(tr *Traces, code Code, title string, format func(int64) string) []byt
 	fmt.Fprintf(&b, `<text x="%.0f" y="20" font-size="14" fill="#191919">%s</text>`+"\n", flamePad, html.EscapeString(title))
 	// Legend: identity is never colour alone (the tooltip names the kind too).
 	x := flamePad
-	for _, k := range []struct{ kind, label string }{{KindOwn, "your code"}, {KindOther, "standard library and other modules"}, {KindRuntime, "Go runtime"}} {
+	for _, k := range []struct{ kind, label string }{{KindOwn, "your code"}, {KindOther, "standard library and other modules"}, {KindRuntime, "Go runtime"}, {KindHarness, "aoc harness"}} {
 		fmt.Fprintf(&b, `<rect x="%.0f" y="30" width="10" height="10" rx="2" fill="%s"/><text x="%.0f" y="39" fill="#666666">%s</text>`+"\n", x, flameFill[k.kind], x+14, k.label)
 		x += 14 + float64(len(k.label))*flameChar + 18
 	}
@@ -108,10 +108,13 @@ func Flame(tr *Traces, code Code, title string, format func(int64) string) []byt
 		label := n.name
 		if level > 0 {
 			label = code.Display(n.name)
+			if kind == KindHarness && n.name != "main.main" {
+				label = "aoc harness"
+			}
 		}
 		tip := fmt.Sprintf("%s\n%s (%s)", n.name, format(n.value), pct(float64(n.value)/float64(root.value)))
 		if level > 0 {
-			tip += "\n" + map[string]string{KindOwn: "your code", KindRuntime: "Go runtime", KindOther: "standard library or another module"}[kind]
+			tip += "\n" + map[string]string{KindOwn: "your code", KindRuntime: "Go runtime", KindOther: "standard library or another module", KindHarness: "aoc harness (the loop around solve)"}[kind]
 		}
 		fmt.Fprintf(&b, `<g><title>%s</title><rect x="%.2f" y="%.1f" width="%.2f" height="%.1f" rx="2" fill="%s"/>`,
 			html.EscapeString(tip), x, y, max(w-flameGap, 0.5), flameRow-flameGap, flameFill[kind])

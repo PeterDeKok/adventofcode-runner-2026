@@ -132,6 +132,8 @@ func (c Code) Display(fn string) string {
 // Kind is a frame's category in the flame graphs.
 func (c Code) Kind(fn string) string {
 	switch {
+	case fn == "main.main" || strings.Contains(fn, HarnessPrefix):
+		return KindHarness
 	case c.Own(fn):
 		return KindOwn
 	case strings.HasPrefix(fn, "runtime.") || strings.HasPrefix(fn, "internal/runtime/") || strings.HasPrefix(fn, "runtime/internal/"):
@@ -145,6 +147,7 @@ const (
 	KindOwn     = "own"     // the solution's module
 	KindRuntime = "runtime" // the Go runtime
 	KindOther   = "other"   // the standard library and other modules
+	KindHarness = "harness" // aoc's harness: the loop around solve
 )
 
 // parentFunc is the function a closure belongs to: main.solve.func1.2 is

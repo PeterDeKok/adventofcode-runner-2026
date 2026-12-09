@@ -47,6 +47,10 @@ type Runner struct {
 	// OutputMax is how much of what a run prints its recording keeps, in
 	// bytes (0: runs.OutputMax; profile output_cap, aoc run -output-cap).
 	OutputMax int
+	// Profilers lists the profilers an executor declares (executors.toml
+	// profilers, as resolved: built-in, release or local); nil: the
+	// built-in recipes. aoc profile refuses executors without pprof.
+	Profilers func(executor string) []string
 }
 
 // Request is one `aoc run`.
@@ -221,6 +225,8 @@ type batch struct {
 	built  map[string]*executor.Result
 	// harness prepares timing-harness builds (aoc.toml timing = "harness").
 	harness harness.Session
+	// prof makes the batch's runs profile runs (aoc profile).
+	prof *profileJob
 }
 
 func (b *batch) timeout() time.Duration {
@@ -258,7 +264,14 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	if g, ok := b.r.Exec.(executor.GuestPaths); ok {
 		inputArg = g.GuestInput()
 	}
-	plan, err := b.c.Resolve(b.req.Day, b.req.Part, b.req.Solution, inputArg, rec.Variant)
+	// mode is what build and run get (AOC_MODE, {tags}): a profile run is
+	// the speed build, recorded as its own variant.
+	mode := rec.Variant
+	if b.prof != nil {
+		mode, rec.Variant = contract.ModeSpeed, runs.VariantProfile
+		b.prof.stamp(&rec)
+	}
+	plan, err := b.c.Resolve(b.req.Day, b.req.Part, b.req.Solution, inputArg, mode)
 	rec.Executor = plan.Executor
 	if err != nil {
 		rec.Verdict, rec.Reason = runs.Failed, err.Error()
@@ -268,11 +281,20 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	if w, ok := b.r.Exec.(executor.Workspace); ok {
 		where.Guest = w.WorkDir()
 	}
-	hp := b.harness.Apply(b.c, plan, b.req.Day, b.req.Part, b.req.Solution, rec.Variant, inputArg, where)
-	timingNote := hp.Note
-	if plan.Timing == contract.TimingHarness && contract.RunMode(rec.Variant) != contract.ModeSpeed {
-		// Expected, not a failure: the views mark it quietly (DebugTimingNote).
-		timingNote = contract.RunMode(rec.Variant) + runs.DebugTimingNote
+	var hp harness.Applied
+	timingNote := ""
+	if b.prof != nil {
+		if hp, err = b.harness.ApplyProfile(b.c, plan, b.req.Day, b.req.Part, b.req.Solution, inputArg, where, b.prof.opts); err != nil {
+			rec.Verdict, rec.Reason = runs.Failed, err.Error()
+			return rec
+		}
+	} else {
+		hp = b.harness.Apply(b.c, plan, b.req.Day, b.req.Part, b.req.Solution, rec.Variant, inputArg, where)
+		timingNote = hp.Note
+		if plan.Timing == contract.TimingHarness && contract.RunMode(rec.Variant) != contract.ModeSpeed {
+			// Expected, not a failure: the views mark it quietly (DebugTimingNote).
+			timingNote = contract.RunMode(rec.Variant) + runs.DebugTimingNote
+		}
 	}
 	plan = hp.Plan
 	if !b.r.Exec.Supports(plan.Executor) {
@@ -291,7 +313,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 				buildOut = func(_ executor.Stream, at time.Duration, p []byte) { out(0, at, p) }
 			}
 			r := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Build, Timeout: b.timeout(),
-				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut, Mode: rec.Variant, Aux: hp.Aux})
+				Phase: "build", BuildKey: plan.BuildKey, Output: buildOut, Mode: mode, Aux: hp.Aux})
 			res = &r
 			b.built[plan.BuildKey] = res
 		}
@@ -305,7 +327,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		}
 	}
 	token := ""
-	if hp.Active {
+	if hp.Active && b.prof == nil {
 		token = report.NewToken()
 	}
 	files := ""
@@ -313,7 +335,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		files = runs.FilesDir(b.r.DataDir, rec.Year, rec.Day, rec.ID)
 	}
 	res := b.r.Exec.Run(ctx, executor.Spec{Executor: plan.Executor, Dir: b.c.Dir, Command: plan.Run, Timeout: b.timeout(),
-		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: rec.Variant, Report: token,
+		Phase: "run", BuildKey: plan.BuildKey, Input: e.InputPath(), Output: out, Files: files, Mode: mode, Report: token,
 		InputKind: rec.InputKind, Params: rec.Params})
 	rec.Files, rec.FilesCut, more = res.Files, res.Dropped.Files > 0, res.OutputCut
 	if d := res.Dropped; d.Files > 0 {
@@ -345,7 +367,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		m.SolveNS = runs.I64(int64(res.Solve))
 		rec.Timing = runs.TimingHarness
 		rec.MeasurementVersion = runs.Measurement(rec.Timing)
-	case hp.Active || timingNote != "":
+	case b.prof == nil && (hp.Active || timingNote != ""):
 		rec.Timing = runs.TimingProcess
 		switch {
 		case timingNote != "":
@@ -373,6 +395,9 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		return rec
 	}
 	rec.Verdict, rec.Expected, rec.ExpectedProvenance = runs.Judge(rec.Answer, e.Answers, b.req.Part)
+	if b.prof != nil {
+		b.prof.finish(b, &rec, files)
+	}
 	return rec
 }
 
