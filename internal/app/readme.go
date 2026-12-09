@@ -133,11 +133,11 @@ func (a *App) ReadmeTable(year int) string {
 	fmt.Fprintf(&b, "| **Total** | **%d**/%d | %s | %s |\n\n", stars, 2*days, tot(1), tot(2))
 	switch {
 	case solves > 0 && !mixed:
-		b.WriteString("Times: the solve call alone, timed inside the process by aoc's timing harness (no process start-up); median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM")
+		b.WriteString("Times: the solve call alone, timed inside the process by aoc's timing harness (no process start-up); median of 10 measured runs of the main solution on my input (`aoc bench`), each in its own fresh VM after 2 warmup calls there")
 	case mixed:
-		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM: the solve call alone (aoc's timing harness), † the whole process, start to exit")
+		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in its own fresh VM after 2 warmup calls there: the solve call alone (aoc's timing harness), † the whole process, start to exit")
 	default:
-		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in a fresh VM")
+		b.WriteString("Times: median of 10 measured runs of the main solution on my input (`aoc bench`), each in its own fresh VM after 2 warmup calls there")
 	}
 	if approx {
 		b.WriteString("; ≈ measured on a machine that failed the benchmark gate (not comparable)")
