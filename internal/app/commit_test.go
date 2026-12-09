@@ -227,6 +227,48 @@ func TestCommitRuntimeSolveTime(t *testing.T) {
 	}
 }
 
+// The Runtime follows the rule every view does (besttime.Part): a
+// nondeterministic benchmark of the code never counts, an older one of the
+// same code takes its place, else the fastest run; a non-canonical one
+// counts with its gate.
+func TestCommitRuntimeWhichBenchmarks(t *testing.T) {
+	path := func(c *commitEnv) string { return filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl") }
+	bn := func(c *commitEnv, wall int64, gate string, answers ...string) {
+		store.AppendJSON(path(c), bench.LocalResult{Schema: bench.LocalSchema, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
+			Code: c.hash, Verdict: runs.Correct, Bench: gate, WallNS: []int64{wall, wall, wall}, Answers: answers})
+	}
+	for _, tc := range []struct {
+		name               string
+		setup              func(c *commitEnv)
+		runtime, method    string
+		gate, samples, run string
+	}{
+		{"nondeterministic only: the fastest run", func(c *commitEnv) {
+			bn(c, 900_000, "canonical", testAnswer, "1", testAnswer)
+		}, "1.5ms", commit.MethodFastest, "", "", "vm-dev"},
+		{"nondeterministic newest: the older benchmark of the code", func(c *commitEnv) {
+			bn(c, 2_000_000, "canonical", testAnswer, testAnswer)
+			bn(c, 900_000, "canonical", testAnswer, "1", testAnswer)
+		}, "2ms", commit.MethodBenchmark, commit.GateCanonical, "3", ""},
+		{"non-canonical counts, with its gate", func(c *commitEnv) {
+			bn(c, 2_500_000, "non-canonical: turbo on", testAnswer, testAnswer)
+		}, "2.5ms", commit.MethodBenchmark, commit.GateNon, "3", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCommitEnv(t)
+			c.run(1_500_000, "speed", c.hash, testAnswer)
+			tc.setup(c)
+			s := c.plan(t, commit.Request{Day: 3}).Commits[0]
+			for k, want := range map[string]string{"Runtime": tc.runtime, "Runtime-Method": tc.method, "Runtime-Gate": tc.gate,
+				"Runtime-Samples": tc.samples, "Runtime-Executor": tc.run} {
+				if got := trailer(s, k); got != want {
+					t.Errorf("%s = %q, want %q", k, got, want)
+				}
+			}
+		})
+	}
+}
+
 func warningCodes(p commit.Plan) string {
 	var s []string
 	for _, w := range p.Warnings {

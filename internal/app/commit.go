@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/besttime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
@@ -18,7 +19,6 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
-	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
@@ -233,67 +233,28 @@ func (a *App) accepted(subs []submissions.Record, year, day, part int) string {
 	return ""
 }
 
-// runtimeOf is a part's runtime of exactly the code hash: the newest
-// benchmark of it on your input (not wrong, failed or timed out), else its
-// fastest correct speed run on your input. nil: neither exists. Solve
-// times (the timing harness) are taken where there are any: a run with
-// one beats every run without.
+// runtimeOf is a part's runtime of exactly the code hash, by the rule
+// every view follows (besttime.Part): its newest deterministic benchmark
+// on your input (non-canonical ones count, with their gate), else its
+// fastest correct speed run on your input. nil: neither exists.
 func runtimeOf(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, year, day, part int, solution, hash string) *commit.Runtime {
-	if hash == "" {
+	b := besttime.Part(recs, benches, st, year, day, part, solution, hash)
+	if b == nil {
 		return nil
 	}
-	for i := len(benches) - 1; i >= 0; i-- {
-		b := benches[i]
-		if b.Part != part || b.Solution != solution || !b.Personal || b.Code != hash || len(b.WallNS) == 0 ||
-			(b.Verdict != runs.Correct && b.Verdict != runs.Unverified) {
-			continue
-		}
-		ns, timing := b.Headline()
-		rt := &commit.Runtime{NS: team.Median(ns), Method: commit.MethodBenchmark, Samples: len(ns), Gate: commit.GateNon, PeakRSS: b.PeakRSS}
-		if timing == runs.TimingHarness {
-			rt.Timing = commit.TimingHarness
-		}
-		if b.Bench == commit.GateCanonical {
+	rt := &commit.Runtime{NS: b.NS, PeakRSS: b.PeakRSS}
+	if b.Timing == runs.TimingHarness {
+		rt.Timing = commit.TimingHarness
+	}
+	if b.Source == besttime.Bench {
+		rt.Method, rt.Samples, rt.Gate = commit.MethodBenchmark, b.Samples, commit.GateNon
+		if b.Canonical {
 			rt.Gate = commit.GateCanonical
 		}
 		return rt
 	}
-	var best *commit.Runtime
-	answers := map[string]inputs.Answers{}
-	for i, r := range recs {
-		if !r.Personal || r.Part != part || r.Solution != solution || r.Code != hash || r.Metrics.WallNS == nil ||
-			contract.RunMode(r.Variant) != contract.ModeSpeed {
-			continue
-		}
-		ans, ok := answers[r.Input]
-		if !ok {
-			if e, err := st.Find(year, day, r.Input); err == nil {
-				ans = e.Answers
-			}
-			answers[r.Input] = ans
-		}
-		if runs.Rejudge(r, ans).Verdict != runs.Correct {
-			continue
-		}
-		ns, timing, _ := r.Metrics.Headline()
-		bestTiming := ""
-		if best != nil {
-			bestTiming = runs.TimingProcess
-			if best.Timing == commit.TimingHarness {
-				bestTiming = runs.TimingHarness
-			}
-		}
-		if best == nil || runs.Faster(ns, timing, best.NS, bestTiming) {
-			best = &commit.Runtime{NS: ns, Method: commit.MethodFastest, Executor: r.Mode, Run: i + 1}
-			if timing == runs.TimingHarness {
-				best.Timing = commit.TimingHarness
-			}
-			if r.Metrics.PeakRSS != nil {
-				best.PeakRSS = *r.Metrics.PeakRSS
-			}
-		}
-	}
-	return best
+	rt.Method, rt.Executor, rt.Run = commit.MethodFastest, b.Executor, b.Run
+	return rt
 }
 
 // codeRun is why the current code is not known to give the accepted answer
