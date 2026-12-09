@@ -35,7 +35,7 @@ func TestReadmeTableSolveTimes(t *testing.T) {
 	path := filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl")
 	at := calendar.Unlock(2026, 3).Add(time.Hour)
 	store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
-		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", WallNS: []int64{1_300_000, 1_320_000, 1_400_000},
+		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", Code: c.hash, WallNS: []int64{1_300_000, 1_320_000, 1_400_000},
 		SolveNS: []int64{1_700, 1_600, 1_650}, Timing: runs.TimingHarness, Measurement: runs.MeasurementHarness})
 	table := c.a.ReadmeTable(2026)
 	if !strings.Contains(table, "| [3](https://adventofcode.com/2026/day/3) | ★☆ | 1.6 µs | – |") ||
@@ -47,43 +47,66 @@ func TestReadmeTableSolveTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 2, Input: c.input.ID, Personal: true,
-		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", WallNS: []int64{2_000_000, 2_100_000, 2_200_000}, Measurement: runs.MeasurementVersion})
+		Verdict: runs.Correct, Bench: "canonical", Commit: "aaaa", Code: c.hash, WallNS: []int64{2_000_000, 2_100_000, 2_200_000}, Measurement: runs.MeasurementVersion})
 	table = c.a.ReadmeTable(2026)
 	if !strings.Contains(table, "| ★★ | 1.6 µs | 2.1 ms † |") || !strings.Contains(table, "† the whole process") {
 		t.Fatalf("mixed:\n%s", table)
 	}
 }
 
-// The stats table shows the benchmark of the day's code as it is now, even
-// when an old checkout was benchmarked after it; with no benchmark of the
-// current code, the newest one.
+// The stats table shows a part's time by the rule every view follows
+// (besttime.Part): the benchmark of the day's code as it is now, even when
+// an old checkout was benchmarked after it; never other code's; with none,
+// the current code's fastest correct dev run, marked ‡.
 func TestReadmeTableCurrentCode(t *testing.T) {
 	c := newCommitEnv(t)
-	if c.hash == "" || c.a.DayCodeHash(2026, 3) != c.hash {
-		t.Fatalf("day hash %q, DayCodeHash %q", c.hash, c.a.DayCodeHash(2026, 3))
+	if c.hash == "" || c.a.DayCodeHash(2026, 3) != c.hash || c.a.RunCodeHasher(2026)(3) != c.hash {
+		t.Fatalf("day hash %q, DayCodeHash %q, RunCodeHasher %q", c.hash, c.a.DayCodeHash(2026, 3), c.a.RunCodeHasher(2026)(3))
 	}
 	path := filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl")
 	at := calendar.Unlock(2026, 3).Add(time.Hour)
-	add := func(at time.Time, commit, code string, wall int64) {
+	add := func(at time.Time, commit, code string, wall int64, gate string, answers ...string) {
 		store.AppendJSON(path, bench.LocalResult{Schema: bench.LocalSchema, At: at, Year: 2026, Day: 3, Part: 1, Input: c.input.ID, Personal: true,
-			Verdict: runs.Correct, Bench: "canonical", Commit: commit, Code: code, WallNS: []int64{wall, wall, wall}, Measurement: runs.MeasurementVersion})
+			Verdict: runs.Correct, Bench: gate, Commit: commit, Code: code, WallNS: []int64{wall, wall, wall}, Measurement: runs.MeasurementVersion,
+			Answers: answers})
 	}
-	row := func(want string) {
+	row := func(want string) string {
 		t.Helper()
-		if table := c.a.ReadmeTable(2026); !strings.Contains(table, "| ★☆ | "+want+" | – |") {
+		table := c.a.ReadmeTable(2026)
+		if !strings.Contains(table, "| ★☆ | "+want+" | – |") {
 			t.Fatalf("want %s:\n%s", want, table)
 		}
+		return table
 	}
 
-	// Fallback: only another code's benchmark (and one without a code hash).
-	add(at, "aaaa", "", 5_000_000)
-	row("5.0 ms")
-	add(at.Add(time.Minute), "bbbb", "other-code", 4_000_000)
-	row("4.0 ms")
+	// Only other code's benchmarks (and one without a code hash): nothing.
+	add(at, "aaaa", "", 5_000_000, "canonical")
+	add(at.Add(time.Minute), "bbbb", "other-code", 4_000_000, "canonical")
+	if table := row("–"); strings.Contains(table, "‡") {
+		t.Fatalf("no dev run, no ‡:\n%s", table)
+	}
+
+	// A dev run of the code now (one of other code is faster), marked.
+	c.run(800_000, "speed", "other-code", testAnswer)
+	c.run(4_500_000, "speed", c.hash, testAnswer)
+	if table := row("4.5 ms ‡"); !strings.Contains(table, "‡ no benchmark of this code yet: its fastest correct dev run") {
+		t.Fatalf("dev run note:\n%s", table)
+	}
 
 	// The current code, then an old checkout benchmarked later.
-	add(at.Add(2*time.Minute), "cccc", c.hash, 3_000_000)
+	add(at.Add(2*time.Minute), "cccc", c.hash, 3_000_000, "canonical")
+	if table := row("3.0 ms"); strings.Contains(table, "‡") {
+		t.Fatalf("benchmarked, no ‡:\n%s", table)
+	}
+	add(at.Add(3*time.Minute), "dddd", "old-code", 2_000_000, "canonical")
 	row("3.0 ms")
-	add(at.Add(3*time.Minute), "dddd", "old-code", 2_000_000)
+
+	// A nondeterministic benchmark of the code is skipped; a non-canonical
+	// one counts, marked ≈.
+	add(at.Add(4*time.Minute), "eeee", c.hash, 1_000_000, "canonical", testAnswer, "1")
 	row("3.0 ms")
+	add(at.Add(5*time.Minute), "ffff", c.hash, 2_500_000, "non-canonical: turbo on", testAnswer, testAnswer)
+	if table := row("2.5 ms ≈"); !strings.Contains(table, "≈ measured on a machine that failed the benchmark gate") {
+		t.Fatalf("≈ note:\n%s", table)
+	}
 }

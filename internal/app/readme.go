@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/besttime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
@@ -17,7 +18,8 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
-// The README stats table: stars and benchmark medians per day, kept between
+// The README stats table: stars and part times per day (besttime.Part:
+// benchmark medians of the code now, else its fastest dev run), kept between
 // two markers in a year's README.md (commit.StatsStart, commit.StatsEnd).
 // Only that section is rewritten; when nothing else in the README changed,
 // it rides along in the next solution, fix, perf or measure commit
@@ -46,13 +48,14 @@ func (a *App) ReadmeTable(year int) string {
 	stars, days := 0, a.Calendar.DaysIn(year)
 	var totals [3]int64
 	var timed [3]int
-	approx := false
+	approx, dev := false, false
 	// The cells' timings: solve times (the timing harness) and process
 	// times; a table with both marks the process ones.
 	type cell struct {
 		text  string
 		solve bool
 	}
+	hashOf := a.RunCodeHasher(year)
 	var rows []struct {
 		day, stars int
 		cells      [3]*cell
@@ -71,33 +74,23 @@ func (a *App) ReadmeTable(year int) string {
 		}
 		stars += n
 		var cells [3]*cell
-		var local []bench.Version
-		if rs, err := bench.ReadLocal(a.DataDir(), year, d); err == nil {
-			local = bench.History(rs, 50)
-		}
-		// A part shows the newest benchmark of the day's code as it is now,
-		// so benchmarking an old checkout does not replace it; with none
-		// (or only results from before code hashes), the newest benchmark.
-		hash := a.DayCodeHash(year, d)
+		local, _ := bench.ReadLocal(a.DataDir(), year, d)
+		recs, _, _ := a.Runs.Read(year, d)
+		hash := hashOf(d)
 		for p := 1; p <= 2; p++ {
-			var v *bench.Version
-			for i, w := range local { // newest version first
-				if w.Solution != contract.Main || w.Part != p || !w.Personal || w.Verdict != runs.Correct || w.MedianNS <= 0 {
-					continue
-				}
-				if v == nil {
-					v = &local[i]
-				}
-				if hash != "" && w.CodeHash == hash {
-					v = &local[i]
-					break
-				}
-			}
+			// The rule every view follows: the benchmark of the day's code
+			// as it is now, so benchmarking an old checkout does not
+			// replace it; else that code's fastest correct dev run (‡).
+			v := besttime.Part(recs, local, a.Inputs, year, d, p, contract.Main, hash)
 			if v == nil {
 				continue
 			}
-			c := &cell{text: readmeDur(v.MedianNS), solve: v.Timing == runs.TimingHarness}
-			if !v.Canonical {
+			c := &cell{text: readmeDur(v.NS), solve: v.Timing == runs.TimingHarness}
+			switch {
+			case v.Source == besttime.Run:
+				c.text += " ‡"
+				dev = true
+			case !v.Canonical:
 				c.text += " ≈"
 				approx = true
 			}
@@ -107,7 +100,7 @@ func (a *App) ReadmeTable(year int) string {
 				processes++
 			}
 			cells[p] = c
-			totals[p] += v.MedianNS
+			totals[p] += v.NS
 			timed[p]++
 		}
 		rows = append(rows, struct {
@@ -148,6 +141,9 @@ func (a *App) ReadmeTable(year int) string {
 	}
 	if approx {
 		b.WriteString("; ≈ measured on a machine that failed the benchmark gate (not comparable)")
+	}
+	if dev {
+		b.WriteString("; ‡ no benchmark of this code yet: its fastest correct dev run (a single run, not the benchmark protocol; not comparable)")
 	}
 	b.WriteString(".\n" + ReadmeEnd)
 	return b.String()
