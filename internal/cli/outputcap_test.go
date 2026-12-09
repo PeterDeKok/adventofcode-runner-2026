@@ -140,6 +140,18 @@ func TestRunsPrune(t *testing.T) {
 	if out, e, code := h.run("runs", "prune", "-keep", "0"); code != 0 || !strings.HasPrefix(out, "trimmed 0 recordings (") || !strings.Contains(out, "1 latest run of a part, left whole") {
 		t.Fatalf("latest run: %d %q %s", code, out, e)
 	}
+	// So does the latest correct run before it.
+	r = runs.NewRecorder(root, 2026, 2, "solved", runs.OutputCapMaxMiB<<20)
+	r.Write(runs.StreamOut, 0, []byte(strings.Repeat("z", 3*runs.PruneEdge)))
+	r.Close()
+	solved := old.Add(-time.Hour)
+	os.Chtimes(runs.OutputPath(root, 2026, 2, "solved"), solved, solved)
+	if err := (runs.Log{Root: root}).Append(runs.Record{ID: "solved", At: solved, Year: 2026, Day: 2, Part: 1, Verdict: runs.Correct, Output: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out, e, code := h.run("runs", "prune", "-keep", "0"); code != 0 || !strings.HasPrefix(out, "trimmed 0 recordings (") || !strings.Contains(out, "1 latest run of a part, 1 latest correct run, left whole") {
+		t.Fatalf("latest correct run: %d %q %s", code, out, e)
+	}
 	if _, e, code := h.run("runs", "prune", "-keep", "-1"); code != 2 {
 		t.Fatalf("-keep -1: %d %s", code, e)
 	}

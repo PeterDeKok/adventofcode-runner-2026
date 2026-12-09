@@ -15,8 +15,8 @@ import (
 )
 
 // Pruning old recordings: per year, the newest PruneKeep recordings (by
-// when they were written) stay whole, and so does the recording of each
-// part's latest run; every other one keeps its first and last PruneEdge
+// when they were written) stay whole, and so do the recordings of each
+// part's latest run and latest correct run; every other one keeps its first and last PruneEdge
 // bytes of output with a trim line between them. The daemon does it in the
 // background (hourly), aoc runs prune by hand.
 const (
@@ -36,15 +36,18 @@ type PruneResult struct {
 	Saved   int64 // bytes of file freed
 	Busy    int   // left alone: being viewed or still recording
 	Latest  int   // left whole past the newest keep: its part's latest run
+	Correct int   // left whole past the newest keep: its part's latest correct run (when that is not the latest run)
 }
 
 // PruneOutputs trims the year's recordings past the newest keep (per
-// year), except the recording of each (day, part)'s latest run: the run
-// log's newest record of that part, whatever its verdict, input, solution
-// or variant (profile and cancelled runs count). A recording no record
-// names (build-only, orphaned) follows the plain newest-keep rule; one in
-// a day whose run log can't be read is left alone. busy, when set, reports recordings in use (a dashboard viewing
-// one): never trimmed, so a reader's offsets stay valid. The mtime of a
+// year), except two per (day, part): the recording of its latest run (the
+// run log's newest record of that part, whatever its verdict, input,
+// solution or variant: profile and cancelled runs count) and of its latest
+// correct run (the newest record with verdict Correct). A recording no
+// record names (build-only, orphaned) follows the plain newest-keep rule;
+// one in a day whose run log can't be read is left alone. busy, when set,
+// reports recordings in use (a dashboard viewing one): never trimmed, so a
+// reader's offsets stay valid. The mtime of a
 // trimmed file is kept, so trimming never makes a recording "newer".
 func PruneOutputs(root string, year, keep int, busy func(path string) bool, now time.Time) (PruneResult, error) {
 	var res PruneResult
@@ -71,7 +74,7 @@ func PruneOutputs(root string, year, keep int, busy func(path string) bool, now 
 		}
 		return all[i].path > all[j].path
 	})
-	latest, readable, err := latestRecordings(root, year)
+	kept, readable, err := keptRecordings(root, year)
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
@@ -83,8 +86,12 @@ func PruneOutputs(root string, year, keep int, busy func(path string) bool, now 
 		if !readable[filepath.Base(filepath.Dir(r.path))] {
 			continue // which run of that day is latest is unknown
 		}
-		if latest[r.path] {
+		switch kept[r.path] {
+		case keptLatest:
 			res.Latest++
+			continue
+		case keptCorrect:
+			res.Correct++
 			continue
 		}
 		if now.Sub(r.mod) < pruneQuiet || (busy != nil && busy(r.path)) {
@@ -125,6 +132,7 @@ func PruneYears(root string, keep int, busy func(path string) bool, now time.Tim
 		total.Saved += r.Saved
 		total.Busy += r.Busy
 		total.Latest += r.Latest
+		total.Correct += r.Correct
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -132,12 +140,19 @@ func PruneYears(root string, keep int, busy func(path string) bool, now time.Tim
 	return total, errors.Join(errs...)
 }
 
-// latestRecordings is the recording path of each (day, part)'s latest run
-// in the year's run logs (the newest At; on a tie the later record), and
-// the day directories (dDD) whose run log could be read (a missing log is
-// read: no records, so every recording there is orphaned).
-func latestRecordings(root string, year int) (latest, readable map[string]bool, err error) {
-	latest, readable = map[string]bool{}, map[string]bool{}
+// Why keptRecordings keeps a recording whole.
+const (
+	keptLatest  = 1 // its part's latest run
+	keptCorrect = 2 // its part's latest correct run, not also the latest
+)
+
+// keptRecordings maps the recording path of each (day, part)'s latest run
+// and latest correct run in the year's run logs (the newest At; on a tie
+// the later record) to why it is kept, and lists the day directories (dDD)
+// whose run log could be read (a missing log is read: no records, so every
+// recording there is orphaned).
+func keptRecordings(root string, year int) (kept map[string]int, readable map[string]bool, err error) {
+	kept, readable = map[string]int{}, map[string]bool{}
 	var errs []error
 	for day := 1; day <= 25; day++ {
 		recs, _, err := Log{Root: root}.Read(year, day)
@@ -146,19 +161,30 @@ func latestRecordings(root string, year int) (latest, readable map[string]bool, 
 			continue
 		}
 		readable[fmt.Sprintf("d%02d", day)] = true
-		newest := map[int]Record{}
-		for _, r := range recs { // oldest first, so a later record wins a tie
-			if n, ok := newest[r.Part]; !ok || !r.At.Before(n.At) {
-				newest[r.Part] = r
+		latest, correct := map[int]Record{}, map[int]Record{}
+		newer := func(m map[int]Record, r Record) { // oldest first, so a later record wins a tie
+			if n, ok := m[r.Part]; !ok || !r.At.Before(n.At) {
+				m[r.Part] = r
 			}
 		}
-		for _, r := range newest {
+		for _, r := range recs {
+			newer(latest, r)
+			if r.Verdict == Correct {
+				newer(correct, r)
+			}
+		}
+		for _, r := range correct {
 			if r.ID != "" {
-				latest[OutputPath(root, year, day, r.ID)] = true
+				kept[OutputPath(root, year, day, r.ID)] = keptCorrect
+			}
+		}
+		for _, r := range latest { // the latest wins when it is also correct
+			if r.ID != "" {
+				kept[OutputPath(root, year, day, r.ID)] = keptLatest
 			}
 		}
 	}
-	return latest, readable, errors.Join(errs...)
+	return kept, readable, errors.Join(errs...)
 }
 
 // outLine is one decoded recording line.

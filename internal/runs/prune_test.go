@@ -166,10 +166,10 @@ func TestPruneOutputs(t *testing.T) {
 	}
 }
 
-// The recording of each part's latest run stays whole however old and big
-// it is (any verdict, input or solution; profile and cancelled runs count);
-// the run before it, and recordings no run record names, follow the plain
-// newest-keep rule.
+// The recordings of each part's latest run (any verdict, input or solution;
+// profile and cancelled runs count) and of its latest correct run stay
+// whole however old and big; other runs, and recordings no run record
+// names, follow the plain newest-keep rule.
 func TestPruneKeepsLatestRunOfEachPart(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	big := strings.Repeat("y", 3*PruneEdge)
@@ -190,32 +190,45 @@ func TestPruneKeepsLatestRunOfEachPart(t *testing.T) {
 		orphans []string // recordings no record names (day 1), newest first
 		whole   []string // ids that stay whole
 		latest  int      // PruneResult.Latest
+		correct int      // PruneResult.Correct
 	}{
 		{"latest of several parts kept, the one before trimmed", 0, []run{
 			{"d1p1a", 1, 1, old(90), Wrong, "", "", true},
 			{"d1p1b", 1, 1, old(80), Correct, "", "", true},
-			{"d1p2a", 1, 2, old(70), Correct, "", "fast", true},
+			{"d1p2a", 1, 2, old(70), Failed, "", "fast", true},
 			{"d1p2b", 1, 2, old(60), Wrong, "", "", true},
 			{"d2p1a", 2, 1, old(50), Correct, "", "", true},
-		}, nil, []string{"d1p1b", "d1p2b", "d2p1a"}, 3},
+		}, nil, []string{"d1p1b", "d1p2b", "d2p1a"}, 3, 0},
 		{"profile and cancelled runs are the latest when they are", 0, []run{
 			{"p1", 3, 1, old(90), Correct, "", "", true},
 			{"p2", 3, 1, old(80), Correct, VariantProfile, "", true},
-			{"c1", 3, 2, old(70), Correct, "", "", true},
+			{"c1", 3, 2, old(70), Wrong, "", "", true},
 			{"c2", 3, 2, old(60), Cancelled, "", "", true},
-		}, nil, []string{"p2", "c2"}, 2},
+		}, nil, []string{"p2", "c2"}, 2, 0},
 		{"a latest run without a recording keeps nothing extra", 0, []run{
 			{"n1", 4, 1, old(90), Correct, "", "", true},
 			{"n2", 4, 1, old(80), Correct, "", "", false},
-		}, nil, nil, 0},
+		}, nil, nil, 0, 0},
 		{"orphans follow the plain rule", 1, []run{
 			{"o1", 1, 1, old(90), Correct, "", "", true},
-		}, []string{"orphan-new", "orphan-old"}, []string{"o1", "orphan-new"}, 1},
+		}, []string{"orphan-new", "orphan-old"}, []string{"o1", "orphan-new"}, 1, 0},
 		{"a latest run among the newest counts as newest", 1, []run{
 			{"k1", 5, 1, old(90), Wrong, "", "", true},
 			{"k2", 5, 1, old(2), Correct, "", "", true},
 			{"k3", 5, 2, old(80), Correct, "", "", true},
-		}, nil, []string{"k2", "k3"}, 1},
+		}, nil, []string{"k2", "k3"}, 1, 0},
+		{"newest wrong and an older correct run: both kept", 0, []run{
+			{"g1", 6, 1, old(90), Correct, "", "", true},
+			{"g2", 6, 1, old(80), Wrong, "", "", true},
+			{"g3", 6, 1, old(70), Cancelled, "", "", true},
+		}, nil, []string{"g1", "g3"}, 1, 1},
+		{"two old correct runs: only the newest correct kept", 0, []run{
+			{"t1", 7, 1, old(90), Correct, "", "", true},
+			{"t2", 7, 1, old(80), Correct, "", "", true},
+			{"t3", 7, 1, old(70), Wrong, "", "", true},
+			{"u1", 7, 2, old(60), Correct, "", "", true},
+			{"u2", 7, 2, old(50), Correct, "", "", true},
+		}, nil, []string{"t2", "t3", "u2"}, 2, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -247,8 +260,8 @@ func TestPruneKeepsLatestRunOfEachPart(t *testing.T) {
 					t.Errorf("%s whole %v, want %v", id, got, whole[id])
 				}
 			}
-			if res.Latest != c.latest || res.Trimmed != len(paths)-len(c.whole) {
-				t.Errorf("%+v, want Latest %d Trimmed %d", res, c.latest, len(paths)-len(c.whole))
+			if res.Latest != c.latest || res.Correct != c.correct || res.Trimmed != len(paths)-len(c.whole) {
+				t.Errorf("%+v, want Latest %d Correct %d Trimmed %d", res, c.latest, c.correct, len(paths)-len(c.whole))
 			}
 		})
 	}
