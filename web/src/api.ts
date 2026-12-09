@@ -77,12 +77,52 @@ export interface Run {
   trigger?: "watch"; // absent: a run someone asked for (aoc run, r, t)
   refused?: "known wrong" | "out of bounds"; // submitting this answer would be refused
   differs?: string; // runs or benchmarks of this code on this input gave different answers: "#4 7291 · #6 7290"
-  variant?: "speed" | "debug" | "draw"; // the run mode (absent: older runs, which count as speed)
+  variant?: "speed" | "debug" | "draw" | "profile"; // the run mode (absent: older runs, which count as speed); profile: aoc profile, never a runtime
+  profile?: ProfileInfo; // profile runs: the loop and its baseline (the rest is in profile.json)
   printed?: { out?: number; err?: number; build?: number; cut_at_ns?: number; cap?: number; more?: boolean }; // bytes printed, kept or not
   files_dropped?: { files: number; bytes?: number; why?: string[] }; // AOC_OUT files not kept
   output_note?: string; // "output cut at 4 MiB after 49 ms · 2.1 GiB printed" (absent: nothing cut)
   files_note?: string; // "3 files dropped (64 MiB limit)" (absent: none)
 }
+/** What a profile run's record says about it (internal/runs ProfileInfo). */
+export interface ProfileInfo {
+  calls: number; samples?: number; target?: number;
+  median_ns?: number; // the loop's median solve call, profiling on: not a benchmark
+  repeatable?: "consistent" | "unchecked" | string;
+  of?: "head"; // the HEAD snapshot profiled as the baseline
+  baseline?: string; baseline_kind?: "committed" | "previous"; report?: string;
+}
+/** profile.json, schema 1 (internal/profile Report). Shares are 0..1; ns are of the whole loop unless "per call". */
+export interface ProfileReport {
+  schema: number;
+  meta: {
+    harness: string; go?: string; calls: number; cpu_calls: number; alloc_calls: number; trace_calls: number;
+    median_ns: number; min_ns: number; loop_ns: number; target: number; stop: string; repeatable: string;
+    alloc_note?: string; trace_note?: string; trace_bytes?: number;
+  };
+  samples: number; total_ns: number; gc_share: number;
+  paths: ProfilePath[] | null; hot: ProfileFunc[] | null; funcs: ProfileFunc[] | null; patterns: ProfilePattern[] | null;
+  has_allocs: boolean; allocs_per_call: number; bytes_per_call: number;
+  baseline: { kind?: "committed" | "previous" | string; run?: string; label?: string; note?: string };
+  diff?: ProfileDiff | null;
+  notes?: string[] | null; files: string[] | null;
+}
+export interface ProfilePath { frames: string[]; ns: number; share: number }
+export interface ProfileFunc {
+  name: string; display: string; flat_ns: number; cum_ns: number; flat: number; cum: number; per_call_ns: number;
+  allocs?: number; bytes?: number; not_inlined?: boolean; inline_cost?: number; escapes?: number; bounds_checks?: number; file?: string;
+}
+export interface ProfilePattern { label: string; func?: string; share: number; via: string[] | null }
+export interface ProfileDelta { name: string; before_ns: number; after_ns: number }
+export interface ProfileDiff {
+  median_before_ns: number; median_after_ns: number;
+  allocs_before?: number; allocs_after?: number; bytes_before?: number; bytes_after?: number; has_allocs: boolean;
+  funcs: ProfileDelta[] | null; paths: ProfileDelta[] | null;
+}
+/** A run's AOC_OUT files (GET .../files): where to load them from, the folder on disk, and whether a host Go toolchain is there (pprof / trace web UIs). */
+export interface RunFiles { base: string; dir?: string; files: { name: string; size: number }[]; host_go?: boolean }
+/** A pprof / trace web UI for one of a profile run's files (POST .../tool). */
+export type ProfileTool = "pprof-cpu" | "pprof-allocs" | "trace";
 /** One watch run after a save (internal/watch Result). */
 export interface WatchResult {
   at: string; part: number; code?: string; samples: number; passed: number; blocked?: boolean;
@@ -390,8 +430,12 @@ export class Api {
     if (this.year) q.set("year", String(this.year));
     return this.call(`/api/commit/all?${q}`);
   }
-  runFiles(day: number, id: string): Promise<{ base: string; dir?: string; files: { name: string; size: number }[] }> {
+  runFiles(day: number, id: string): Promise<RunFiles> {
     return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/files${this.q()}`);
+  }
+  /** Starts (or reuses) go tool pprof / trace's web UI on the host for one of a profile run's files; its loopback URL. */
+  runTool(day: number, id: string, tool: ProfileTool): Promise<{ url: string; reused: boolean }> {
+    return this.call(`/api/day/${day}/runs/${encodeURIComponent(id)}/tool${this.q()}`, { method: "POST", body: JSON.stringify({ tool }) });
   }
   async runFile(day: number, id: string, name: string): Promise<string> {
     const sep = this.year ? "&" : "?";

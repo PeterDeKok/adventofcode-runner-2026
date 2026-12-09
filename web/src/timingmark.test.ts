@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { benchModeMark, benchTimingMark, bestText, boxTimingMark, runTimingMark } from "./timingmark";
+import { benchModeMark, benchTimingMark, bestText, boxTimingMark, runTimingMark, shownTime } from "./timingmark";
 
 describe("timing marks", () => {
   it("mark runs made while benchmark mode was on", () => {
@@ -17,6 +17,12 @@ describe("timing marks", () => {
     const m = runTimingMark({ timing: "process", timing_note: "debug mode: timed as a process (the timing harness times speed runs only)", variant: "debug" });
     expect(m).toEqual({ mark: "p", title: "debug run: timed as a process (the timing harness times speed runs only)", quiet: true });
     expect(runTimingMark({ timing: "process", variant: "draw" })?.quiet).toBe(true);
+  });
+  it("mark profile runs quietly, with the loop's median call as their time", () => {
+    const r = { variant: "profile" as const, timing: "process" as const, metrics: { wall_ns: 12e9 }, profile: { calls: 900, median_ns: 4_600_000 } };
+    expect(runTimingMark(r)).toEqual({ mark: "prof", title: expect.stringContaining("profiled, not a benchmark"), quiet: true });
+    expect(shownTime(r)).toEqual({ ns: 4_600_000, solve: false });
+    expect(shownTime({ metrics: { wall_ns: 5, solve_ns: 3 } })).toEqual({ ns: 3, solve: true });
   });
   it("leave harness and plain process runs alone", () => {
     expect(runTimingMark({ timing: "harness", variant: "speed" })).toBeNull();

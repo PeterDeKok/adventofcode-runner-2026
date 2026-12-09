@@ -5,8 +5,8 @@ import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
 import { RunOutput } from "./output";
 import { FileTab, useRunFiles } from "./files";
 import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
-import { bytes, clock, countdown, cpu, duration, pad2, printedLine, runtime, SOLVE_TITLE, unlockText } from "./format";
-import { benchModeMark, benchTimingMark, bestText, runTimingMark, type TimingMark } from "./timingmark";
+import { bytes, clock, countdown, cpu, duration, pad2, printedLine, SOLVE_TITLE, unlockText } from "./format";
+import { benchModeMark, benchTimingMark, bestText, runTimingMark, shownTime, type TimingMark } from "./timingmark";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
 import { benchLine, queueLines } from "./benchstatus";
@@ -15,7 +15,8 @@ import { benchRowStale } from "./solvestrip";
 import { StoryText, type StorySamples } from "./storyview";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
-import { asMode, modeTitle, runVariant, variantTag, type ModeChoice } from "./runmode";
+import { asMode, modeTitle, runVariant, variantTag, variantTitle, type ModeChoice } from "./runmode";
+import { profileFacts } from "./profilemodel";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
 
@@ -173,7 +174,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
   const { r } = props;
   return (
     <tr ref={props.rowRef} data-run={props.rowRef ? r.id : undefined} className={props.sel ? "selected" : undefined} onClick={props.onClick}>
-      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{r.printed?.cut_at_ns !== undefined && <span className="vmark cut" title={r.output_note}>cut</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={`run in ${variantTag(r)} mode: its time includes debug output${r.variant === "draw" ? " and drawing" : ""}`}>{variantTag(r)}</span>}</td>
+      <td>#{r.seq}{r.trigger === "watch" && <span className="wmark" title="watch run: re-run on save">w</span>}{r.printed?.cut_at_ns !== undefined && <span className="vmark cut" title={r.output_note}>cut</span>}{variantTag(r) && <span className={`vmark ${variantTag(r)}`} title={variantTitle(r)}>{variantTag(r)}</span>}</td>
       <td>{clock(r.at)}</td>
       {props.solutions && <td>{r.solution ?? "main"}</td>}
       <td title={r.label}>{r.label}</td>
@@ -191,11 +192,15 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
   );
 }
 
-/** A run's time: its solve time (marked ⏱) when aoc's timing harness measured one, else its process time. */
+/**
+ * A run's time: its solve time (marked ⏱) when aoc's timing harness
+ * measured one, else its process time; a profile run's loop median (prof).
+ */
 function RuntimeCell({ r }: { r: Run }) {
-  const t = runtime(r.metrics);
+  const t = shownTime(r);
   const fb = runTimingMark(r);
-  const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}` : fb?.title;
+  const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}`
+    : r.variant === "profile" ? `${fb?.title} · process (the whole profile run): ${duration(r.metrics.wall_ns)}` : fb?.title;
   return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}<Mark m={fb} /><Mark m={benchModeMark(r)} /></td>;
 }
 
@@ -235,7 +240,8 @@ function RunDetails(props: {
     r.reason && `reason: ${r.reason}`,
     r.expected && `expected: ${r.expected} (${r.expected_provenance})`,
     `executor: ${r.executor ?? "–"} · ${r.mode} · ${r.form ?? ""}${r.trigger === "watch" ? " · watch run (re-run on save)" : ""}`,
-    `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}`,
+    `mode: ${runVariant(r)}${r.variant ? "" : " (recorded before modes)"}${r.variant === "profile" ? " (aoc profile: profiled, not a benchmark; never a runtime or a best)" : ""}`,
+    r.profile && profileFacts(r.profile),
     `cpu: ${cpu(r.metrics.user_ns, r.metrics.sys_ns)} · peak mem: ${bytes(r.metrics.peak_rss)} · instr: ${r.metrics.instructions ?? "–"}`,
     r.output_note,
     r.printed && !r.output_note && `printed: ${printedLine(r.printed)}`,
@@ -465,7 +471,7 @@ function PartLine({ p }: { p: Part }) {
     );
   }
   if (p.latest) {
-    const t = runtime(p.latest.metrics);
+    const t = shownTime(p.latest);
     return <div><span>part {p.part}</span><span className={verdictClass(p.latest.verdict)}>{p.latest.verdict.replace("_", " ")} · {duration(t.ns)}{t.solve && " ⏱"}<Mark m={runTimingMark(p.latest)} /></span></div>;
   }
   return <div><span>part {p.part}</span><span className="muted">not run</span></div>;

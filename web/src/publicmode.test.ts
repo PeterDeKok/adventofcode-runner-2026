@@ -464,6 +464,28 @@ describe("nothing faked goes back", () => {
     expect(await api.fetchDay(3)).toEqual({ state: "queued" }); // not wrapped: passed through
     expect(sent).toEqual(["bench", "run 3"]);
   });
+  it("masks a profile run's profile.json as data: names faked, times scaled, labels kept", async () => {
+    const f = fk();
+    const rep = {
+      schema: 1, meta: { harness: "4", calls: 3, cpu_calls: 3, alloc_calls: 0, trace_calls: 0, median_ns: 100, min_ns: 90, loop_ns: 300, target: 10, stop: "samples", repeatable: "consistent" },
+      samples: 10, total_ns: 1000, gc_share: 0.1,
+      paths: [{ frames: ["solve", "walkGrid"], ns: 500, share: 0.5 }],
+      hot: [{ name: "main.walkGrid", display: "walkGrid", flat_ns: 400, cum_ns: 500, flat: 0.4, cum: 0.5, per_call_ns: 166 }],
+      funcs: null, patterns: [{ label: "map access", func: "walkGrid", share: 0.2, via: ["runtime.mapaccess1"] }],
+      has_allocs: false, allocs_per_call: 0, bytes_per_call: 0, baseline: {}, diff: null, notes: null, files: [],
+    };
+    const raw = { runFile: async (_d: number, _id: string, name: string) => (name === "profile.json" ? JSON.stringify(rep) : "walkGrid 12") } as unknown as Api;
+    const api = publicApi(raw, f);
+    const got = JSON.parse(await api.runFile(3, "r", "profile.json"));
+    expect(got.hot[0].display).toBe(f.text("walkGrid"));
+    expect(got.hot[0].display).not.toBe("walkGrid");
+    expect(got.paths[0].frames).toEqual([f.text("solve"), f.text("walkGrid")]);
+    expect(got.meta.median_ns).toBe(200); // run times ×2 in fk
+    expect(got.hot[0].cum).toBe(0.5);
+    expect(got.patterns[0]).toEqual({ label: "map access", func: f.text("walkGrid"), share: 0.2, via: ["runtime.mapaccess1"] });
+    expect(await api.runFile(3, "r", "summary.txt")).toBe(f.text("walkGrid 12"));
+    expect(maskRun(f, { metrics: {}, profile: { calls: 3, median_ns: 100 } } as unknown as Run).profile?.median_ns).toBe(200);
+  });
   it("leaves everything alone when off: the raw Api is used as is", async () => {
     // Off means App uses the Api itself; the maskers are never called. The
     // data a masker gets is never changed in place either.

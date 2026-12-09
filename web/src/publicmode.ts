@@ -14,7 +14,7 @@
 // be tested; App.tsx keeps the switch and wraps the Api with publicApi.
 import type {
   Api, BenchStatus, BenchVersion, BenchView, BoxStats, Chunk, CommandResult, CommitPlan, Completion, DayView, InputAnswer,
-  InputDetail, InputEntry, Part, PartTime, Preview, Problem, Run, SettingsPage, Star, State, Submission, TeamView,
+  InputDetail, InputEntry, Part, PartTime, Preview, Problem, ProfileDelta, ProfileFunc, ProfileReport, Run, SettingsPage, Star, State, Submission, TeamView,
   WatchStatus, YearOverview,
 } from "./api";
 import type { TextGrid, TextLine } from "./textgrid";
@@ -474,6 +474,7 @@ export function maskRun(f: Faker, r: Run): Run {
       peak_rss: f.res(m.peak_rss), instructions: f.res(m.instructions),
     },
     printed: r.printed && { ...r.printed, cut_at_ns: f.ns(r.printed.cut_at_ns) },
+    profile: r.profile && { ...r.profile, median_ns: f.ns(r.profile.median_ns) },
     output_note: f.scrub(r.output_note),
     files_note: f.scrub(r.files_note),
   };
@@ -664,6 +665,43 @@ export function maskInput(f: Faker, d: InputDetail): InputDetail {
   };
 }
 
+/**
+ * A profile run's profile.json: your code's function names and paths
+ * faked like private text, times scaled like run times, shares kept;
+ * the pattern labels and the runtime functions they were recognised by
+ * (not yours) stay.
+ */
+export function maskProfile(f: Faker, r: ProfileReport): ProfileReport {
+  const fn = (x: ProfileFunc): ProfileFunc => ({
+    ...x, name: f.text(x.name), display: f.text(x.display), file: f.path(x.file),
+    flat_ns: f.ns(x.flat_ns), cum_ns: f.ns(x.cum_ns), per_call_ns: f.ns(x.per_call_ns),
+  });
+  const delta = (d: ProfileDelta): ProfileDelta => ({ name: f.text(d.name), before_ns: f.ns(d.before_ns), after_ns: f.ns(d.after_ns) });
+  return {
+    ...r,
+    meta: { ...r.meta, median_ns: f.ns(r.meta.median_ns), min_ns: f.ns(r.meta.min_ns), loop_ns: f.ns(r.meta.loop_ns), alloc_note: f.scrub(r.meta.alloc_note), trace_note: f.scrub(r.meta.trace_note) },
+    total_ns: f.ns(r.total_ns),
+    paths: r.paths?.map((p) => ({ ...p, frames: p.frames.map((x) => f.text(x)), ns: f.ns(p.ns) })) ?? null,
+    hot: r.hot?.map(fn) ?? null, funcs: r.funcs?.map(fn) ?? null,
+    patterns: r.patterns?.map((p) => ({ ...p, func: p.func && f.text(p.func) })) ?? null,
+    baseline: { ...r.baseline, label: f.scrub(r.baseline.label), note: f.scrub(r.baseline.note) },
+    diff: r.diff && {
+      ...r.diff, median_before_ns: f.ns(r.diff.median_before_ns), median_after_ns: f.ns(r.diff.median_after_ns),
+      funcs: r.diff.funcs?.map(delta) ?? null, paths: r.diff.paths?.map(delta) ?? null,
+    },
+    notes: r.notes?.map((n) => f.scrub(n)) ?? null,
+  };
+}
+
+/** A run file's text as public mode shows it: profile.json masked as data, other text faked. */
+function maskRunFile(f: Faker, name: string, t: string): string {
+  if (/\.(jsonl|ndjson)$/i.test(name)) return t; // parsed first, faked or covered where shown
+  if (name === "profile.json") {
+    try { return JSON.stringify(maskProfile(f, JSON.parse(t) as ProfileReport)); } catch { /* not JSON: as text */ }
+  }
+  return f.text(t);
+}
+
 /** What a run printed (on your input or a sample): faked as private text; the runner's own cut note scrubbed. */
 export function maskChunks(f: Faker, cs: Chunk[]): Chunk[] {
   return cs.map((c) => ({ ...c, at_ns: f.ns(c.at_ns), data: c.stream === "cut" ? f.scrub(c.data) : f.text(c.data) }));
@@ -764,8 +802,8 @@ export function publicApi(api: Api, f: Faker): Api {
   o.commitPlan = (d, x) => api.commitPlan(d, x).then((p) => maskCommitPlan(f, p));
   o.catchUpPlan = (x) => api.catchUpPlan(x).then((p) => maskCommitPlan(f, p));
   o.runFiles = (d, id) => api.runFiles(d, id).then((l) => ({ ...l, dir: f.path(l.dir) }));
-  // Text files faked; data files (draw frames, points) are parsed first and faked or covered where they are shown.
-  o.runFile = (d, id, name) => api.runFile(d, id, name).then((t) => (/\.(jsonl|ndjson)$/i.test(name) ? t : f.text(t)));
+  // Text files faked; data files (draw frames, points) are parsed first and faked or covered where they are shown; profile.json masked as data.
+  o.runFile = (d, id, name) => api.runFile(d, id, name).then((t) => maskRunFile(f, name, t));
   o.runOutput = (d, id) => api.runOutput(d, id).then((c) => maskChunks(f, c));
   o.command = (line, h) => {
     const why = blockedLine(line);

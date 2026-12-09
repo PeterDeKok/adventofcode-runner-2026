@@ -48,12 +48,19 @@ export function modeTitle(m: ModeChoice): string {
   }
 }
 
-/** A run's mode; runs from before modes ran as speed does. */
-export function runVariant(r: Pick<Run, "variant">): "speed" | "debug" | "draw" {
-  return r.variant === "debug" || r.variant === "draw" ? r.variant : "speed";
+/** A run's mode; runs from before modes ran as speed does. profile: aoc profile (a speed build in a loop, never a runtime). */
+export function runVariant(r: Pick<Run, "variant">): "speed" | "debug" | "draw" | "profile" {
+  return r.variant === "debug" || r.variant === "draw" || r.variant === "profile" ? r.variant : "speed";
 }
 
-/** The run list's small tag: only debug and draw are marked, speed is the norm. */
+/** What the run list's tag says on hover. */
+export function variantTitle(r: Pick<Run, "variant">): string {
+  const v = runVariant(r);
+  if (v === "profile") return "profile run (aoc profile): solve in a loop with profiling on; profiled, not a benchmark, never a runtime or a best (its details open on the profile tab)";
+  return `run in ${v} mode: its time includes debug output${v === "draw" ? " and drawing" : ""}`;
+}
+
+/** The run list's small tag: debug, draw and profile are marked, speed is the norm. */
 export function variantTag(r: Pick<Run, "variant">): string | null {
   const v = runVariant(r);
   return v === "speed" ? null : v;

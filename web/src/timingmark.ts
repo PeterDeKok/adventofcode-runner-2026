@@ -4,18 +4,36 @@
 // Debug and draw runs are always process-timed: expected, so their mark
 // is quiet. Pure, so the views only place the marks.
 import type { BenchVersion, BoxStats, Run } from "./api";
-import { duration, SOLVE_TITLE } from "./format";
+import { duration, runtime, SOLVE_TITLE } from "./format";
 
 /** A mark after a time: its text, the tooltip, and whether it is quiet (muted) rather than a warning. */
 export interface TimingMark { mark: string; title: string; quiet: boolean }
 
-/** A run's fallback mark: none unless it was timed as a process although the harness was asked for. */
+/** The tooltip of a profile run's time. */
+export const PROFILED_TITLE = "profiled, not a benchmark: the median solve call of aoc profile's loop, with profiling on; never a runtime or a best";
+
+/**
+ * A run's fallback mark: none unless it was timed as a process although
+ * the harness was asked for. A profile run has its own quiet mark: its
+ * time is the profiled loop's median call.
+ */
 export function runTimingMark(r: Pick<Run, "timing" | "timing_note" | "variant">): TimingMark | null {
+  if (r.variant === "profile") return { mark: "prof", title: PROFILED_TITLE, quiet: true };
   if (r.timing !== "process") return null;
   if (r.variant === "debug" || r.variant === "draw") {
     return { mark: "p", title: `${r.variant} run: timed as a process (the timing harness times speed runs only)`, quiet: true };
   }
   return { mark: "~", title: r.timing_note || "timing harness: not used; timed as a process", quiet: false };
+}
+
+/**
+ * The time a run list shows for a run: its solve time (⏱) or process
+ * time; a profile run's is its loop's median call (its process time is
+ * the whole loop).
+ */
+export function shownTime(r: Pick<Run, "metrics"> & Partial<Pick<Run, "variant" | "profile">>): { ns?: number; solve: boolean } {
+  if (r.variant === "profile") return { ns: r.profile?.median_ns, solve: false };
+  return runtime(r.metrics);
 }
 
 /** The label a run made while benchmark mode was on carries (Go: executor.BenchModeNote). */

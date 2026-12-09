@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asMode, loadMode, modeFlag, nextMode, runVariant, saveMode, variantTag } from "./runmode";
+import { asMode, loadMode, modeFlag, nextMode, runVariant, saveMode, variantTag, variantTitle } from "./runmode";
 
 describe("run mode switch", () => {
   it("cycles auto, speed, debug, draw", () => {
@@ -35,5 +35,11 @@ describe("run variant", () => {
     expect(variantTag({ variant: "debug" })).toBe("debug");
     expect(variantTag({ variant: "draw" })).toBe("draw");
     expect(runVariant({})).toBe("speed");
+  });
+  it("tags profile runs as profile, never as speed", () => {
+    expect(variantTag({ variant: "profile" })).toBe("profile");
+    expect(runVariant({ variant: "profile" })).toBe("profile");
+    expect(variantTitle({ variant: "profile" })).toContain("profiled, not a benchmark");
+    expect(variantTitle({ variant: "draw" })).toBe("run in draw mode: its time includes debug output and drawing");
   });
 });
