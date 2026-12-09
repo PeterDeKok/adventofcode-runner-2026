@@ -58,7 +58,7 @@ func (s Sighting) Key() Group {
 func Sightings(recs []Record) []Sighting {
 	var out []Sighting
 	for i, r := range recs {
-		if r.Code == "" || r.Answer == "" || r.Verdict == Failed || r.Verdict == TimedOut {
+		if r.Code == "" || r.Answer == "" || r.Verdict == Failed || r.Verdict == TimedOut || r.Profiled() {
 			continue
 		}
 		out = append(out, Sighting{Code: r.Code, Input: r.Input, Personal: r.Personal, Part: r.Part, Solution: r.Solution,

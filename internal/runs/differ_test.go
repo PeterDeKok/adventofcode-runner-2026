@@ -120,3 +120,22 @@ func TestDisagreementsAcrossModes(t *testing.T) {
 		t.Fatalf("with a benchmark: %q", got)
 	}
 }
+
+// Profile runs never take part in the determinism check: they print the
+// answer of a loop of solve calls (checked by the harness itself).
+func TestSightingsLeaveProfileRunsOut(t *testing.T) {
+	recs := []Record{
+		{Code: "c", Input: "i", Part: 1, Answer: "1", Verdict: Correct, Variant: "speed"},
+		{Code: "c", Input: "i", Part: 1, Answer: "2", Verdict: Unverified, Variant: VariantProfile},
+	}
+	ss := Sightings(recs)
+	if len(ss) != 1 || ss[0].Answer != "1" {
+		t.Fatalf("sightings %+v", ss)
+	}
+	if d := Disagreements(ss); len(d) != 0 {
+		t.Fatalf("disagreements %+v", d)
+	}
+	if !recs[1].Profiled() || recs[0].Profiled() {
+		t.Fatal("Profiled")
+	}
+}

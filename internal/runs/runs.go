@@ -44,7 +44,7 @@ const (
 	TimingHarness = "harness"
 )
 
-// DebugTimingNote ends the timing note of a debug or draw run in a repo
+// DebugTimingNote ends the timing note of adoc:"run mode: speed | debug | draw (AOC_MODE, {tags}); profile: a profile run (aoc profile; the speed build in a loop, never counted as a runtime); absent: older runs, which count as speed"or draw run in a repo
 // with timing = "harness" (after the mode: "debug mode: ..."): expected,
 // so the views mark it quietly rather than as a fallback (DebugTiming).
 const DebugTimingNote = " mode: timed as a process (the timing harness times speed runs only)"
@@ -91,6 +91,15 @@ const (
 	TimedOut   = "timed_out"  // hit the time limit
 	Failed     = "failed"     // build error, crash, or no executor
 )
+
+// VariantProfile is the variant of a profile run (aoc profile): the
+// solution's speed build, called in a loop with profiling on, in the dev VM
+// or natively. It never counts toward a part's runtime (besttime), the
+// determinism check, the README, a commit's Runtime or benchmarks.
+const VariantProfile = "profile"
+
+// Profiled reports whether the record is a profile run (VariantProfile).
+func (r Record) Profiled() bool { return r.Variant == VariantProfile }
 
 // TriggerWatch marks runs the watcher started after a save.
 const TriggerWatch = "watch"
@@ -169,6 +178,9 @@ type Record struct {
 	// not: a run that prints in a hot loop shows it here.
 	Printed      *OutputCost   `json:"printed,omitempty" doc:"what the run printed, recorded or not (absent: nothing, or older runs)"`
 	FilesDropped *FilesDropped `json:"files_dropped,omitempty" doc:"AOC_OUT files that were not kept (absent: none, or older runs)"`
+	// Profile is a profile run's facts (Variant VariantProfile); its report
+	// files are in the run's files directory.
+	Profile *ProfileInfo `json:"profile,omitempty" doc:"profile runs: the loop, its repeatability and the baseline (absent: every other run)"`
 }
 
 // OutputCost counts the bytes a run printed per stream, including what the
@@ -307,4 +319,29 @@ func Rejudge(r Record, a inputs.Answers) Record {
 		r.Verdict, r.Expected, r.ExpectedProvenance = v, exp, prov
 	}
 	return r
+}
+
+// ProfileInfo is what a profile run's record says about it; the rest is in
+// its files (profile.json, summary.txt, report.html, ...).
+type ProfileInfo struct {
+	// Calls is how many times solve was called in all (the CPU loop, the
+	// allocation and trace windows); Samples the CPU samples collected.
+	Calls   int `json:"calls" doc:"solve calls in all: the CPU loop plus the allocation and trace windows"`
+	Samples int `json:"samples,omitempty" doc:"CPU samples collected (100 per second of CPU)"`
+	Target  int `json:"target,omitempty" doc:"the CPU sample target the loop ran for (aoc profile -samples)"`
+	// MedianNS is the median solve call of the CPU loop: profiled, not a
+	// benchmark.
+	MedianNS int64 `json:"median_ns,omitempty" doc:"median solve call of the CPU loop, profiling on (not a benchmark)"`
+	// Repeatable is "consistent" (every call gave the first call's answer)
+	// or "unchecked" (one call fit in the time limit).
+	Repeatable string `json:"repeatable,omitempty" doc:"consistent: every call gave the first call's answer; unchecked: only one call fit in the time limit"`
+	// Of is "head" for the profile of the HEAD snapshot made as the
+	// baseline of a working-tree profile in the same invocation.
+	Of string `json:"of,omitempty" doc:"head: the committed code (a snapshot of HEAD), profiled as the baseline; absent: the working tree"`
+	// Baseline is the run this one was compared with ("" none) and
+	// BaselineKind how it was chosen.
+	Baseline     string `json:"baseline,omitempty" doc:"id of the profile run this one is compared with (absent: none)"`
+	BaselineKind string `json:"baseline_kind,omitempty" doc:"committed: the last committed code's profile; previous: the previous profile run of the part"`
+	// Report is the report's file name in the run's files directory.
+	Report string `json:"report,omitempty" doc:"the self-contained report in the run's files directory (report.html)"`
 }

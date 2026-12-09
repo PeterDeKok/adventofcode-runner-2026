@@ -11,7 +11,8 @@
 // counts (its runs did different work, so its times are unreliable), and
 // an older benchmark of the same code takes its place. Without any, the
 // fastest correct speed run of that code on your input, a dev run and not
-// a benchmark (Source Run): a solve time beats any process time.
+// a benchmark (Source Run): a solve time beats any process time. A profile
+// run (aoc profile, runs.VariantProfile) never counts.
 package besttime
 
 import (
@@ -83,7 +84,7 @@ func Part(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, year
 	for i, r := range recs {
 		ns, timing, ok := r.Metrics.Headline()
 		if !ok || !r.Personal || r.Part != part || norm(r.Solution) != solution || r.Code != hash ||
-			contract.RunMode(r.Variant) != contract.ModeSpeed {
+			contract.RunMode(r.Variant) != contract.ModeSpeed || r.Profiled() {
 			continue
 		}
 		if runs.Rejudge(r, answersOf(r.Input)).Verdict != runs.Correct {

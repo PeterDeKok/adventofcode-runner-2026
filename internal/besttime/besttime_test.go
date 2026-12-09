@@ -149,3 +149,22 @@ func TestPart(t *testing.T) {
 		})
 	}
 }
+
+// A profile run (aoc profile) never counts: not as the part's runtime, not
+// even when it is the only, fastest, correct run of the code now, and not
+// as a solve time either. Its loop is profiled, not a benchmark.
+func TestProfileRunsNeverCount(t *testing.T) {
+	st, in := store(t)
+	prof := runs.Record{Day: day, Part: 1, Input: in, Personal: true, Answer: "7", Verdict: runs.Correct, Variant: runs.VariantProfile,
+		Code: "now", Mode: "vm-dev", Metrics: runs.Metrics{WallNS: runs.I64(1), SolveNS: runs.I64(1)}, Timing: runs.TimingHarness}
+	if b := Part([]runs.Record{prof}, nil, st, year, day, 1, "", "now"); b != nil {
+		t.Fatalf("a profile run counted: %+v", b)
+	}
+	speed := prof
+	speed.Variant, speed.Metrics = "speed", runs.Metrics{WallNS: runs.I64(5000)}
+	speed.Timing = ""
+	b := Part([]runs.Record{speed, prof}, nil, st, year, day, 1, "", "now")
+	if b == nil || b.NS != 5000 || b.Run != 1 {
+		t.Fatalf("best %+v, want the speed run", b)
+	}
+}
