@@ -1038,7 +1038,9 @@ since the last committed code. It is not a benchmark: it runs in the warm dev
 VM (or natively with `-native`, or when `run_mode = "native"`), as a speed
 build, with profiling overhead, and it never counts as a part's runtime, in
 the determinism check, the README table, a commit's `Runtime` or benchmarks.
-The dashboard's command bar takes `profile [flags] DAY` too.
+The dashboard's command bar takes `profile [flags] DAY` too, and in the day
+view `profile` alone profiles the part and solution shown (`profile 1`,
+`profile 2`: that part). There is no hotkey (`p` switches the part).
 
 - **Needs** an executor whose recipe declares a profiler (`profilers =
   ["pprof"]` in `executors.toml`: `go` does) and the timing harness's
@@ -1094,6 +1096,38 @@ The dashboard's command bar takes `profile [flags] DAY` too.
 - **Where the post-processing runs:** `go tool pprof` (built from the
   toolchain where the run is) turns the profiles into text there; aoc reads
   that text on the host. No pprof library, no new dependency.
+- **In the dashboard:** the run list tags it `profile`, and its time is the
+  loop's median call with a quiet `prof` mark (profiled, not a benchmark;
+  never a best). Its details open on the **profile** tab, before output:
+  the summary (calls, samples and why the loop stopped, repeatability,
+  solve per call, GC share, allocations per call), the heaviest paths, the
+  hot functions table (flat, cum, per call, allocations, inlining, escapes,
+  bounds checks; hover a name for its full name and file), the patterns, the
+  baseline and the diff (headline, then per function and path, cheaper in
+  green), notes, and both flame graphs (`[fit]` or `[1:1]` to scroll;
+  `[open ↗]` one for its hover names). `[?]` explains the tab. Along the
+  top:
+  - `[open ↗] report`: `report.html` in a new tab, from the sandboxed files
+    origin like other run files.
+  - **copy path** `[report.html] [cpu.pprof] [allocs.pprof] [trace.out]`:
+    the file's absolute path on this machine, for `go tool pprof` in a
+    terminal (the Clipboard API, else the old copy command; if both fail
+    it shows the path).
+  - **web UI** `[pprof cpu ↗] [pprof allocs ↗] [trace ↗]`: the daemon runs
+    `go tool pprof -http=127.0.0.1: -no_browser` or `go tool trace
+    -http=127.0.0.1:0` on the run's file, on this machine, and the
+    dashboard opens it in a new tab. Loopback only, behind a small proxy of
+    the daemon's that refuses other host names (DNS rebinding) and notices
+    use. One process per run and file, reused while it runs; stopped after
+    10 minutes without a request, and with the daemon (click again to
+    start a new one). It needs Go where the daemon runs (`go` in its
+    `PATH`): without it the buttons are dimmed and say so; copy the path
+    instead.
+
+  In public mode the tab's function names and paths show as fakes and its
+  times are scaled, the flame graphs are covered like other images a run
+  drew; `[open ↗]` and the web UIs show the real files, as other run files'
+  `[open ↗]` does.
 
 ### Committing a part
 
