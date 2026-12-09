@@ -280,3 +280,41 @@ func TestHarnessTimingInVMs(t *testing.T) {
 		})
 	}
 }
+
+// aoc profile in the dev VM: the profile harness, go tool pprof and the
+// -m=2 rebuild in the guest, the report on the host; a second profile is
+// diffed against the first in the guest (its profiles go in as aux files).
+// Nothing is written into the repo.
+func TestProfileInDevVM(t *testing.T) {
+	ex := vmExecutor(t)
+	ex.Assets = assetsWithThisAgent(t, ex.Assets)
+	dev := &vm.Dev{Assets: ex.Assets, CPUs: 2, MemoryMB: 2048, Caches: t.TempDir(), ProxyPipe: ex.ProxyPipe}
+	defer dev.Close()
+	f := newFixture(t)
+	f.r.Exec = dev
+	repo := heavyRepo(t)
+	before := repoFiles(t, repo)
+	var first string
+	for i := range 2 {
+		out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: repo, Samples: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkProfileRun(t, f, out.Run)
+		rep := out.Run.Report
+		if len(rep.Hot) == 0 || rep.Hot[0].Display != "solve" || !rep.Hot[0].NotInlined || len(rep.Notes) != 0 || out.Run.Record.Mode != "vm-dev" {
+			t.Fatalf("report %+v", rep)
+		}
+		if i == 1 {
+			bl, _ := os.ReadFile(filepath.Join(out.Run.Dir, "baseline.txt"))
+			if rep.Baseline.Run != first || rep.Diff == nil || !strings.Contains(string(bl), "-diff_base, CPU") {
+				t.Fatalf("baseline %+v\n%s", rep.Baseline, bl)
+			}
+		}
+		first = out.Run.Record.ID
+		t.Logf("%s: %d calls, %d samples, median %v", out.Run.Record.Mode, rep.Meta.Calls, rep.Samples, time.Duration(rep.Meta.MedianNS))
+	}
+	if after := repoFiles(t, repo); after != before {
+		t.Fatalf("the repo changed:\n%s\n%s", before, after)
+	}
+}

@@ -128,3 +128,21 @@ func TestProfileRefusesNode(t *testing.T) {
 		t.Fatalf("node: %d %s", code, e)
 	}
 }
+
+// The daemon runs it like run (its dev VM, the command slot; the
+// dashboard's command bar can send it), and it completes like one.
+func TestProfileIsARunCommand(t *testing.T) {
+	if !RunsCode([]string{"profile", "3"}) {
+		t.Fatal("profile does not run code")
+	}
+	var names, flags []string
+	for _, c := range Complete("prof", CompleteCtx{}) {
+		names = append(names, c.Text)
+	}
+	for _, c := range Complete("profile -sa", CompleteCtx{}) {
+		flags = append(flags, c.Text)
+	}
+	if strings.Join(names, ",") != "profile " || strings.Join(flags, ",") != "profile -samples " {
+		t.Fatalf("completion %v %v", names, flags)
+	}
+}
