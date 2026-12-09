@@ -38,7 +38,8 @@ import (
 
 // Server serves the dashboard and API.
 type Server struct {
-	vmImg vmImageState // the daemon's VM image builder
+	vmImg   vmImageState // the daemon's VM image builder
+	outputs outputViews  // recordings dashboards read lately (never pruned meanwhile)
 
 	App   *app.App
 	Year  int

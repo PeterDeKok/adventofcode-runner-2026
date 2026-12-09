@@ -403,6 +403,8 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	go s.sched.loop(ctx, 30*time.Second)
 	go s.vmImages(ctx, c, year)
 	go s.prewarm(ctx, c, year)
+	go s.pruneOutputs(ctx)
+	cli.OutputBusy = s.OutputBusy
 	if earlyCodeOn(a.Config.Profile) {
 		s.daycode = s.newCreator(year)
 		go s.daycode.Run(ctx)

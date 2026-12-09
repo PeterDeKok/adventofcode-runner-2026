@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,5 +106,33 @@ func TestRunOutputCap(t *testing.T) {
 	}
 	if _, e, code := h.run("run", "1", "-p", "1", "-watch", "-repo", repo, "-output-cap", "8"); code != 2 || !strings.Contains(e, "single run") {
 		t.Fatalf("-watch: %d %s", code, e)
+	}
+}
+
+// aoc runs prune trims recordings past the newest -keep per year (every
+// year without -year) and says what it did; aoc runs DAY still lists runs.
+func TestRunsPrune(t *testing.T) {
+	h := newHarness(t, calendar.Unlock(2026, 1).Add(time.Minute))
+	root := h.env["AOC_DATA_DIR"]
+	old := time.Now().Add(-48 * time.Hour)
+	for i, y := range []int{2025, 2026, 2026} {
+		id := fmt.Sprintf("r%d", i)
+		r := runs.NewRecorder(root, y, 1, id, runs.OutputCapMaxMiB<<20)
+		r.Write(runs.StreamOut, 0, []byte(strings.Repeat("z", 3*runs.PruneEdge)))
+		r.Close()
+		at := old.Add(time.Duration(i) * time.Hour)
+		os.Chtimes(runs.OutputPath(root, y, 1, id), at, at)
+	}
+	if out, e, code := h.run("runs", "prune", "-year", "2026", "-keep", "1"); code != 0 || !strings.HasPrefix(out, "trimmed 1 recordings (") {
+		t.Fatalf("2026: %d %q %s", code, out, e)
+	}
+	if out, e, code := h.run("runs", "prune", "-keep", "0"); code != 0 || !strings.HasPrefix(out, "trimmed 2 recordings (") {
+		t.Fatalf("every year: %d %q %s", code, out, e)
+	}
+	if _, e, code := h.run("runs", "prune", "-keep", "-1"); code != 2 {
+		t.Fatalf("-keep -1: %d %s", code, e)
+	}
+	if _, e, code := h.run("runs", "1"); code != 0 {
+		t.Fatalf("aoc runs 1: %s", e)
 	}
 }

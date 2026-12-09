@@ -69,7 +69,7 @@ type OutputHeader struct {
 // [at_ns, stream, data] per line, after the header.
 type Chunk struct {
 	AtNS   int64  `json:"at_ns"`  // since the phase started
-	Stream string `json:"stream"` // out | err | build | cut (the cap was reached; nothing after it)
+	Stream string `json:"stream"` // out | err | build | cut (the cap was reached; nothing after it) | trim (pruned: output left out here, Data says how much)
 	Data   string `json:"data"`
 }
 
@@ -82,6 +82,7 @@ func init() {
 		Doc: "What a run printed, as it printed it: a header line, then one [at_ns, stream, data] array per write (stream out, err or build; " +
 			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 16 MiB of output per run by default " +
 			"(profile output_cap, aoc run -output-cap: 1 to 256 MiB): a [at_ns, \"cut\", \"\"] line marks where recording stopped. " +
+			"Past the newest 50 recordings of a year (aoc runs prune, and the daemon hourly) a recording keeps its first and last 1 MiB of output, with a [at_ns, \"trim\", \"… N bytes trimmed (…) …\"] line between them. " +
 			"Benchmark runs are never recorded.",
 		Example: OutputHeader{},
 	})

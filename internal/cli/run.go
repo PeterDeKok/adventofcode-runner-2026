@@ -113,6 +113,39 @@ func init() {
 		Name:    "runs",
 		Summary: "show a day's run history",
 		Usage:   "[-year Y] [-part P] [-n N] DAY",
+		Sub: []*Command{{
+			Name:    "prune",
+			Daemon:  true, // the daemon knows which recordings a dashboard is viewing
+			Summary: fmt.Sprintf("trim old run output: per year, the newest %d recordings stay whole, older ones keep their first and last %d MiB", runs.PruneKeep, runs.PruneEdge>>20),
+			Usage:   "[-year Y] [-keep N]",
+			Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
+				keep := fs.Int("keep", runs.PruneKeep, "recordings per year kept whole")
+				return func(args []string) error {
+					if len(args) > 0 {
+						return usageErr("no arguments: -year Y for one year, else every year")
+					}
+					if *keep < 0 {
+						return usageErr("-keep: 0 or more")
+					}
+					a, err := c.App()
+					if err != nil {
+						return err
+					}
+					var res runs.PruneResult
+					if c.year != 0 {
+						res, err = runs.PruneOutputs(a.Runs.Root, c.year, *keep, OutputBusy, time.Now())
+					} else {
+						res, err = runs.PruneYears(a.Runs.Root, *keep, OutputBusy, time.Now())
+					}
+					c.Printf("trimmed %d recordings (%s freed)", res.Trimmed, runs.HumanBytes(res.Saved))
+					if res.Busy > 0 {
+						c.Printf("; %d in use or still recording, left whole", res.Busy)
+					}
+					c.Printf("\n")
+					return err
+				}
+			},
+		}},
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			day := fs.Int("day", 0, "puzzle day")
 			part := fs.Int("part", 0, "only this part")
@@ -655,3 +688,7 @@ func (p *passthrough) finish() {
 	}
 	p.open = false
 }
+
+// OutputBusy, set inside the daemon, reports recordings a dashboard is
+// viewing: aoc runs prune leaves them whole (nil: none known).
+var OutputBusy func(path string) bool

@@ -69,7 +69,7 @@ func TestDashboardSettings(t *testing.T) {
 	}
 	r.api("PUT", "/api/settings", map[string]any{"values": map[string]string{
 		"contact": "me@example.invalid", "repo": repo.Value, "store": "file", "cookie": settingsCookie, "update": "notify",
-		"notify_unlock": "yes", "output_cap": "16",
+		"notify_unlock": "yes", "output_cap": "64",
 	}}, &resp)
 	if resp.Error != "" || !resp.Restarting {
 		t.Fatalf("save: %+v", resp)
@@ -87,7 +87,7 @@ func TestDashboardSettings(t *testing.T) {
 	if err := tomlx.Unmarshal(b, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Contact != "me@example.invalid" || p.Update.Mode != "notify" || p.Secret.Store != "file" || !p.NotifyUnlock || p.OutputCap != 16 {
+	if p.Contact != "me@example.invalid" || p.Update.Mode != "notify" || p.Secret.Store != "file" || !p.NotifyUnlock || p.OutputCap != 64 {
 		t.Fatalf("profile: %+v", p)
 	}
 	// The default year changes only as its own setting, never as a side
