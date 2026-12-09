@@ -230,7 +230,7 @@ func unclean(r runs.Record, samples []inputs.Entry, label map[string]string, all
 		var last *runs.Record
 		for i := len(all) - 1; i >= 0; i-- {
 			s := all[i]
-			if s.Input == e.ID && s.Part == r.Part && s.Code == r.Code && s.Solution == r.Solution {
+			if s.Input == e.ID && s.Part == r.Part && s.Code == r.Code && s.Solution == r.Solution && !s.Cancelled() {
 				last = &all[i]
 				break
 			}

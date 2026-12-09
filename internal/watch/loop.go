@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 // ErrIdle ends a loop that saw no save for its Idle time.
@@ -46,13 +48,17 @@ func (l *Loop) Serve(ctx context.Context) error {
 	defer idle.Stop()
 	defer debounce.Stop()
 
-	cancel := context.CancelFunc(func() {})
+	// A run this loop cancels says why: the watcher (a newer save
+	// supersedes it, or the loop ends); ctx's own cause comes first
+	// (the daemon stopping).
+	superseded := runs.CancelledBy(runs.ReasonWatcher)
+	cancel := context.CancelCauseFunc(func(error) {})
 	done := make(chan struct{})
 	close(done)
 	start := func() {
-		cancel()
+		cancel(superseded)
 		prev := done
-		rctx, c := context.WithCancel(ctx)
+		rctx, c := context.WithCancelCause(ctx)
 		cancel = c
 		d := make(chan struct{})
 		done = d
@@ -65,7 +71,7 @@ func (l *Loop) Serve(ctx context.Context) error {
 		}()
 	}
 	stop := func(err error) error {
-		cancel()
+		cancel(superseded)
 		<-done
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 // Defaults.
@@ -155,7 +156,7 @@ type Session struct {
 	day       int
 	kick      chan struct{}
 	stopOnce  sync.Once
-	cancel    context.CancelFunc
+	cancel    context.CancelCauseFunc
 	done      chan struct{}
 	stoppedBy string
 }
@@ -194,10 +195,10 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 		o.Now = time.Now
 	}
 	set.Repo = c.Dir
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	changes, how, err := Notify(ctx, spec, o.Poll, o.ForcePoll)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		return nil, err
 	}
 	s := &Session{
@@ -239,7 +240,7 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 			}
 			close(ch)
 		}
-		cancel()
+		cancel(nil)
 		close(s.done)
 	}()
 	return s, nil
@@ -500,7 +501,8 @@ func (s *Session) stopIfUnheld(why string) {
 	}
 }
 
-// Stop ends the watcher (a run in progress is cancelled, not recorded).
+// Stop ends the watcher (a run in progress is cancelled: recorded as
+// cancelled by the watcher).
 func (s *Session) Stop() { s.StopWith("stopped") }
 
 // StopWith ends the watcher, saying why to its subscribers.
@@ -511,7 +513,7 @@ func (s *Session) StopWith(why string) {
 			s.stoppedBy = why
 		}
 		s.mu.Unlock()
-		s.cancel()
+		s.cancel(runs.CancelledBy(runs.ReasonWatcher))
 	})
 }
 

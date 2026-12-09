@@ -20,6 +20,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submit"
 )
 
@@ -276,7 +277,8 @@ func TestFollowADayFromLockedToTwoStars(t *testing.T) {
 
 // Review item 4: a slow command does not silently queue everything behind it.
 // Others are refused at once with what is running, and it can be cancelled,
-// which kills the solution and records nothing.
+// which kills the solution and records the run as cancelled (cancel button):
+// listed, never the part's latest.
 func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 	r := newRig(t, calendar.Unlock(2026, 1).Add(time.Minute))
 	var res commandResponse
@@ -285,7 +287,7 @@ func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 		t.Fatalf("fetch: %+v", res)
 	}
 	slow := t.TempDir()
-	os.WriteFile(filepath.Join(slow, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"sleep 60\"\n"), 0o644)
+	slowRepo(t, slow)
 
 	// RunCommand directly for the slow one, so its response can be read.
 	start := time.Now()
@@ -304,6 +306,7 @@ func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	waitStarted(t, slow)
 	r.api("POST", "/api/command", map[string]string{"line": "status"}, &res)
 	if !res.Busy || !strings.Contains(res.Stderr, "busy: `run 1 -p 1") {
 		t.Fatalf("second command not refused as busy: %+v", res)
@@ -328,12 +331,86 @@ func TestBusyCommandsAreRefusedAndCancellable(t *testing.T) {
 	if st.Running != nil {
 		t.Fatalf("still running after cancel: %+v", st.Running)
 	}
-	if recs, _, err := r.s.App.Runs.Read(2026, 1); err != nil || len(recs) != 0 {
-		t.Fatalf("the cancelled run was recorded: %+v %v", recs, err)
+	recs, _, err := r.s.App.Runs.Read(2026, 1)
+	if err != nil || len(recs) != 1 || recs[0].Verdict != runs.Cancelled || recs[0].Reason != runs.ReasonCancelButton || recs[0].Answer != "" {
+		t.Fatalf("the cancelled run: %+v %v", recs, err)
+	}
+	var dv dayView
+	r.api("GET", "/api/day/1", nil, &dv)
+	if len(dv.Runs) != 1 || dv.Runs[0].Verdict != runs.Cancelled || dv.Parts[0].Latest != nil {
+		t.Fatalf("day view: runs %+v, latest %+v", dv.Runs, dv.Parts[0].Latest)
+	}
+	for _, s := range dv.Samples {
+		if s.Last != nil {
+			t.Fatalf("a cancelled run is a sample's last: %+v", s.Last)
+		}
 	}
 	r.api("POST", "/api/cancel", nil, &c)
 	if c.Cancelled {
 		t.Fatal("cancel with nothing running reported success")
+	}
+}
+
+// slowRepo is a repo whose run says it started (a file in dir) and then
+// takes a minute.
+func slowRepo(t *testing.T, dir string) {
+	t.Helper()
+	run := "touch " + filepath.Join(dir, "started") + "; sleep 60"
+	if err := os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \""+run+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitStarted waits until slowRepo's run in dir is running.
+func waitStarted(t *testing.T, dir string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+	}
+}
+
+// A command whose client goes away (the request's context ends) records
+// its interrupted run as cancelled because the client is gone; the daemon
+// stopping (stopRuns) says shutdown, and wins over the client going.
+func TestCancelReasonsOfCommands(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		stop   func(r *rig, cancel context.CancelFunc)
+		reason string
+	}{
+		{"client gone", func(_ *rig, cancel context.CancelFunc) { cancel() }, runs.ReasonClientGone},
+		{"shutdown", func(r *rig, cancel context.CancelFunc) {
+			r.s.stopRuns(runs.CancelledBy(runs.ReasonShutdown))
+			cancel()
+		}, runs.ReasonShutdown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, calendar.Unlock(2026, 1).Add(time.Minute))
+			var res commandResponse
+			r.api("POST", "/api/command", map[string]string{"line": "fetch 1"}, &res)
+			slow := t.TempDir()
+			slowRepo(t, slow)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan commandResponse, 1)
+			go func() { done <- r.s.RunCommand(ctx, []string{"run", "1", "-p", "1", "-repo", slow}) }()
+			waitStarted(t, slow)
+			c.stop(r, cancel)
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("did not stop")
+			}
+			recs, _, _ := r.s.App.Runs.Read(2026, 1)
+			if len(recs) != 1 || recs[0].Verdict != runs.Cancelled || recs[0].Reason != c.reason {
+				t.Fatalf("recorded %+v", recs)
+			}
+		})
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 )
 
 // Short timings: the behaviour is the same at 300 ms and 30 minutes.
@@ -27,6 +28,7 @@ type runLog struct {
 	finished  int
 	overlap   bool
 	active    int
+	reasons   []string // why each cancelled run was cancelled (runs.CancelOf)
 }
 
 // runner returns a Run that takes d unless cancelled, recording overlaps.
@@ -42,8 +44,10 @@ func (l *runLog) runner(d time.Duration) func(ctx context.Context) {
 		defer func() { l.mu.Lock(); l.active--; l.mu.Unlock() }()
 		select {
 		case <-ctx.Done():
+			_, why := runs.CancelOf(ctx)
 			l.mu.Lock()
 			l.cancelled++
+			l.reasons = append(l.reasons, why)
 			l.mu.Unlock()
 		case <-time.After(d):
 			l.mu.Lock()
@@ -104,6 +108,9 @@ func TestLoopNewerSaveCancelsTheRunInProgress(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	if _, c, f := log.counts(); c != 1 || f != 1 || log.overlap {
 		t.Fatalf("cancelled %d finished %d overlap %v", c, f, log.overlap)
+	}
+	if log.reasons[0] != runs.ReasonWatcher {
+		t.Fatalf("superseded run cancelled as %q", log.reasons[0])
 	}
 	// Stopping cancels a run in progress too, and waits for it.
 	ch <- "a"

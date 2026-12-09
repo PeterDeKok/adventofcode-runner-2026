@@ -90,6 +90,10 @@ const (
 	Unverified = "unverified" // no proven answer exists for this input
 	TimedOut   = "timed_out"  // hit the time limit
 	Failed     = "failed"     // build error, crash, or no executor
+	// Cancelled: the run was stopped before it finished (Reason says why:
+	// ReasonCancelButton, ...). It never counts: no best time,
+	// determinism check, README, commit Runtime or benchmark takes it.
+	Cancelled = "cancelled"
 )
 
 // VariantProfile is the variant of a profile run (aoc profile): the
@@ -144,8 +148,8 @@ type Record struct {
 	Answer             string `json:"answer,omitempty" doc:"what the solution printed (last non-empty stdout line)"`
 	Expected           string `json:"expected,omitempty" doc:"the answer it was judged against"`
 	ExpectedProvenance string `json:"expected_provenance,omitempty" doc:"provenance of expected: accepted | attested | confirmed | suggested"`
-	Verdict            string `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed"`
-	Reason             string `json:"reason,omitempty" doc:"why a run failed"`
+	Verdict            string `json:"verdict" doc:"correct | wrong | unverified | timed_out | failed | cancelled (stopped before it finished: it never counts)"`
+	Reason             string `json:"reason,omitempty" doc:"why a run failed; for cancelled: cancel button | client gone | watcher | shutdown | interrupted"`
 	Gate               bool   `json:"gate,omitempty" doc:"a confirmed sample: failing it blocks the personal run"`
 
 	Executor string `json:"executor,omitempty" doc:"declared executor (go, node)"`

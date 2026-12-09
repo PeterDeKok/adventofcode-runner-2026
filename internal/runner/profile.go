@@ -241,7 +241,7 @@ func latestProfile(dataDir string, recs []runs.Record, req ProfileRequest, input
 	sol := solutionField(req.Solution)
 	for i := len(recs) - 1; i >= 0; i-- {
 		x := recs[i]
-		if !x.Profiled() || x.Part != req.Part || x.Solution != sol || x.Input != input || x.Profile == nil || !ok(x) {
+		if !x.Profiled() || x.Cancelled() || x.Part != req.Part || x.Solution != sol || x.Input != input || x.Profile == nil || !ok(x) {
 			continue
 		}
 		dir := runs.FilesDir(dataDir, x.Year, x.Day, x.ID)
@@ -264,9 +264,12 @@ func (r *Runner) profileBatch(ctx context.Context, req ProfileRequest, c *contra
 	b := &batch{r: r, req: Request{Year: req.Year, Day: req.Day, Part: req.Part, Solution: req.Solution, RepoDir: c.Dir, Mode: contract.ModeSpeed},
 		c: c, commit: commit, dirty: dirty, code: code, built: map[string]*executor.Result{}, prof: job}
 	defer b.harness.Close()
-	rec := b.run(ctx, e)
 	if ctx.Err() != nil {
 		return nil, ErrCancelled
+	}
+	rec := b.run(ctx, e)
+	if ctx.Err() != nil {
+		return nil, r.cancelled(ctx, rec)
 	}
 	if err := r.Runs.Append(rec); err != nil {
 		return nil, err

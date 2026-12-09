@@ -30,7 +30,7 @@ import (
 // WatchCycle is what a watcher does after a save, the same as `aoc run`
 // (and r): the part's samples, then the personal input unless a confirmed
 // sample failed or samples-only is on. Its runs are recorded as watch runs,
-// with their output; a cancelled run is not recorded.
+// with their output; a cancelled run is recorded as cancelled (runner).
 func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 	return func(ctx context.Context, set watch.Settings, state func(string)) (watch.Result, bool) {
 		cur := watch.StateSamples
@@ -58,7 +58,8 @@ func WatchCycle(a *app.App, ex executor.Executor) watch.Cycle {
 }
 
 // WatchBaseline is what a watcher's code must differ from to run: the code
-// hash of the latest run of the day and part (any trigger: aoc run, r, t, a
+// hash of the latest run (not cancelled: its code never finished running)
+// of the day and part (any trigger: aoc run, r, t, a
 // watch run) of the same solution in the same repo; with none, the
 // untouched template's (app.TemplateDayHash), so a freshly scaffolded day
 // is not run. A run without a code hash (older runs), or a repo without
@@ -79,7 +80,7 @@ func WatchBaseline(a *app.App, home string) func(watch.Settings) watch.Baseline 
 		recs, _, _ := a.Runs.Read(set.Year, set.Day)
 		for i := len(recs) - 1; i >= 0; i-- {
 			r := recs[i]
-			if r.Part != set.Part || solutionName(r.Solution) != solutionName(set.Solution) ||
+			if r.Cancelled() || r.Part != set.Part || solutionName(r.Solution) != solutionName(set.Solution) ||
 				(r.Repo != "" && set.Repo != "" && filepath.Clean(r.Repo) != filepath.Clean(set.Repo)) {
 				continue
 			}
@@ -132,7 +133,7 @@ func sampleNote(rec runs.Record) string {
 	switch rec.Verdict {
 	case runs.Wrong:
 		return fmt.Sprintf("%s: got %s, want %s", what, rec.Answer, rec.Expected)
-	case runs.Failed, runs.TimedOut:
+	case runs.Failed, runs.TimedOut, runs.Cancelled:
 		return what + ": " + rec.Reason
 	}
 	return what + ": " + rec.Verdict

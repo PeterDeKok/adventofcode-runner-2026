@@ -150,7 +150,7 @@ func init() {
 						in = "mine"
 					}
 					fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s %s\t%s\t%s\t%s\t%s\t%s\n", r.At.Local().Format("Jan 02 15:04:05"), r.Part, orStr(r.Solution, contract.Main), contract.RunMode(r.Variant), in, r.Input[:8],
-						orDash(r.Answer), r.Verdict, dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
+						orDash(r.Answer), verdictText(r), dur(r.Metrics.WallNS), cpu(r.Metrics), mem(r.Metrics.PeakRSS))
 				}
 				return tw.Flush()
 			}
@@ -292,6 +292,15 @@ func latestAnswer(l runs.Log, year, day, part int, solution string) (string, str
 		return "", "", fmt.Errorf("no run of your input by solution %s for part %d; run `aoc run %d -s %s` or pass the answer", solution, part, day, solution)
 	}
 	return "", "", fmt.Errorf("no run of your input for part %d to take an answer from; run `aoc run %d` or pass the answer", part, day)
+}
+
+// verdictText is a run's verdict in `aoc runs`: a cancelled run says why
+// ("cancelled · cancel button").
+func verdictText(r runs.Record) string {
+	if r.Cancelled() && r.Reason != "" {
+		return r.Verdict + " · " + r.Reason
+	}
+	return r.Verdict
 }
 
 // runAnswer is what run id printed (`aoc submit -run ID` without ANSWER).

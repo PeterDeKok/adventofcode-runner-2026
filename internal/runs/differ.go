@@ -53,12 +53,12 @@ func (s Sighting) Key() Group {
 
 // Sightings are the run log's answers that can be compared: runs with a
 // code hash (older ones have none and are never compared) that printed an
-// answer and neither failed nor timed out. recs is the day's whole log, so
+// answer and neither failed, timed out nor was cancelled. recs is the day's whole log, so
 // Seq matches the dashboard's #N.
 func Sightings(recs []Record) []Sighting {
 	var out []Sighting
 	for i, r := range recs {
-		if r.Code == "" || r.Answer == "" || r.Verdict == Failed || r.Verdict == TimedOut || r.Profiled() {
+		if r.Code == "" || r.Answer == "" || r.Verdict == Failed || r.Verdict == TimedOut || r.Cancelled() || r.Profiled() {
 			continue
 		}
 		out = append(out, Sighting{Code: r.Code, Input: r.Input, Personal: r.Personal, Part: r.Part, Solution: r.Solution,

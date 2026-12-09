@@ -20,6 +20,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/team"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
@@ -351,8 +352,15 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	if a.UpdateURL != "" {
 		s.UpdateExe = c.Getenv("AOC_UPDATE_EXE")
 	}
-	ctx, stop := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
+	// The daemon's context ends when it is stopped (a signal, aoc daemon
+	// stop) with the shutdown cause, so the runs it interrupts record why.
+	shutdown := runs.CancelledBy(runs.ReasonShutdown)
+	sig, stopSig := signal.NotifyContext(c, syscall.SIGINT, syscall.SIGTERM)
+	defer stopSig()
+	ctx, stopCtx := context.WithCancelCause(c)
+	stop := func() { stopCtx(shutdown) }
 	defer stop()
+	context.AfterFunc(sig, stop)
 	s.ctx, s.stop = ctx, stop
 
 	// The control socket first: a second daemon for this data dir refuses.
@@ -444,8 +452,14 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	hs := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	cs := s.controlServer()
 	go cs.Serve(cln)
+	shut := make(chan struct{})
 	go func() {
+		defer close(shut)
 		<-ctx.Done()
+		// The command in progress and the watch runs first: they record
+		// their interrupted runs (cancelled: shutdown) before the
+		// connections close.
+		s.stopRuns(shutdown)
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		hs.Shutdown(sctx)
@@ -468,6 +482,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 	if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-shut // Serve returns at once on Shutdown: let the runs and connections finish
 	return nil
 }
 

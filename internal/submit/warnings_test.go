@@ -158,6 +158,12 @@ func TestWarnUncleanRun(t *testing.T) {
 			r.run(runs.Record{InputKind: inputs.KindSample, Input: r.samples[1].ID, Verdict: runs.Failed, Code: "c1"})
 			return r.run(runs.Record{Answer: "1234", Verdict: runs.Unverified, Code: "c1"})
 		}, "run #6 is not clean: samples of its code: sample 2 failed"},
+		"a cancelled sample run is not its last": {func(r *wrig) string {
+			r.run(runs.Record{InputKind: inputs.KindSample, Input: r.samples[0].ID, Answer: "7", Verdict: runs.Correct, Code: "c1"})
+			r.run(runs.Record{InputKind: inputs.KindSample, Input: r.samples[1].ID, Verdict: runs.Failed, Code: "c1"})
+			r.run(runs.Record{InputKind: inputs.KindSample, Input: r.samples[1].ID, Verdict: runs.Cancelled, Reason: runs.ReasonWatcher, Code: "c1"})
+			return r.run(runs.Record{Answer: "1234", Verdict: runs.Unverified, Code: "c1"})
+		}, "run #4 is not clean: samples of its code: sample 2 failed"},
 		"another solution's samples do not count": {func(r *wrig) string {
 			r.clean("c1", "1")
 			return r.run(runs.Record{Answer: "1234", Verdict: runs.Unverified, Code: "c1", Solution: "fast"})

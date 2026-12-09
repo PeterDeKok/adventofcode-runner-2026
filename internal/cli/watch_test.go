@@ -245,6 +245,11 @@ func TestWatchBaseline(t *testing.T) {
 			t.Errorf("mode %q samples only %v: %+v, want %+v", c.mode, c.samples, got, c.want)
 		}
 	}
+	// A cancelled run never finished running its code: never a baseline.
+	a.Runs.Append(runs.Record{Year: 2026, Day: 3, Part: 1, Code: "half-run", Repo: repo, Verdict: runs.Cancelled, Reason: runs.ReasonWatcher})
+	if got := baseline(full); got != (watch.Baseline{Code: "s-gate", Run: 7}) {
+		t.Errorf("after a cancelled run: %+v", got)
+	}
 	if got := UnchangedText(watch.Baseline{Code: "p1", Run: 12}); got != "no change since run #12" {
 		t.Errorf("%q", got)
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -51,6 +52,9 @@ type Runner struct {
 	// profilers, as resolved: built-in, release or local); nil: the
 	// built-in recipes. aoc profile refuses executors without pprof.
 	Profilers func(executor string) []string
+	// Log gets a line per cancelled run ("run cancelled: <reason>"; the
+	// daemon's journal); nil for none.
+	Log *slog.Logger
 }
 
 // Request is one `aoc run`.
@@ -82,7 +86,9 @@ type Outcome struct {
 }
 
 // ErrCancelled means the request's context ended mid-run. The interrupted
-// run is not recorded: it says nothing about the solution.
+// run is recorded as cancelled, with why (runs.CancelOf); it says nothing
+// about the solution, so nothing counts it. A run that had not started is
+// not recorded.
 var ErrCancelled = errors.New("run cancelled")
 
 // ErrNoInput means the personal input has not been fetched.
@@ -161,9 +167,12 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		if exp == nil {
 			continue
 		}
-		rec := b.run(ctx, s)
 		if ctx.Err() != nil {
 			return out, ErrCancelled
+		}
+		rec := b.run(ctx, s)
+		if ctx.Err() != nil {
+			return out, r.cancelled(ctx, rec)
 		}
 		rec.Gate = exp.Provenance == inputs.Confirmed
 		if err := r.Runs.Append(rec); err != nil {
@@ -184,9 +193,12 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		return out, nil
 	}
 	for _, e := range main {
-		rec := b.run(ctx, e)
 		if ctx.Err() != nil {
 			return out, ErrCancelled
+		}
+		rec := b.run(ctx, e)
+		if ctx.Err() != nil {
+			return out, r.cancelled(ctx, rec)
 		}
 		if err := r.Runs.Append(rec); err != nil {
 			return out, err
@@ -195,6 +207,22 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 		out.Main = append(out.Main, rec)
 	}
 	return out, nil
+}
+
+// cancelled records a run its context interrupted (runs.MarkCancelled),
+// says so in the journal and the progress, and returns ErrCancelled (or
+// the error recording it gave).
+func (r *Runner) cancelled(ctx context.Context, rec runs.Record) error {
+	rec = rec.MarkCancelled(ctx)
+	if err := r.Runs.Append(rec); err != nil {
+		return err
+	}
+	r.recorded(rec)
+	if r.Log != nil {
+		r.Log.Info("run cancelled: "+rec.Reason, "year", rec.Year, "day", rec.Day, "part", rec.Part, "run", rec.ID, "verdict", rec.Verdict)
+	}
+	r.progress("part %d: %s (%s)\n", rec.Part, rec.Verdict, rec.Reason)
+	return ErrCancelled
 }
 
 func (r *Runner) recorded(rec runs.Record) {
@@ -209,7 +237,7 @@ func describe(rec runs.Record) string {
 		return fmt.Sprintf("(%s)", rec.Answer)
 	case runs.Wrong:
 		return fmt.Sprintf("(got %q, want %q)", rec.Answer, rec.Expected)
-	case runs.Failed, runs.TimedOut:
+	case runs.Failed, runs.TimedOut, runs.Cancelled:
 		return "(" + rec.Reason + ")"
 	}
 	return ""

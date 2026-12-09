@@ -31,6 +31,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/daycode"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/unlock"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
@@ -377,7 +378,9 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 type runningCmd struct {
 	Args    []string  `json:"args"`
 	Started time.Time `json:"started"`
-	cancel  context.CancelFunc
+	// cancel ends the command's context with why (runs.CancelledBy), which
+	// a run it interrupts records.
+	cancel  context.CancelCauseFunc
 	stopped bool
 }
 
@@ -401,8 +404,40 @@ func (s *Server) Cancel() ([]string, bool) {
 		return nil, false
 	}
 	s.running.stopped = true
-	s.running.cancel()
+	s.running.cancel(runs.CancelledBy(runs.ReasonCancelButton))
 	return s.running.Args, true
+}
+
+// stopRuns cancels whatever runs code with cause (the daemon stopping:
+// runs.ReasonShutdown): the command in progress and the watch runs. It
+// waits a moment for them to record their interrupted runs.
+func (s *Server) stopRuns(cause error) {
+	s.cmdMu.Lock()
+	if s.running != nil {
+		s.running.stopped = true
+		s.running.cancel(cause)
+	}
+	var wr []*watchRun
+	for r := range s.watchRuns {
+		wr = append(wr, r)
+		r.cancel(cause)
+	}
+	s.cmdMu.Unlock()
+	deadline := time.After(2 * time.Second)
+	for _, r := range wr {
+		select {
+		case <-r.done:
+		case <-deadline:
+			return
+		}
+	}
+	for s.Running() != nil {
+		select {
+		case <-deadline:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
@@ -428,8 +463,13 @@ type cmdIO struct {
 }
 
 func (s *Server) runCommand(ctx context.Context, args []string, cio cmdIO) commandResponse {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// The request's context ends when its client goes away; the command's
+	// gets that as its cause, unless something said why first (the cancel
+	// button, the daemon stopping), so an interrupted run records why.
+	req := ctx
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(req))
+	defer cancel(nil)
+	defer context.AfterFunc(req, func() { cancel(runs.CancelledBy(runs.ReasonClientGone)) })()
 	if queuesBench(args) {
 		// It queues a benchmark and follows it: the worker takes the slot
 		// for the job, so holding it here would wait on itself.
@@ -467,7 +507,7 @@ func (s *Server) claim(args []string) bool {
 	if s.running != nil {
 		return false
 	}
-	s.running = &runningCmd{Args: args, Started: time.Now(), cancel: func() {}}
+	s.running = &runningCmd{Args: args, Started: time.Now(), cancel: func(error) {}}
 	return true
 }
 

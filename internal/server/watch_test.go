@@ -126,7 +126,8 @@ func TestWatchFromTheDashboard(t *testing.T) {
 	}
 
 	// A save during a slow watch run starts it; a command that runs code
-	// cancels it (not recorded) and runs at once.
+	// cancels it (recorded as cancelled by the watcher, no result) and runs
+	// at once.
 	os.WriteFile(filepath.Join(repo, "slow"), nil, 0o644)
 	os.WriteFile(filepath.Join(repo, "d01", "answer"), []byte("43\n"), 0o644)
 	r.dayUntil("the slow watch run", func(dv dayView) bool { return dv.Watch.State == watch.StateSamples })
@@ -138,8 +139,12 @@ func TestWatchFromTheDashboard(t *testing.T) {
 		t.Fatalf("command: %+v after %s", res, time.Since(start))
 	}
 	dv = r.dayUntil("the watcher idle again", func(dv dayView) bool { return dv.Watch.State == watch.StateIdle })
-	if n := len(watchRuns(t, r)); n != before || dv.Watch.Runs != 2 {
-		t.Fatalf("the cancelled watch run was recorded: %d watch runs (was %d), %d results", n, before, dv.Watch.Runs)
+	ws := watchRuns(t, r)
+	if n := len(ws); n != before+1 || dv.Watch.Runs != 2 {
+		t.Fatalf("the cancelled watch run: %d watch runs (was %d), %d results", n, before, dv.Watch.Runs)
+	}
+	if last := ws[len(ws)-1]; last.Verdict != runs.Cancelled || last.Reason != runs.ReasonWatcher || last.Answer != "" {
+		t.Fatalf("the cancelled watch run: %+v", last)
 	}
 
 	// From the command bar, the toggle does it.

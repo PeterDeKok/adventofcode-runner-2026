@@ -14,6 +14,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/watch"
 )
 
@@ -50,7 +51,7 @@ type watchers struct {
 
 // watchRun is a watch run in progress, which a command can cancel.
 type watchRun struct {
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
 
@@ -158,7 +159,7 @@ func (s *Server) watchTurn(ctx context.Context, state func(string)) (context.Con
 	for {
 		s.cmdMu.Lock()
 		if !s.benchSlot && (s.running == nil || !cli.RunsCode(s.running.Args)) {
-			rctx, cancel := context.WithCancel(ctx)
+			rctx, cancel := context.WithCancelCause(ctx)
 			run := &watchRun{cancel: cancel, done: make(chan struct{})}
 			if s.watchRuns == nil {
 				s.watchRuns = map[*watchRun]struct{}{}
@@ -169,7 +170,7 @@ func (s *Server) watchTurn(ctx context.Context, state func(string)) (context.Con
 				s.cmdMu.Lock()
 				delete(s.watchRuns, run)
 				s.cmdMu.Unlock()
-				cancel()
+				cancel(nil)
 				close(run.done)
 			}, nil
 		}
@@ -192,17 +193,19 @@ func (s *Server) watchTurn(ctx context.Context, state func(string)) (context.Con
 	}
 }
 
-// preemptWatchRuns cancels the watch runs in progress and waits for them;
-// called with the command slot taken, so no new one starts meanwhile.
+// preemptWatchRuns cancels the watch runs in progress (a command runs the
+// code anyway: the watch run is superseded, runs.ReasonWatcher) and waits
+// for them; called with the command slot taken, so no new one starts
+// meanwhile.
 func (s *Server) preemptWatchRuns() {
 	s.cmdMu.Lock()
-	var runs []*watchRun
+	var wr []*watchRun
 	for r := range s.watchRuns {
-		runs = append(runs, r)
-		r.cancel()
+		wr = append(wr, r)
+		r.cancel(runs.CancelledBy(runs.ReasonWatcher))
 	}
 	s.cmdMu.Unlock()
-	for _, r := range runs {
+	for _, r := range wr {
 		<-r.done
 	}
 }

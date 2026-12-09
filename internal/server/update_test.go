@@ -40,7 +40,7 @@ func TestDashboardUpdate(t *testing.T) {
 	}
 	// Not while a command runs.
 	r.s.cmdMu.Lock()
-	r.s.running = &runningCmd{Args: []string{"run", "1"}, Started: time.Now(), cancel: func() {}}
+	r.s.running = &runningCmd{Args: []string{"run", "1"}, Started: time.Now(), cancel: func(error) {}}
 	r.s.cmdMu.Unlock()
 	if w := r.do("POST", "/api/update/apply", "127.0.0.1:8026", "http://127.0.0.1:8026", r.s.Token, map[string]bool{"major": true}); w.Code != http.StatusConflict {
 		t.Fatalf("installed while busy: %d", w.Code)

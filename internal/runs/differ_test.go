@@ -45,12 +45,13 @@ func TestDifferentCodeIsNotADisagreement(t *testing.T) {
 // Failed and timed-out runs have no answer to compare; a failure's partial
 // output is not an answer either.
 func TestFailedRunsAreNotCompared(t *testing.T) {
-	log := []Record{rec(1, "c1", "7291", Unverified), rec(2, "c1", "12", Failed), rec(3, "c1", "", TimedOut), rec(4, "c1", "13", TimedOut)}
+	log := []Record{rec(1, "c1", "7291", Unverified), rec(2, "c1", "12", Failed), rec(3, "c1", "", TimedOut), rec(4, "c1", "13", TimedOut),
+		rec(5, "c1", "14", Cancelled)}
 	if ds := Disagreements(Sightings(log)); len(ds) != 0 {
 		t.Fatalf("%+v", ds)
 	}
 	// A wrong run did answer: it is compared.
-	log = append(log, rec(5, "c1", "7290", Wrong))
+	log = append(log, rec(6, "c1", "7290", Wrong))
 	if ds := Disagreements(Sightings(log)); len(ds) != 1 {
 		t.Fatalf("%+v", ds)
 	}

@@ -547,7 +547,8 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 				sv.Original, _ = readCapped(o.InputPath(), 4096)
 			}
 			for i := len(views) - 1; i >= 0; i-- {
-				if views[i].Input == e.ID && views[i].Part == p {
+				// A cancelled run says nothing about the sample.
+				if views[i].Input == e.ID && views[i].Part == p && !views[i].Cancelled() {
 					last := views[i]
 					sv.Last = &last
 					break
@@ -599,7 +600,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for i := len(views) - 1; i >= 0; i-- {
-			if views[i].Personal && views[i].Part == p && pv.Latest == nil {
+			if views[i].Personal && views[i].Part == p && pv.Latest == nil && !views[i].Cancelled() {
 				latest := views[i]
 				pv.Latest = &latest
 			}
