@@ -9,6 +9,12 @@ import (
 // wait (the benchmark gate failed) go back to the queue and are skipped for
 // the rest of this pass. It returns ErrBusy when another worker runs.
 //
+// Each job waits for its turn first (Turn): the daemon's command slot,
+// held for the job and given back after it, so waiting interactive work
+// goes between jobs. Benchmark mode is on while a job runs; it goes off
+// before the turn is given to waiting work (Waiting) and when the queue is
+// empty, and on again for the next job.
+//
 // Cancelling ctx puts the job in progress back in the queue, as if never
 // started; a cancel cause (context.WithCancelCause) becomes part of its
 // note: "interrupted (daemon restart)". Benchmark mode is switched off on
@@ -20,58 +26,78 @@ func (e *Engine) Work(ctx context.Context, q Queue, onJob func(Job)) error {
 		return err
 	}
 	defer w.Unlock()
-	if e.Mode != nil {
-		if queued, _ := q.List(Queued); len(queued) > 0 {
+	modeOn := false
+	setMode := func(ctx context.Context, on bool) {
+		if e.Mode == nil || modeOn == on {
+			return
+		}
+		switch {
+		case on:
 			if err := e.Mode.On(ctx); err != nil {
 				e.logf("benchmark mode: %v\n", err)
+				return
+			}
+			e.logf("benchmark mode on\n")
+		default:
+			if err := e.Mode.Off(ctx); err != nil {
+				e.logf("benchmark mode: %v\n", err)
 			} else {
-				e.logf("benchmark mode on\n")
-				defer func() {
-					// Restore even when interrupted.
-					if err := e.Mode.Off(context.Background()); err != nil {
-						e.logf("benchmark mode: %v\n", err)
-					} else {
-						e.logf("benchmark mode off\n")
-					}
-				}()
+				e.logf("benchmark mode off\n")
 			}
 		}
+		modeOn = on
 	}
+	// Restore even when interrupted.
+	defer setMode(context.Background(), false)
 	skip := map[string]bool{}
 	for {
+		release := func() {}
+		if e.Turn != nil {
+			if release, err = e.Turn(ctx); err != nil {
+				return err
+			}
+		}
 		j, ok, err := w.Next(e.Clock.Now(), skip)
 		if err != nil || !ok {
+			setMode(context.Background(), false)
+			release()
 			return err
 		}
+		setMode(ctx, true)
 		e.logf("job %s\n", j)
 		e.progress(Progress{Job: j.ID, Phase: PhaseStarting})
 		sum, err := e.Do(ctx, j)
 		if ctx.Err() != nil {
 			// Interrupted: back in the queue, as if never started.
 			w.Defer(j, interrupted(ctx))
+			setMode(context.Background(), false)
+			release()
 			return ctx.Err()
 		}
 		if errors.Is(err, ErrDeferred) {
 			skip[j.ID] = true
 			if derr := w.Defer(j, err.Error()); derr != nil {
+				release()
 				return derr
 			}
 			j.Deferred = err.Error()
-			if onJob != nil {
-				onJob(j)
+		} else {
+			j.Summary = &sum
+			if err != nil {
+				j.Error = err.Error()
 			}
-			continue
-		}
-		j.Summary = &sum
-		if err != nil {
-			j.Error = err.Error()
-		}
-		if ferr := w.Finish(j, e.Clock.Now()); ferr != nil {
-			return ferr
+			if ferr := w.Finish(j, e.Clock.Now()); ferr != nil {
+				release()
+				return ferr
+			}
 		}
 		if onJob != nil {
 			onJob(j)
 		}
+		if e.Waiting != nil && e.Waiting() {
+			setMode(context.Background(), false) // what waits runs as usual
+		}
+		release()
 	}
 }
 

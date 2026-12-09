@@ -312,6 +312,78 @@ func TestUntrustedRepoContractLinksAreRefused(t *testing.T) {
 	}
 }
 
+// Requests queue behind a running job instead of being refused, and a
+// request equal to a queued or running job (year, day, parts, code, force)
+// reports that job instead of queueing it again; so does a part a queued
+// both-parts job covers.
+func TestRequestDedupe(t *testing.T) {
+	q := Queue{Root: t.TempDir()}
+	now := time.Date(2026, 12, 4, 6, 0, 0, 0, time.UTC)
+	mine := func(code string, force bool, parts ...int) Job {
+		return Job{Created: now, Trigger: TriggerManual, Year: 2026, Days: []int{4}, Force: force,
+			Mine: &Mine{Repo: "/repo", Parts: parts, Code: code}}
+	}
+	req := func(j Job) Requested {
+		t.Helper()
+		r, err := q.Request(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	p2 := req(mine("c1", false, 2))
+	if p2.Duplicate || p2.Position != 1 || p2.Note() != "queued (#1)" {
+		t.Fatalf("first: %+v %q", p2, p2.Note())
+	}
+	// p2 runs; p1 queues behind it, and asking again for p2 reports it.
+	w, err := q.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Unlock()
+	if j, ok, _ := w.Next(now, nil); !ok || j.ID != p2.Job.ID {
+		t.Fatalf("next: %+v", j)
+	}
+	if r := req(mine("c1", false, 2)); !r.Duplicate || r.Job.ID != p2.Job.ID || r.Position != 0 || r.Note() != "already running" {
+		t.Fatalf("p2 again: %+v %q", r, r.Note())
+	}
+	p1 := req(mine("c1", false, 1))
+	if p1.Duplicate || p1.Position != 1 {
+		t.Fatalf("p1 behind p2: %+v", p1)
+	}
+	if r := req(mine("c1", false, 1)); !r.Duplicate || r.Job.ID != p1.Job.ID || r.Note() != "already queued (#1)" {
+		t.Fatalf("p1 again: %+v %q", r, r.Note())
+	}
+	// Other code, or force, is another request.
+	if r := req(mine("c2", false, 1)); r.Duplicate || r.Position != 2 || r.Note() != "queued (#2)" {
+		t.Fatalf("other code: %+v", r)
+	}
+	if r := req(mine("c1", true, 1)); r.Duplicate || r.Position != 3 {
+		t.Fatalf("forced: %+v", r)
+	}
+	// Both parts of new code queue; a part of it is covered.
+	both := req(mine("c3", false))
+	if both.Duplicate || both.Position != 4 {
+		t.Fatalf("both: %+v", both)
+	}
+	if r := req(mine("c3", false, 2)); !r.Duplicate || r.Job.ID != both.Job.ID || r.Note() != "already queued (#4)" {
+		t.Fatalf("covered part: %+v", r)
+	}
+	if r := req(mine("c3", false, 1, 2)); !r.Duplicate || r.Job.ID != both.Job.ID {
+		t.Fatalf("both parts spelled out: %+v", r)
+	}
+	// Team jobs: the same members and days are a duplicate.
+	team := Job{Created: now, Trigger: TriggerManual, Year: 2026, Members: []string{"bo", "al"}, Days: []int{2, 1}}
+	first := req(team)
+	team.Members, team.Days = []string{"al", "bo"}, []int{1, 2}
+	if r := req(team); !r.Duplicate || r.Job.ID != first.Job.ID {
+		t.Fatalf("team again: %+v", r)
+	}
+	if qs, _ := q.List(Queued); len(qs) != 5 {
+		t.Fatalf("%d queued, want 5", len(qs))
+	}
+}
+
 func TestQueue(t *testing.T) {
 	q := Queue{Root: t.TempDir()}
 	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)

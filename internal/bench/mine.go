@@ -30,6 +30,9 @@ type Mine struct {
 	Parts     []int    `json:"parts,omitempty" doc:"parts (empty: both)"`
 	Solutions []string `json:"solutions,omitempty" doc:"solutions (empty: main; [\"all\"]: every declared one)"`
 	NoTeam    bool     `json:"no_team,omitempty" doc:"keep the results local even when they could go to the team"`
+	// Code tells requests apart (Queue.Request): the job measures the
+	// tree as it is when it starts, whatever this says.
+	Code string `json:"code,omitempty" doc:"hash of the day's code when the benchmark was requested: an equal request for the same code is not queued again (absent: older jobs)"`
 }
 
 // MineLimit is the time limit for one run of your own code without a team

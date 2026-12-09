@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/formats"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
@@ -319,4 +321,149 @@ func (j Job) Label() string {
 		s += " (team)"
 	}
 	return s
+}
+
+// What names a job as a queue shows it: Label with the part, solution and
+// force flag, "2026 day 4 part 1 · fast · forced".
+func (j Job) What() string {
+	s := j.Label()
+	if j.Mine != nil {
+		if len(j.Mine.Parts) == 1 {
+			s += fmt.Sprintf(" part %d", j.Mine.Parts[0])
+		}
+		if len(j.Mine.Solutions) > 0 {
+			s += " · " + strings.Join(j.Mine.Solutions, ",")
+		}
+	} else if len(j.Members) > 0 {
+		s += " · " + strings.Join(j.Members, ",")
+	}
+	if j.Force {
+		s += " · forced"
+	}
+	return s
+}
+
+// Requested is the answer to a benchmark request: the job that will do it,
+// its place (0: running, 1: next in line), and whether it was there already.
+type Requested struct {
+	Job       Job
+	Position  int
+	Duplicate bool
+}
+
+// Note is what a request says: "queued (#2)", "already queued (#1)" or
+// "already running".
+func (r Requested) Note() string {
+	switch {
+	case r.Position == 0:
+		return "already running"
+	case r.Duplicate:
+		return fmt.Sprintf("already queued (#%d)", r.Position)
+	}
+	return fmt.Sprintf("queued (#%d)", r.Position)
+}
+
+// Request queues a job unless an equal one is running or a queued one
+// covers it (Covers), in which case it reports that one. A request never
+// waits for or is refused by a running job: it queues behind it. Your own
+// code is told apart by the day's code hash at request time (Mine.Code).
+func (q Queue) Request(j Job) (Requested, error) {
+	if m := j.Mine; m != nil && m.Code == "" && len(j.Days) == 1 {
+		cp := *m
+		cp.Code = repofiles.DayHash(m.Repo, j.Days[0])
+		j.Mine = &cp
+	}
+	if err := os.MkdirAll(q.Root, 0o755); err != nil {
+		return Requested{}, err
+	}
+	// Requests take turns, so two equal ones cannot both be queued.
+	l, err := store.LockFile(filepath.Join(q.Root, "request.lock"))
+	if err != nil {
+		return Requested{}, err
+	}
+	defer l.Unlock()
+	// Queued before running: a job a worker takes meanwhile moves from
+	// the first to the second, so it is seen either way.
+	queued, err := q.List(Queued)
+	if err != nil {
+		return Requested{}, err
+	}
+	running, err := q.List(Running)
+	if err != nil {
+		return Requested{}, err
+	}
+	for _, r := range running {
+		if sameRequest(r, j) {
+			return Requested{Job: r, Position: 0, Duplicate: true}, nil
+		}
+	}
+	for i, x := range queued {
+		if Covers(x, j) {
+			return Requested{Job: x, Position: i + 1, Duplicate: true}, nil
+		}
+	}
+	added, err := q.Add(j)
+	if err != nil {
+		return Requested{}, err
+	}
+	return Requested{Job: added, Position: len(queued) + 1}, nil
+}
+
+// Covers reports whether a queued job does what a request asks: the same
+// year, days, force flag, members (the team's) or repo, code and solutions
+// (your own), and every part the request asks for.
+func Covers(queued, req Job) bool {
+	if !sameScope(queued, req) {
+		return false
+	}
+	if queued.Mine == nil {
+		return true
+	}
+	have := partSet(queued.Mine.Parts)
+	for p := range partSet(req.Mine.Parts) {
+		if !have[p] {
+			return false
+		}
+	}
+	return true
+}
+
+// sameRequest: the same scope and the same parts.
+func sameRequest(a, b Job) bool {
+	return sameScope(a, b) && (a.Mine == nil || maps.Equal(partSet(a.Mine.Parts), partSet(b.Mine.Parts)))
+}
+
+// sameScope compares two jobs on everything but the parts.
+func sameScope(a, b Job) bool {
+	if a.Year != b.Year || a.Force != b.Force || a.NoPush != b.NoPush || (a.Mine == nil) != (b.Mine == nil) || !sameSet(a.Days, b.Days) {
+		return false
+	}
+	if a.Mine == nil {
+		return sameSet(a.Members, b.Members)
+	}
+	return a.Mine.Repo == b.Mine.Repo && a.Mine.Code == b.Mine.Code && a.Mine.NoTeam == b.Mine.NoTeam && sameSet(a.Mine.Solutions, b.Mine.Solutions)
+}
+
+// partSet is the parts a job measures (none listed: both).
+func partSet(ps []int) map[int]bool {
+	if len(ps) == 0 {
+		return map[int]bool{1: true, 2: true}
+	}
+	out := map[int]bool{}
+	for _, p := range ps {
+		out[p] = true
+	}
+	return out
+}
+
+// sameSet compares two lists as sets.
+func sameSet[T comparable](a, b []T) bool {
+	set := func(xs []T) map[T]bool {
+		m := map[T]bool{}
+		for _, x := range xs {
+			m[x] = true
+		}
+		return m
+	}
+	return maps.Equal(set(a), set(b))
 }

@@ -95,6 +95,13 @@ type Engine struct {
 	// OnProgress, when set, is told where the running job is: when it
 	// starts, at each phase and after every round of runs.
 	OnProgress func(Progress)
+	// Turn, when set, is asked before each job (Work): it returns once a
+	// job may run (the daemon's command slot) with the function that gives
+	// the turn back after the job, or the context's error.
+	Turn func(ctx context.Context) (release func(), err error)
+	// Waiting, when set, reports whether interactive work waits for the
+	// turn: benchmark mode goes off before the turn is given back to it.
+	Waiting func() bool
 
 	job string // the job Do runs (for OnProgress)
 	// hs prepares the timing harness's builds for the job Do runs.

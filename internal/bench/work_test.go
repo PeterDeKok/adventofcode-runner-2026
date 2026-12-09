@@ -43,6 +43,57 @@ func TestWorkInterruptedRequeuesAndModeOff(t *testing.T) {
 	}
 }
 
+// The worker takes its turn (the daemon's command slot) per job and gives
+// it back between jobs; when interactive work waits for it, benchmark mode
+// goes off first, so that work runs as usual, and on again for the next
+// job. A turn that never comes (cancelled) takes no job.
+func TestWorkTakesATurnPerJob(t *testing.T) {
+	r := newRig(t)
+	q := Queue{Root: t.TempDir()}
+	for d := 1; d <= 2; d++ {
+		q.Add(Job{Created: r.e.Clock.Now().Add(time.Duration(d) * time.Second), Trigger: TriggerManual, Year: 2026, Members: []string{"ada"}, Days: []int{d}})
+	}
+	mode := &fakeMode{m: r.m}
+	r.e.Mode = mode
+	var seq []string
+	modeState := func() string {
+		if r.m.gateOK {
+			return "on"
+		}
+		return "off"
+	}
+	waiting := true // a command waits after the first job, not after the second
+	r.e.Turn = func(context.Context) (func(), error) {
+		seq = append(seq, "turn")
+		return func() { seq = append(seq, "release(mode "+modeState()+")") }, nil
+	}
+	r.e.Waiting = func() bool { w := waiting; waiting = false; return w }
+	if err := r.e.Work(context.Background(), q, func(j Job) { seq = append(seq, "job "+j.Label()+" (mode "+modeState()+")") }); err != nil {
+		t.Fatal(err)
+	}
+	want := "turn,job 2026 day 1 (team) (mode on),release(mode off),turn,job 2026 day 2 (team) (mode on),release(mode on),turn,release(mode off)"
+	if got := strings.Join(seq, ","); got != want {
+		t.Fatalf("worker went\n  %s\nwant\n  %s", got, want)
+	}
+	if mode.on != 2 || mode.off != 2 {
+		t.Fatalf("mode on %d off %d", mode.on, mode.off)
+	}
+
+	// Cancelled while waiting for the turn: the job stays queued.
+	q.Add(Job{Created: r.e.Clock.Now(), Trigger: TriggerManual, Year: 2026, Members: []string{"ada"}, Days: []int{1}, Force: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	r.e.Turn = func(ctx context.Context) (func(), error) { cancel(); <-ctx.Done(); return nil, ctx.Err() }
+	if err := r.e.Work(ctx, q, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("work: %v", err)
+	}
+	if queued, _ := q.List(Queued); len(queued) != 1 {
+		t.Fatalf("queued after a cancelled turn: %+v", queued)
+	}
+	if mode.on != 2 {
+		t.Fatal("benchmark mode on without a job")
+	}
+}
+
 // At daemon start, jobs left running by a worker that is gone go back in
 // the queue; a live worker's job is left alone.
 func TestRecoverOrphans(t *testing.T) {
