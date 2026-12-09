@@ -153,7 +153,9 @@ describe("after both parts", () => {
     const m = solveStrip(input({ part: 2 }, { parts: solved, code_dir: "/repo/d07", commit: { day: 7, parts: ["abc", "abc"], changed: true }, benchmarks: [bench(1, "abc"), bench(2, "abc")] }));
     expect(m.state).toBe("commit");
     expect(m.next[0].text).toBe("~ d07/ changed since commit");
-    expect(m.next[1]).toMatchObject({ tone: "stale", stale: true });
+    // Label first, the mark after it, as the done step's "· bench ◷ — b".
+    expect(m.next[1]).toMatchObject({ text: "· bench ◷", tone: "stale" });
+    expect(m.next[1].stale).toBeFalsy();
   });
   it("done: committed, bench as a status item, the next open day", () => {
     const m = solveStrip(input({ part: 2, nextDay: 8 }, { parts: benched, commit: { day: 7, parts: ["abc", "abc"] }, benchmarks: [bench(1, "abc1234"), bench(2, "abc1234")] }));
