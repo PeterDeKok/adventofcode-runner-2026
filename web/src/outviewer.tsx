@@ -37,6 +37,10 @@ export function OutViewer(props: {
   const [, setTick] = useState(0);
   useEffect(() => source.subscribe(() => setTick((t) => t + 1)), [source]);
   const box = useRef<HTMLDivElement>(null);
+  // Where the viewer itself last scrolled to (following): the scroll event
+  // that follows says nothing of the reader, even when more lines came in
+  // meanwhile and that is no longer the end.
+  const ours = useRef<number | null>(null);
   const [top, setTop] = useState(0);
   const [follow, setFollow] = useState(!!props.live);
   const [q, setQ] = useState("");
@@ -50,7 +54,7 @@ export function OutViewer(props: {
   // A new source (another run, another view) starts at the top, or at the end when live.
   useEffect(() => {
     setTop(0); setHit(null); setSearchNote(""); setFollow(!!props.live);
-    if (box.current) box.current.scrollTop = 0;
+    if (box.current) { ours.current = 0; box.current.scrollTop = 0; } // ours: not the reader scrolling up
   }, [source, props.live]);
   useEffect(() => { source.want(win.first, win.first + win.n); }, [source, win.first, win.n, count]);
   // Following: every change scrolls to the end, before the paint.
@@ -61,6 +65,7 @@ export function OutViewer(props: {
     if (follow && props.live) {
       const end = Math.max(0, win.total - el.clientHeight);
       if (Math.abs(el.scrollTop - end) > 1) el.scrollTop = end;
+      ours.current = el.scrollTop;
       if (top !== el.scrollTop) setTop(el.scrollTop);
     }
   });
@@ -69,7 +74,10 @@ export function OutViewer(props: {
     const el = box.current;
     if (!el) return;
     setTop(el.scrollTop);
-    if (props.live) setFollow(atEnd(el.scrollTop, el.clientHeight, win.total));
+    if (!props.live) return;
+    if (ours.current !== null && Math.abs(el.scrollTop - ours.current) < 2) return;
+    ours.current = null;
+    setFollow(atEnd(el.scrollTop, el.clientHeight, win.total));
   };
   const jump = (line: number, place = 0) => {
     const el = box.current;
