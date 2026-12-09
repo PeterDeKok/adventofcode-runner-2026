@@ -49,10 +49,16 @@ type Session struct {
 }
 
 type prep struct {
-	err   error
-	build string // the harness build command (after the solution's)
-	bin   string // the harness binary, as builds and runs see it
-	aux   map[string][]byte
+	err  error
+	gen  *Gen
+	pkg  string // the package directory, as builds see it
+	aux  string // the harness's own directory, as builds and runs see it
+	join func(...string) string
+	// files are the build's aux files (executor.Spec.Aux) for a guest,
+	// relative to its workspace; nil for native builds, which read them
+	// from aux on the host.
+	files  map[string][]byte
+	auxRel string // aux relative to the guest's workspace ("" natively)
 }
 
 // Close removes the session's temporary files.
@@ -79,21 +85,37 @@ func (s *Session) Apply(c *contract.Contract, plan contract.Plan, day, part int,
 		return a
 	}
 	rel := c.SolutionDir(day, solution)
-	p := s.prepare(filepath.Join(c.Dir, rel), rel, contract.Tags(contract.RunMode(mode)), plan.Build, w)
+	tags := contract.Tags(contract.RunMode(mode))
+	p := s.prepare(filepath.Join(c.Dir, rel), rel, tags, false, w)
 	if p.err != nil {
 		a.Note = fmt.Sprintf("timing harness: %s in %s; timed as a process", p.err, rel)
 		return a
 	}
-	a.Active, a.Aux = true, p.aux
-	a.Plan.Build = p.build
-	a.Plan.BuildKey = contract.BuildKey(p.build, mode)
+	a.Active, a.Aux = true, p.files
 	q := contract.ShellQuote
-	a.Plan.Run = fmt.Sprintf("[ -x %s ] && exec %s %d %s; %s", q(p.bin), q(p.bin), part, q(input), plan.Run)
+	bin := p.join(p.aux, "bin")
+	harness := fmt.Sprintf(`cd %s && go build -overlay %s -tags %s -o %s . || { echo %s >&2; rm -f %s; }`,
+		q(p.pkg), q(p.join(p.aux, "overlay.json")), q(tags), q(bin), q(BuildFailed), q(bin))
+	a.Plan.Build = afterUserBuild(plan.Build, harness)
+	a.Plan.BuildKey = contract.BuildKey(a.Plan.Build, mode)
+	a.Plan.Run = fmt.Sprintf("[ -x %s ] && exec %s %d %s; %s", q(bin), q(bin), part, q(input), plan.Run)
 	return a
 }
 
-func (s *Session) prepare(hostDir, rel, tags, userBuild string, w Where) *prep {
-	key := strings.Join([]string{hostDir, rel, tags, userBuild, w.Guest}, "\x00")
+// afterUserBuild runs the harness's build after the contract's own.
+func afterUserBuild(userBuild, harness string) string {
+	if strings.TrimSpace(userBuild) == "" {
+		return harness
+	}
+	return "( " + userBuild + " ) || exit $?; " + harness
+}
+
+// prepare generates a package's harness (the profile variant or the
+// timing one) once per session and puts its files where the build reads
+// them: natively a temporary directory, in a guest the workspace's hidden
+// .aoc-harness-<id> (the build's aux files).
+func (s *Session) prepare(hostDir, rel, tags string, profiled bool, w Where) *prep {
+	key := strings.Join([]string{hostDir, rel, tags, fmt.Sprint(profiled), w.Guest}, "\x00")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.preps[key]; ok {
@@ -108,54 +130,44 @@ func (s *Session) prepare(hostDir, rel, tags, userBuild string, w Where) *prep {
 	if w.Guest != "" {
 		goos, goarch = "linux", "amd64" // the executor images
 	}
-	g, err := Generate(Target{Dir: hostDir, Tags: tags, GOOS: goos, GOARCH: goarch})
+	g, err := Generate(Target{Dir: hostDir, Tags: tags, GOOS: goos, GOARCH: goarch, Profile: profiled})
 	if err != nil {
 		p.err = err
 		return p
 	}
-	var pkg, aux string
-	join := filepath.Join
+	p.gen = g
+	p.join = filepath.Join
 	if w.Guest != "" {
 		// Inside the guest's copy of the repo, so the binary goes along
 		// to the run VMs with the rest of the build's workspace.
-		join = path.Join
-		auxRel := ".aoc-harness-" + g.ID
-		pkg, aux = path.Join(w.Guest, filepath.ToSlash(rel)), path.Join(w.Guest, auxRel)
-		p.aux = map[string][]byte{path.Join(auxRel, "overlay.json"): g.Overlay(pkg, path.Join(aux, "src"), join)}
+		p.join = path.Join
+		p.auxRel = ".aoc-harness-" + g.ID
+		p.pkg, p.aux = path.Join(w.Guest, filepath.ToSlash(rel)), path.Join(w.Guest, p.auxRel)
+		p.files = map[string][]byte{path.Join(p.auxRel, "overlay.json"): g.Overlay(p.pkg, path.Join(p.aux, "src"), p.join)}
 		for n, b := range g.Sources {
-			p.aux[path.Join(auxRel, "src", n)] = b
+			p.files[path.Join(p.auxRel, "src", n)] = b
 		}
-	} else {
-		dir, err := os.MkdirTemp("", "aoc-harness-"+g.ID+"-")
-		if err != nil {
-			p.err = err
-			return p
-		}
-		s.dirs = append(s.dirs, dir)
-		pkg, aux = hostDir, dir
-		if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
-			p.err = err
-			return p
-		}
-		for n, b := range g.Sources {
-			if err := os.WriteFile(filepath.Join(dir, "src", n), b, 0o644); err != nil {
-				p.err = err
-				return p
-			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, "overlay.json"), g.Overlay(pkg, filepath.Join(dir, "src"), join), 0o644); err != nil {
+		return p
+	}
+	dir, err := os.MkdirTemp("", "aoc-harness-"+g.ID+"-")
+	if err != nil {
+		p.err = err
+		return p
+	}
+	s.dirs = append(s.dirs, dir)
+	p.pkg, p.aux = hostDir, dir
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		p.err = err
+		return p
+	}
+	for n, b := range g.Sources {
+		if err := os.WriteFile(filepath.Join(dir, "src", n), b, 0o644); err != nil {
 			p.err = err
 			return p
 		}
 	}
-	p.bin = join(aux, "bin")
-	q := contract.ShellQuote
-	harness := fmt.Sprintf(`cd %s && go build -overlay %s -tags %s -o %s . || { echo %s >&2; rm -f %s; }`,
-		q(pkg), q(join(aux, "overlay.json")), q(tags), q(p.bin), q(BuildFailed), q(p.bin))
-	if strings.TrimSpace(userBuild) == "" {
-		p.build = harness
-	} else {
-		p.build = "( " + userBuild + " ) || exit $?; " + harness
+	if err := os.WriteFile(filepath.Join(dir, "overlay.json"), g.Overlay(p.pkg, filepath.Join(dir, "src"), p.join), 0o644); err != nil {
+		p.err = err
 	}
 	return p
 }

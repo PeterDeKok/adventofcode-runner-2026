@@ -18,6 +18,11 @@
 // aocHarness_<id>_origMain, the report helper aocHarness_<id>_report and
 // the imports, aliased aocHarness_<id>_os and so on. A solution's own
 // os, fmt, start or harness cannot clash with any of them.
+//
+// The profile variant (Target.Profile, Session.ApplyProfile; aoc profile)
+// is built the same way with another main: solve in a loop with
+// runtime/pprof on, every answer compared with the first, the profiles
+// written to $AOC_OUT (see profile.go).
 package harness
 
 import (
@@ -42,7 +47,7 @@ import (
 
 // version changes whenever the generated code changes, so its hash (the
 // ID, hence the build key) does too.
-const version = "aoc-harness/1"
+const version = "aoc-harness/2"
 
 // Name prefixes: the file is FilePrefix+ID+".go", identifiers IdentPrefix+ID+"_...".
 const (
@@ -55,6 +60,9 @@ type Target struct {
 	Dir          string // the package's directory on the host (sources are read here)
 	Tags         string // build tags, comma-separated (contract.Tags)
 	GOOS, GOARCH string // the platform the build is for (files are picked as go build picks them)
+	// Profile generates the profile variant (aoc profile): solve in a
+	// loop with runtime/pprof on, instead of one timed call.
+	Profile bool
 }
 
 // Gen is a generated harness: the sources the overlay swaps in or adds.
@@ -72,7 +80,7 @@ var ErrNoSolve = errors.New("no func solve(part int, input string) (R, error)")
 
 // builtins the harness and the signature check rely on: a package that
 // declares one of these at package level is not given a harness.
-var builtins = []string{"int", "int64", "string", "error", "len", "uintptr", "nil", "true", "false"}
+var builtins = []string{"int", "int64", "string", "error", "len", "uintptr", "nil", "true", "false", "append", "byte", "bool"}
 
 // Generate inspects the package and generates its harness. An error says
 // why the package gets none (the run is then timed as a process).
@@ -176,7 +184,7 @@ func Generate(t Target) (*Gen, error) {
 	// harness (and hits the build cache); the next hash when anything in
 	// the directory already uses the name.
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00", version, strings.Join(ctx.BuildTags, ","))
+	fmt.Fprintf(h, "%s\x00%s\x00%v\x00", version, strings.Join(ctx.BuildTags, ","), t.Profile)
 	for _, f := range files {
 		fmt.Fprintf(h, "%s\x00%d\x00", f.name, len(f.src))
 		h.Write(f.src)
@@ -228,7 +236,11 @@ func Generate(t Target) (*Gen, error) {
 		}
 		g.Sources[f.name] = src
 	}
-	g.Sources[g.File] = generate(id)
+	if t.Profile {
+		g.Sources[g.File] = profileSource(id)
+	} else {
+		g.Sources[g.File] = generate(id)
+	}
 	return g, nil
 }
 
