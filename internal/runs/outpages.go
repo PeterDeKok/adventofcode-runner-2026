@@ -142,76 +142,109 @@ func scanRecording(path string, from int64, f func(off int64, o outLine) bool) e
 
 // IndexOutput reads a recording once and indexes one view of it.
 func IndexOutput(path, view string) (*OutputIndex, error) {
-	streams, ok := OutputViews[view]
-	if !ok {
+	if _, ok := OutputViews[view]; !ok {
 		return nil, fmt.Errorf("no output view %q", view)
 	}
+	all, err := IndexOutputViews(path)
+	if err != nil {
+		return nil, err
+	}
+	return all[view], nil
+}
+
+// viewIndexer builds one view's index as the recording is read.
+type viewIndexer struct {
+	idx     *OutputIndex
+	vt      viewText
+	cur     OutputPage
+	started bool
+	nls     int
+	last    byte
+}
+
+func (x *viewIndexer) finish() {
+	x.cur.Lines = x.nls
+	if x.last != '\n' {
+		x.cur.Lines++
+	}
+	x.idx.Pages = append(x.idx.Pages, x.cur)
+	x.idx.Lines += x.cur.Lines
+	x.started, x.nls = false, 0
+}
+
+func (x *viewIndexer) add(off int64, o outLine) {
+	before := x.vt.nl
+	p := x.vt.piece(o)
+	x.idx.Bytes += int64(len(p))
+	for base := 0; base < len(p); {
+		if !x.started {
+			x.cur, x.started = OutputPage{Off: off, Skip: base, NL: before}, true
+		}
+		rest := p[base:]
+		var take int
+		closing := false
+		if x.cur.Bytes < OutputPageBytes {
+			take = min(len(rest), OutputPageBytes-x.cur.Bytes)
+		} else if i := strings.IndexByte(rest, '\n'); i >= 0 && x.cur.Bytes+i+1 <= OutputPageMax {
+			take, closing = i+1, true
+		} else {
+			take = min(len(rest), OutputPageMax-x.cur.Bytes)
+			closing = x.cur.Bytes+take == OutputPageMax
+		}
+		x.nls += strings.Count(rest[:take], "\n")
+		x.last = rest[take-1]
+		x.cur.Bytes += take
+		base += take
+		if closing {
+			x.finish()
+		}
+	}
+}
+
+// IndexOutputViews reads a recording once and indexes every view of it
+// (a viewer opening a run's details asks for several).
+func IndexOutputViews(path string) (map[string]*OutputIndex, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	idx := &OutputIndex{size: st.Size(), mod: st.ModTime()}
-	vt := viewText{streams: streams, nl: true}
-	var cur OutputPage
-	started, nls, last := false, 0, byte('\n')
-	finish := func() {
-		cur.Lines = nls
-		if last != '\n' {
-			cur.Lines++
-		}
-		idx.Pages = append(idx.Pages, cur)
-		idx.Lines += cur.Lines
-		started, nls = false, 0
+	var common OutputIndex
+	xs := map[string]*viewIndexer{}
+	for v, streams := range OutputViews {
+		xs[v] = &viewIndexer{idx: &OutputIndex{}, vt: viewText{streams: streams, nl: true}, last: '\n'}
 	}
 	err = scanRecording(path, 0, func(off int64, o outLine) bool {
 		switch o.stream {
 		case "cut":
-			idx.Cut = true
+			common.Cut = true
 		case StreamTrim:
 			var n int64
 			fmt.Sscanf(o.data, "… %d bytes", &n)
-			idx.Trimmed += n
+			common.Trimmed += n
 		case StreamOut, StreamErr:
-			idx.Writes++
-			idx.Recorded += int64(len(o.data))
+			common.Writes++
+			common.Recorded += int64(len(o.data))
 		default:
-			idx.Recorded += int64(len(o.data))
+			common.Recorded += int64(len(o.data))
 		}
-		before := vt.nl
-		p := vt.piece(o)
-		idx.Bytes += int64(len(p))
-		for base := 0; base < len(p); {
-			if !started {
-				cur, started = OutputPage{Off: off, Skip: base, NL: before}, true
-			}
-			rest := p[base:]
-			var take int
-			closing := false
-			if cur.Bytes < OutputPageBytes {
-				take = min(len(rest), OutputPageBytes-cur.Bytes)
-			} else if i := strings.IndexByte(rest, '\n'); i >= 0 && cur.Bytes+i+1 <= OutputPageMax {
-				take, closing = i+1, true
-			} else {
-				take = min(len(rest), OutputPageMax-cur.Bytes)
-				closing = cur.Bytes+take == OutputPageMax
-			}
-			nls += strings.Count(rest[:take], "\n")
-			last = rest[take-1]
-			cur.Bytes += take
-			base += take
-			if closing {
-				finish()
-			}
+		for _, x := range xs {
+			x.add(off, o)
 		}
 		return true
 	})
 	if err != nil {
 		return nil, err
 	}
-	if started {
-		finish()
+	out := map[string]*OutputIndex{}
+	for v, x := range xs {
+		if x.started {
+			x.finish()
+		}
+		i := x.idx
+		i.Recorded, i.Cut, i.Trimmed, i.Writes, i.size, i.mod = common.Recorded, common.Cut, common.Trimmed, common.Writes, st.Size(), st.ModTime()
+		out[v] = i
 	}
-	return idx, nil
+	return out, nil
 }
 
 // ReadOutputPage returns page k of a view's text.
@@ -366,7 +399,7 @@ type OutputIndexes struct {
 }
 
 // outputIndexCache is how many views' indexes are kept.
-const outputIndexCache = 16
+const outputIndexCache = 32 // 8 recordings, every view
 
 // Get returns the index of path's view, from the cache when the file is
 // unchanged. A missing recording is fs.ErrNotExist.
@@ -382,7 +415,10 @@ func (c *OutputIndexes) Get(path, view string) (*OutputIndex, error) {
 		return idx, nil
 	}
 	c.mu.Unlock()
-	idx, err := IndexOutput(path, view)
+	if _, ok := OutputViews[view]; !ok {
+		return nil, fmt.Errorf("no output view %q", view)
+	}
+	all, err := IndexOutputViews(path)
 	if err != nil {
 		return nil, err
 	}
@@ -391,15 +427,18 @@ func (c *OutputIndexes) Get(path, view string) (*OutputIndex, error) {
 	if c.items == nil {
 		c.items = map[string]*OutputIndex{}
 	}
-	if _, ok := c.items[key]; !ok {
-		c.order = append(c.order, key)
+	for v, idx := range all {
+		k := v + "\x00" + path
+		if _, ok := c.items[k]; !ok {
+			c.order = append(c.order, k)
+		}
+		c.items[k] = idx
 	}
-	c.items[key] = idx
 	for len(c.order) > outputIndexCache {
 		delete(c.items, c.order[0])
 		c.order = c.order[1:]
 	}
-	return idx, nil
+	return all[view], nil
 }
 
 // EachChunk calls f with each chunk of a recording, in order, reading it
