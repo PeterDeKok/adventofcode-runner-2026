@@ -61,6 +61,40 @@ func TestBootAndExec(t *testing.T) {
 	}
 }
 
+// A VM streams each stream up to its agent's limit: 256 MiB for an agent
+// with stream256, so 20 MiB of each arrives whole and stdout is not over
+// its limit; an older agent stops at 16 MiB and says the rest was cut.
+// Either way only stdout's end comes back in the result.
+func TestStreamsPastOldLimitInVM(t *testing.T) {
+	dir := assetsDir(t)
+	ctx := context.Background()
+	s, err := Start(ctx, SessionOptions{Assets: dir, Executor: "node", CPUs: 2, MemoryMB: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const n = 20 << 20
+	cmd := fmt.Sprintf("head -c %d /dev/zero | tr '\\0' a; echo; echo 42; head -c %d /dev/zero | tr '\\0' b >&2", n, n)
+	var sent [3]int
+	r, _, err := s.Exec(ctx, agent.Exec{Command: cmd, Dir: "/work"}, func(st executor.Stream, _ time.Duration, p []byte) { sent[st] += len(p) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("agent %s caps %v: sent %v, cut %v, overflow %v", s.Hello.BuildName(), s.Hello.Caps, sent, r.OutputCut, r.StdoutOverflow)
+	if len(r.Stdout) > agent.ResultStdoutMax {
+		t.Fatalf("result stdout %d bytes", len(r.Stdout))
+	}
+	if !s.Hello.Has(agent.CapStream256) {
+		if !r.StdoutOverflow || !r.OutputCut || sent[executor.Stdout] > agent.StreamMaxOld {
+			t.Fatalf("older agent: %+v sent %v", r, sent)
+		}
+		return
+	}
+	if r.ExitCode != 0 || r.StdoutOverflow || r.OutputCut || sent[executor.Stdout] != n+4 || sent[executor.Stderr] != n || !strings.HasSuffix(string(r.Stdout), "a\n42\n") {
+		t.Fatalf("exit %d overflow %v cut %v sent %v", r.ExitCode, r.StdoutOverflow, r.OutputCut, sent)
+	}
+}
+
 func pinnedKernel(t *testing.T) string {
 	v, _, err := PinnedKernel()
 	if err != nil {
