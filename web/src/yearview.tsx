@@ -116,7 +116,7 @@ function TimeCell({ t }: { t?: PartTime }) {
   if (!t) return <td className="num muted">–</td>;
   if (t.ns === 0) return <td className="num muted" title="solved, but no correct run or benchmark here">no run</td>;
   const m = timeMark(t);
-  return <td className="num" title={m.title}>{duration(t.ns)}{m.mark === "b≈" && <span className="warn"> ≈</span>}</td>;
+  return <td className="num" title={m.title}>{duration(t.ns)}{m.mark === "b≈" && <span className="warn"> ≈</span>}{m.older && <span className="muted"> °</span>}</td>;
 }
 
 /** The axis' decade lines, behind the bars and boxes of a cell. */
@@ -260,7 +260,7 @@ function YearTable(props: YearViewProps & { rows: DayRow[] }) {
         </tbody>
       </table>
       <p className="note yo-note">
-        bar: runtime of the code now (your benchmark median, ≈ gate failed; else its fastest correct dev run; hover a time for which), log scale: each tick is 10× slower
+        bar: runtime of the code now (your benchmark median, ≈ gate failed, ° older method; else its fastest correct dev run; hover a time for which), log scale: each tick is 10× slower
         {" · "}solved in: {basisText(basis)}{basis === "unlock" ? " (the current year)" : " (a past year; hover for the time from unlock)"}
         {v.rank_why && <span title={v.rank_why}> · no leaderboard rank: {v.rank_why}</span>}
         {" · "}commit: ✓ committed · ~ changed since the commit · – none

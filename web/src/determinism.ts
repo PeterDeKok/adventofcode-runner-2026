@@ -5,6 +5,7 @@
 // twice" mark, and nothing here starts a run by itself.
 import type { BenchVersion, Part, PartTime, Run } from "./api";
 import { quote } from "./format";
+import { OLDER_METHOD } from "./oldermethod";
 
 /** A run's mark: "⚠ same code, different answers: #4 7291 · #6 7290", or null. */
 export function differsLabel(r: Pick<Run, "differs">): string | null {
@@ -38,12 +39,13 @@ export function benchUnreliable(v: Pick<BenchVersion, "nondeterministic" | "diff
  * gate failed) or r (no benchmark of the code now: its fastest dev run).
  * Unreliable (nondeterministic) benchmarks never get here: the server skips them.
  */
-export function timeMark(t: PartTime): { mark: string; title: string } {
+export function timeMark(t: PartTime): { mark: string; title: string; older?: boolean } {
   const solve = t.timing === "harness" ? " · the solve call alone (aoc's timing harness), not the process" : "";
   if (t.source !== "bench") return { mark: "r", title: "no benchmark of the code now: its fastest correct dev run (not a benchmark)" + solve };
-  return t.canonical
+  const m = t.canonical
     ? { mark: "b", title: "benchmark median of the code now" + solve }
     : { mark: "b≈", title: "benchmark median of the code now (gate failed: not comparable)" + solve };
+  return t.older_method ? { ...m, title: `${m.title} · ${OLDER_METHOD}`, older: true } : m;
 }
 
 /**

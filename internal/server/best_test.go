@@ -29,8 +29,11 @@ func TestDayAndYearTakeTheSameTime(t *testing.T) {
 	}
 	bn := func(code string, solve int64, gate string, answers ...string) bench.LocalResult {
 		return bench.LocalResult{Day: 2, Part: 1, Input: e.ID, Personal: true, Verdict: runs.Correct, Bench: gate, Code: code,
-			WallNS: []int64{9 * solve, 9 * solve, 9 * solve}, SolveNS: []int64{solve, solve, solve}, Timing: runs.TimingHarness, Answers: answers}
+			WallNS: []int64{9 * solve, 9 * solve, 9 * solve}, SolveNS: []int64{solve, solve, solve}, Timing: runs.TimingHarness, Answers: answers,
+			Protocol: bench.Protocol}
 	}
+	older := bn(now, 6_300_000, "canonical")
+	older.Protocol = 1
 	for _, tc := range []struct {
 		name    string
 		recs    []runs.Record
@@ -49,6 +52,9 @@ func TestDayAndYearTakeTheSameTime(t *testing.T) {
 		{"nondeterministic does not: an older benchmark of the same code",
 			nil, []bench.LocalResult{bn(now, 6_300_000, "canonical", "7", "7"), bn(now, 10, "canonical", "7", "8")},
 			&bestView{NS: 6_300_000, Timing: runs.TimingHarness, Source: "bench", Canonical: true}},
+		{"an older method's benchmark counts, marked °",
+			nil, []bench.LocalResult{older},
+			&bestView{NS: 6_300_000, Timing: runs.TimingHarness, Source: "bench", Canonical: true, OlderMethod: true}},
 		{"nothing of the code now", []runs.Record{run("hash-old", 10)}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,7 +65,7 @@ func TestDayAndYearTakeTheSameTime(t *testing.T) {
 			yt := solvedTime(tc.benches, tc.recs, st, 2026, 2, 1, now)
 			want := partTime{Day: 2, Part: 1}
 			if tc.want != nil {
-				want.NS, want.Source, want.Canonical = tc.want.NS, tc.want.Source, tc.want.Canonical
+				want.NS, want.Source, want.Canonical, want.OlderMethod = tc.want.NS, tc.want.Source, tc.want.Canonical, tc.want.OlderMethod
 				if tc.want.Timing == runs.TimingHarness {
 					want.Timing = runs.TimingHarness
 				}

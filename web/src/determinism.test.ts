@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Part, PartTime, Run } from "./api";
 import { benchUnreliable, differsLabel, differsSummary, runAgainLine, timeMark } from "./determinism";
+import { OLDER_METHOD } from "./oldermethod";
 
 let seq = 100;
 function run(p: Partial<Run>): Run {
@@ -34,6 +35,10 @@ describe("benchmarks", () => {
     expect(timeMark({ ...t, source: "run" }))
       .toEqual({ mark: "r", title: "no benchmark of the code now: its fastest correct dev run (not a benchmark)" });
     expect(timeMark({ ...t, timing: "harness" }).title).toBe("benchmark median of the code now · the solve call alone (aoc's timing harness), not the process");
+  });
+  it("say when a year overview's benchmark is of an older method (°)", () => {
+    const t: PartTime = { day: 1, part: 1, ns: 5, source: "bench", canonical: true, older_method: true };
+    expect(timeMark(t)).toEqual({ mark: "b", title: `benchmark median of the code now · ${OLDER_METHOD}`, older: true });
   });
 });
 

@@ -6,6 +6,7 @@ import type { DayTile, State, YearOverview, YearRef } from "./api";
 import { duration, pad2 } from "./format";
 import { calendarColumns, starFill, tileSub } from "./yearmodel";
 import { boxTimingMark } from "./timingmark";
+import { olderTotal } from "./oldermethod";
 
 /** "13.11 s" -> "13.11s": the 960 px header's runtimes. */
 const compact = (d: string) => d.replace(" ", "");
@@ -44,6 +45,7 @@ export function Header(props: {
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
   const ov = props.overview && props.overview.year === state.year ? props.overview : null;
   const allMark = boxTimingMark(ov?.all); // ⏱ all solve times; ~ solve and process times mixed
+  const olderMark = olderTotal(ov?.times ?? []); // ° some parts are benchmarks of an older method
   return (
     <header className="header">
       <div className="brand">
@@ -67,6 +69,7 @@ export function Header(props: {
             <span className="ys-short">{"\u00a0·\u00a0"}</span>
             <span><span className="ys-long">median <b>{duration(ov.all.median)}</b></span><b className="ys-short">{compact(duration(ov.all.median))}</b></span>
             {allMark && <span className={allMark.quiet ? "muted" : "warn"} title={allMark.title}>{" "}{allMark.mark}</span>}
+            {olderMark && <span className="muted" title={olderMark.title}>{" "}{olderMark.mark}</span>}
           </span>
         )}
         {props.tab === "mine" && (

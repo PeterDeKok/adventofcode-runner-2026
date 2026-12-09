@@ -215,11 +215,12 @@ export interface Preview {
   warnings?: Warning[]; hints?: Warning[];
 }
 /** A best time and where it comes from (server bestView): a benchmark median of the code now (canonical: it passed the gate), else its fastest correct dev run. */
-export interface BestTime { ns: number; timing: "harness" | "process"; source: "run" | "bench"; canonical?: boolean }
+export interface BestTime { ns: number; timing: "harness" | "process"; source: "run" | "bench"; canonical?: boolean; older_method?: boolean }
 export interface Part {
   part: number; accepted?: string; latest?: Run;
   // The part's best time (main solution, the code now; the year overview's): the benchmark median of the code now, else its fastest correct dev run; best_canonical: that benchmark passed the gate (absent on a bench: ≈).
   best_ns?: number; best_timing?: "harness" | "process"; best_source?: "run" | "bench"; best_canonical?: boolean;
+  best_older_method?: boolean; // that benchmark is of an older protocol: °
   default_answer?: string; from_run?: number; from_run_id?: string; preview?: Preview; wrong_count: number;
   from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, BestTime>;
@@ -260,6 +261,7 @@ export interface QueuedJob { job: string; position: number; what: string; day: b
 /** A solved part's time (the main solution, the code now): its benchmark median, else its fastest correct dev run. */
 export interface PartTime {
   day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean;
+  older_method?: boolean; // a benchmark of an older protocol: °
   timing?: "harness"; // ns is the solve call alone (aoc's timing harness), not the process
 }
 export interface BoxStats {

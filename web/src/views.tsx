@@ -22,6 +22,7 @@ import { PROFILE_TAB, profileFacts } from "./profilemodel";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
 import { verdictClass, verdictText } from "./verdict";
+import { OLDER_METHOD } from "./oldermethod";
 
 /** The gateway's rate limiting, refreshed while shown. */
 export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> } }) {
@@ -464,7 +465,7 @@ function CommitLine({ s }: { s: CommitStatus }) {
 function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
     const st = p.star && starLine(p.star);
-    const best = bestText({ ns: p.best_ns, timing: p.best_timing, source: p.best_source, canonical: p.best_canonical });
+    const best = bestText({ ns: p.best_ns, timing: p.best_timing, source: p.best_source, canonical: p.best_canonical, older_method: p.best_older_method });
     return (
       <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · <span title={best.title}>{best.text}</span>
         {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}
@@ -665,7 +666,6 @@ function benchMarks(v: BenchVersion): string {
   return (v.canonical ? "" : " ≈") + (v.team ? " ⇡" : "") + (v.personal ? "" : " *") + (v.older_method ? " °" : "");
 }
 
-const OLDER_METHOD = "older method: measured before warmups ran in the measuring VM, so not comparable with current benchmarks; b measures it again";
 
 /** Your own benchmarks for the day: newest code version first, per solution and part. */
 /** Whether a history row is the result a cached benchmark reused (same part, measured then). */

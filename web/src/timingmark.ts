@@ -5,6 +5,7 @@
 // is quiet. Pure, so the views only place the marks.
 import type { BenchVersion, BoxStats, Run } from "./api";
 import { duration, runtime, SOLVE_TITLE } from "./format";
+import { OLDER_METHOD } from "./oldermethod";
 
 /** A mark after a time: its text, the tooltip, and whether it is quiet (muted) rather than a warning. */
 export interface TimingMark { mark: string; title: string; quiet: boolean }
@@ -67,7 +68,7 @@ export function boxTimingMark(b: Pick<BoxStats, "timing"> | null | undefined): T
  * it is the code's fastest correct dev run; the tooltip says which and how
  * it was timed.
  */
-export function bestText(b: { ns?: number; timing?: string; source?: string; canonical?: boolean }): { text: string; title: string } {
+export function bestText(b: { ns?: number; timing?: string; source?: string; canonical?: boolean; older_method?: boolean }): { text: string; title: string } {
   if (b.ns == null) return { text: duration(undefined), title: "no correct speed run or benchmark of the code now" };
   const solve = b.timing === "harness";
   const bench = b.source === "bench";
@@ -76,5 +77,6 @@ export function bestText(b: { ns?: number; timing?: string; source?: string; can
     ? `benchmark median of the code now${approx ? " (gate failed: not comparable)" : ""}`
     : "no benchmark of the code now: its fastest correct dev run (not a benchmark)";
   const how = solve ? SOLVE_TITLE : "process time, start to exit (no solve time from aoc's timing harness)";
-  return { text: `${duration(b.ns)}${solve ? " ⏱" : ""}${bench ? " bench" : " dev"}${approx ? " ≈" : ""}`, title: `${from} · ${how}` };
+  const older = bench && b.older_method; // ° (oldermethod.ts)
+  return { text: `${duration(b.ns)}${solve ? " ⏱" : ""}${bench ? " bench" : " dev"}${approx ? " ≈" : ""}${older ? " °" : ""}`, title: `${from} · ${how}${older ? ` · ${OLDER_METHOD}` : ""}` };
 }

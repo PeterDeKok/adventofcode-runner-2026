@@ -208,6 +208,9 @@ type bestView struct {
 	Source string `json:"source"` // bench: a benchmark median of the code now; run: its fastest correct speed run (a dev run, not a benchmark)
 	// Canonical: a benchmark that passed the gate (false on a bench: ≈).
 	Canonical bool `json:"canonical,omitempty"`
+	// OlderMethod: a benchmark measured by an older benchmark protocol
+	// (besttime.Best.OlderMethod): not comparable, marked °.
+	OlderMethod bool `json:"older_method,omitempty"`
 }
 
 // partBest is a part's best time for a solution ("" is main) and the day's
@@ -219,7 +222,7 @@ func partBest(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, 
 	if b == nil {
 		return nil
 	}
-	return &bestView{NS: b.NS, Timing: b.Timing, Source: b.Source, Canonical: b.Canonical}
+	return &bestView{NS: b.NS, Timing: b.Timing, Source: b.Source, Canonical: b.Canonical, OlderMethod: b.OlderMethod}
 }
 
 type dayView struct {
@@ -376,15 +379,17 @@ type partView struct {
 	// BestNS is the part's best time (partBest, the main solution, the
 	// code now; the year overview's time for it): a solve time when
 	// BestTiming is harness, else a process time; BestSource says whether
-	// a benchmark median or a dev run, and BestCanonical whether that
-	// benchmark passed the gate.
-	BestNS        *int64   `json:"best_ns,omitempty"`
-	BestTiming    string   `json:"best_timing,omitempty"`
-	BestSource    string   `json:"best_source,omitempty"`
-	BestCanonical bool     `json:"best_canonical,omitempty"`
-	Latest        *runView `json:"latest,omitempty"`
-	DefaultAnswer string   `json:"default_answer,omitempty"`
-	FromRun       int      `json:"from_run,omitempty"`
+	// a benchmark median or a dev run, BestCanonical whether that
+	// benchmark passed the gate, BestOlderMethod whether an older
+	// benchmark protocol measured it (°).
+	BestNS          *int64   `json:"best_ns,omitempty"`
+	BestTiming      string   `json:"best_timing,omitempty"`
+	BestSource      string   `json:"best_source,omitempty"`
+	BestCanonical   bool     `json:"best_canonical,omitempty"`
+	BestOlderMethod bool     `json:"best_older_method,omitempty"`
+	Latest          *runView `json:"latest,omitempty"`
+	DefaultAnswer   string   `json:"default_answer,omitempty"`
+	FromRun         int      `json:"from_run,omitempty"`
 	// FromRunID is that run's id: the submit box passes it to the preview
 	// and to `aoc submit -run`, so the warnings know the answer's source.
 	FromRunID string `json:"from_run_id,omitempty"`
@@ -581,7 +586,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	for p := 1; p <= 2; p++ {
 		pv := partView{Part: p}
 		if b := partBest(recs, benches, a.Inputs, year, day, p, contract.Main, timed); b != nil {
-			pv.BestNS, pv.BestTiming, pv.BestSource, pv.BestCanonical = runs.I64(b.NS), b.Timing, b.Source, b.Canonical
+			pv.BestNS, pv.BestTiming, pv.BestSource, pv.BestCanonical, pv.BestOlderMethod = runs.I64(b.NS), b.Timing, b.Source, b.Canonical, b.OlderMethod
 		}
 		if st, ok := stars[p]; ok {
 			pv.Star = newStarView(st)

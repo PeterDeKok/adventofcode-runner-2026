@@ -26,6 +26,8 @@ type partTime struct {
 	Source    string `json:"source"`              // bench | run
 	Timing    string `json:"timing,omitempty"`    // harness: NS is the solve call alone (aoc's timing harness); absent: the process
 	Canonical bool   `json:"canonical,omitempty"` // a benchmark that passed the gate
+	// OlderMethod: a benchmark measured by an older protocol (°).
+	OlderMethod bool `json:"older_method,omitempty"`
 }
 
 // boxStats summarise a set of times (nanoseconds); quartiles interpolate.
@@ -173,7 +175,7 @@ func solvedTime(local []bench.LocalResult, recs []runs.Record, st inputs.Store, 
 	if b == nil {
 		return t
 	}
-	t.NS, t.Source, t.Canonical = b.NS, b.Source, b.Canonical
+	t.NS, t.Source, t.Canonical, t.OlderMethod = b.NS, b.Source, b.Canonical, b.OlderMethod
 	if b.Timing == runs.TimingHarness {
 		t.Timing = b.Timing // partTime.Timing: harness or absent
 	}

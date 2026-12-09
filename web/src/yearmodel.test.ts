@@ -90,6 +90,10 @@ describe("a block's time", () => {
     expect(tileTime(tile(1, { stars: 2 }))).toEqual({ text: "solved", why: "p1 no timed run · p2 no timed run" });
     expect(tileTime(tile(1, { stars: 1 }))).toEqual({ text: "", why: "p1 no timed run · part 2 not solved" });
   });
+  it("says when a benchmark is of an older method (°)", () => {
+    expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), canonical: true, older_method: true }] })).why)
+      .toBe("p1 1.0 ms (bench ° older method) · part 2 not solved");
+  });
   it("says when a benchmark failed the gate", () => {
     expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), canonical: false }] })).why)
       .toBe("p1 1.0 ms (bench ≈) · part 2 not solved");

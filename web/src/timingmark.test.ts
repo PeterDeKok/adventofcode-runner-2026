@@ -63,6 +63,11 @@ describe("the part line's best time", () => {
     expect(b.title).toMatch(/^benchmark median of the code now \(gate failed: not comparable\) · /);
     expect(bestText({ ns: 23_000, timing: "harness", source: "bench", canonical: true }).text).toBe("23 µs ⏱ bench");
   });
+  it("marks a benchmark of an older method with °", () => {
+    const b = bestText({ ns: 23_000, timing: "harness", source: "bench", canonical: true, older_method: true });
+    expect(b.text).toBe("23 µs ⏱ bench °");
+    expect(b.title).toMatch(/ · older method: measured before warmups ran in the measuring VM/);
+  });
   it("has nothing without a time", () => {
     expect(bestText({}).text).toBe("–");
   });
