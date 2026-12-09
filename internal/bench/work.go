@@ -88,12 +88,12 @@ const (
 	PhaseStarting   = "starting"   // taken from the queue: copying, checking out, planning
 	PhaseBuilding   = "building"   // a build VM per build
 	PhaseQualifying = "qualifying" // the first run, judged before any timing
-	PhaseWarming    = "warming up" // warmup runs, not timed
-	PhaseMeasuring  = "measuring"  // the measured runs
+	PhaseMeasuring  = "measuring"  // the measured runs, each after its warmups in its own VM
 )
 
 // Progress is where a running job is. Done and Total count rounds of the
-// phase: one run of every entry still measured.
+// phase: one call (qualifying) or one measured run, after its warmups, of
+// every entry still measured.
 type Progress struct {
 	Job   string `json:"job"`
 	Phase string `json:"phase"`

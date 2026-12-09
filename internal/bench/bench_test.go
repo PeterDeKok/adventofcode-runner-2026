@@ -2,8 +2,11 @@ package bench
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -33,6 +36,8 @@ type testMachine struct {
 	alter func(input string, stdout []byte) []byte
 	// modes are the modes builds and run VMs were given.
 	modes []string
+	// sessions is the calls each run VM got, in boot order.
+	sessions []int
 }
 
 const testInput = "/aoc-test-input"
@@ -52,16 +57,22 @@ func (m *testMachine) Build(ctx context.Context, s executor.Spec) executor.Resul
 }
 func (m *testMachine) StartRun(_ context.Context, s executor.Spec) (Session, error) {
 	m.modes = append(m.modes, "run:"+s.Mode)
-	return &testSession{m: m, dir: s.Dir}, nil
+	m.sessions = append(m.sessions, 0)
+	return &testSession{m: m, dir: s.Dir, n: len(m.sessions) - 1}, nil
 }
 
 type testSession struct {
 	m   *testMachine
 	dir string
+	n   int // index in m.sessions
 }
 
 func (s *testSession) Run(ctx context.Context, o vm.RunOptions) (executor.Result, error) {
 	s.m.runs++
+	s.m.sessions[s.n]++
+	if !o.Fresh {
+		return executor.Result{}, errors.New("a benchmark call without a fresh workspace")
+	}
 	cmd := strings.ReplaceAll(o.Command, testInput, o.Input)
 	r := executor.Native{}.Run(ctx, executor.Spec{Executor: "go", Dir: s.dir, Command: cmd, Timeout: o.Timeout, Phase: "run", Report: o.Report})
 	r.ProcWall = r.Wall
@@ -548,5 +559,45 @@ run = "bin/fast {day} {part} {input}"
 	}
 	if b1 := r.result("bob", 1); b1.Results[0].Reason != "bench pin is not a declared solution" {
 		t.Fatalf("bad pin: %+v", b1.Results[0])
+	}
+}
+
+// Warmups warm the VM that measures (protocol 2): each measured round boots
+// one fresh run VM per entry, makes the warmup calls in it and then the
+// measured call, each in a fresh workspace. The qualifying round still runs
+// every entry of a build once in one VM.
+func TestWarmupsShareTheMeasuredVM(t *testing.T) {
+	r := newRig(t)
+	r.e.Warmups, r.e.Reps = 2, 3
+	if _, err := r.e.Do(context.Background(), Job{ID: "w", Trigger: TriggerManual, Year: 2026, Members: []string{"ada"}, Days: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	// ada day 1: 4 entries (2 parts × 2 inputs) of one build.
+	want := []int{4}
+	for i := 0; i < 3*4; i++ {
+		want = append(want, 1+2)
+	}
+	if fmt.Sprint(r.m.sessions) != fmt.Sprint(want) {
+		t.Fatalf("calls per run VM %v, want %v", r.m.sessions, want)
+	}
+	for _, res := range r.result("ada", 1).Results {
+		if res.Verdict != runs.Correct || len(res.WallNS) != 3 || res.Warmups != 2 || res.Protocol != Protocol {
+			t.Fatalf("result: %+v", res)
+		}
+	}
+}
+
+// The protocol is part of every cache key, so results measured by the
+// older protocol (a VM per warmup) are measured again.
+func TestProtocolInCacheKey(t *testing.T) {
+	legacy := func(parts ...string) string {
+		h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		return hex.EncodeToString(h[:12])
+	}
+	if Key("c", "v", "i", 1, "p", 1, "") == legacy("c", "v", "i", "1", "p", "1") {
+		t.Fatal("a key of the older protocol is still valid")
+	}
+	if Key("c", "v", "i", 1, "p", 1, "") == Key("c", "v", "i", 1, "p", 2, "") {
+		t.Fatal("the measurement is not in the key")
 	}
 }

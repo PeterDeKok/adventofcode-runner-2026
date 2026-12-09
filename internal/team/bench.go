@@ -50,12 +50,13 @@ type BenchResult struct {
 	SolveNS []int64 `json:"solve_ns,omitempty" doc:"the timing harness's solve times of the measured runs (absent: process timing); the team's comparisons use wall_ns"`
 	Timing  string  `json:"timing,omitempty" doc:"harness when solve_ns is present"`
 
-	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version (and the solution, unless main); a job skips entries whose key has a result"`
+	Key             string `json:"key,omitempty" doc:"cache key: commit, executor version, input, part, VM profile, measurement version, benchmark protocol (and the solution, unless main); a job skips entries whose key has a result"`
 	ExecutorVersion string `json:"executor_version,omitempty" doc:"VM kernel and image identity"`
 	Recipe          string `json:"recipe,omitempty" doc:"hash of the executor recipe the image was built from: the same on every machine, unlike the image"`
 	VMProfile       string `json:"vm_profile,omitempty" doc:"VM size, e.g. cpus=2,mem=2048"`
 	Measurement     int    `json:"measurement,omitempty" doc:"measurement version: 1 process timing, 2 the timing harness (solve_ns)"`
-	Warmups         int    `json:"warmups,omitempty" doc:"discarded warmup runs before the measured ones"`
+	Warmups         int    `json:"warmups,omitempty" doc:"discarded warmup calls before each measured one"`
+	Protocol        int    `json:"protocol,omitempty" doc:"benchmark protocol: 2, each measured run's warmups run in its own fresh VM just before it; absent (1): every warmup round booted its own VM, so warmups warmed nothing in the measuring VM"`
 }
 
 func init() {

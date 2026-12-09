@@ -103,7 +103,7 @@ func TestProgress(t *testing.T) {
 		}
 		seq = append(seq, p.Phase+" "+string(rune('0'+p.Done))+"/"+string(rune('0'+p.Total)))
 	}
-	want := "starting 0/0,building 0/1,qualifying 0/1,warming up 0/1,measuring 0/3,measuring 1/3,measuring 2/3,measuring 3/3"
+	want := "starting 0/0,building 0/1,qualifying 0/1,measuring 0/3,measuring 1/3,measuring 2/3,measuring 3/3"
 	if strings.Join(seq, ",") != want {
 		t.Fatalf("progress:\n%s\nwant\n%s", strings.Join(seq, ","), want)
 	}
@@ -117,10 +117,14 @@ func TestProgress(t *testing.T) {
 	// One entry measured (another failed): the median of its runs so far.
 	e := &Engine{Warmups: 2, Reps: 10}
 	one := []*entry{{live: true, walls: []int64{300, 100, 200}}, {verdict: "failed"}}
-	if p := e.roundProgress(6, one); p.Phase != PhaseMeasuring || p.Done != 3 || p.Total != 10 || p.SoFarNS != 200 {
+	if p := e.roundProgress(4, one); p.Phase != PhaseMeasuring || p.Done != 3 || p.Total != 10 || p.SoFarNS != 200 {
 		t.Fatalf("one entry: %+v", p)
 	}
-	if p := e.roundProgress(2, one[:1]); p.Phase != PhaseWarming || p.Done != 1 || p.Total != 2 {
-		t.Fatalf("warmup: %+v", p)
+	// Warmups are part of each measured round: no phase of their own.
+	if p := e.roundProgress(1, one[:1]); p.Phase != PhaseMeasuring || p.Done != 0 || p.Total != 10 {
+		t.Fatalf("first measured round: %+v", p)
+	}
+	if p := e.roundProgress(11, one[:1]); p.Phase != PhaseMeasuring || p.Done != 10 {
+		t.Fatalf("all done: %+v", p)
 	}
 }

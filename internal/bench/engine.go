@@ -30,12 +30,24 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
-// Defaults (owner's decision): 2 warmup runs, then 10 measured ones; the
-// median ranks, the raw samples are kept.
+// Defaults (owner's decision): 10 measured runs, each after 2 warmup calls
+// in its own VM; the median ranks, the raw samples are kept.
 const (
 	DefaultWarmups = 2
 	DefaultReps    = 10
 )
+
+// Protocol is the benchmark protocol's version, part of every cache key:
+// changing how a benchmark runs bumps it, so results measured the older way
+// are measured again (and shown as an older method until then).
+//
+//   - 1 (results without a protocol): every round (qualifying, each warmup,
+//     each measured run) booted its own run VM, so warmups warmed nothing
+//     in the VM that measured.
+//   - 2 (owner's decision, 9 Dec 2026): each measured run boots one fresh
+//     run VM, makes the warmup calls in it and then the measured call, each
+//     in a fresh workspace.
+const Protocol = 2
 
 // Machine runs phases in VMs: vm.Executor in production (see VMMachine);
 // tests substitute their own. Teammates' code never runs natively.
@@ -116,11 +128,11 @@ func (e *Engine) defaults() {
 	}
 }
 
-// Key is an entry's cache key.
-// The solution joins the key only when it is not main, so keys (and cached
-// results) from before solutions existed stay valid.
+// Key is an entry's cache key. It includes the benchmark protocol, so
+// results of an older protocol are measured again. The solution joins the
+// key only when it is not main.
 func Key(commit, executorVersion, input string, part int, profile string, measurement int, solution string) string {
-	parts := []string{commit, executorVersion, input, strconv.Itoa(part), profile, strconv.Itoa(measurement)}
+	parts := []string{commit, executorVersion, input, strconv.Itoa(part), profile, strconv.Itoa(measurement), "protocol=" + strconv.Itoa(Protocol)}
 	if solution != "" && solution != contract.Main {
 		parts = append(parts, "solution="+solution)
 	}
@@ -153,7 +165,8 @@ type entry struct {
 	solves     []int64 // the harness's solve times of the measured runs
 	peak       int64
 	live       bool // still being measured
-	// answers is what each run printed, every round (the qualifying run
+	calls      int  // calls made so far (the qualifying run, warmups, measured runs)
+	// answers is what each run printed, every call (the qualifying run
 	// and the warmups too): one benchmark runs the code a dozen times, so
 	// it is the cheapest place to see code that does not always give the
 	// same answer. Kept in your local log only, never in the stats repo.
@@ -530,29 +543,47 @@ func anyLive(es []*entry) bool {
 	return false
 }
 
-// measure runs the qualifying round, then the warmups and measured rounds,
-// each in randomized order across units and, within a unit, across entries.
+// measure runs the qualifying round (one run VM per build, every entry
+// once), then the measured rounds: in each, every entry gets its own fresh
+// run VM, with the warmup calls and then the measured call in it. Units, and
+// entries within a unit, go in randomized order every round.
 func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration) error {
-	rounds := 1 + e.Warmups + e.Reps
 	var all []*entry
 	for _, u := range units {
 		all = append(all, u.entries...)
 	}
-	for round := 0; round < rounds; round++ {
-		e.progress(e.roundProgress(round, all))
+	shuffled := func() []*unit {
 		order := append([]*unit(nil), units...)
 		e.Rand.Shuffle(len(order), func(a, b int) { order[a], order[b] = order[b], order[a] })
-		for _, u := range order {
-			if !anyLive(u.entries) {
-				continue
-			}
-			if err := e.round(ctx, u, round, limit); err != nil {
-				return err
+		return order
+	}
+	e.progress(e.roundProgress(0, all))
+	for _, u := range shuffled() {
+		if !anyLive(u.entries) {
+			continue
+		}
+		if err := e.qualify(ctx, u, limit); err != nil {
+			return err
+		}
+	}
+	e.logf("qualifying round done\n")
+	for round := 1; round <= e.Reps; round++ {
+		e.progress(e.roundProgress(round, all))
+		for _, u := range shuffled() {
+			es := append([]*entry(nil), u.entries...)
+			e.Rand.Shuffle(len(es), func(a, b int) { es[a], es[b] = es[b], es[a] })
+			for _, en := range es {
+				if !en.live {
+					continue
+				}
+				if err := e.measured(ctx, u, en, limit); err != nil {
+					return err
+				}
 			}
 		}
-		e.logf("round %d of %d done\n", round+1, rounds)
+		e.logf("measured round %d of %d done\n", round, e.Reps)
 	}
-	e.progress(e.roundProgress(rounds, all))
+	e.progress(e.roundProgress(e.Reps+1, all))
 	for _, u := range units {
 		for _, en := range u.entries {
 			if en.live {
@@ -566,16 +597,12 @@ func (e *Engine) measure(ctx context.Context, units []*unit, limit time.Duration
 	return nil
 }
 
-// roundProgress is the progress before round (rounds: all done).
+// roundProgress is the progress before round: 0 qualifies, 1..Reps are the
+// measured rounds (their warmups included), Reps+1 is all done.
 func (e *Engine) roundProgress(round int, all []*entry) Progress {
-	var p Progress
-	switch {
-	case round == 0:
-		p = Progress{Phase: PhaseQualifying, Done: 0, Total: 1}
-	case round <= e.Warmups:
-		p = Progress{Phase: PhaseWarming, Done: round - 1, Total: e.Warmups}
-	default:
-		p = Progress{Phase: PhaseMeasuring, Done: round - 1 - e.Warmups, Total: e.Reps}
+	p := Progress{Phase: PhaseQualifying, Done: 0, Total: 1}
+	if round > 0 {
+		p = Progress{Phase: PhaseMeasuring, Done: round - 1, Total: e.Reps}
 	}
 	var measured []*entry
 	for _, en := range all {
@@ -589,19 +616,32 @@ func (e *Engine) roundProgress(round int, all []*entry) Progress {
 	return p
 }
 
-func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Duration) error {
+// startRun boots a run VM for the unit. When it cannot, the entries (en, or
+// every live one of the unit when en is nil) fail with "VM error" and the
+// session is nil; the error is only the job's cancellation.
+func (e *Engine) startRun(ctx context.Context, u *unit, en *entry) (Session, error) {
 	s, err := e.Machine.StartRun(ctx, executor.Spec{Executor: u.plan.Executor, Dir: u.dir, BuildKey: u.plan.BuildKey, Mode: contract.ModeSpeed})
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if err == nil {
+		return s, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	e.logf("%s day %d: run VM: %v\n", u.member.Handle, u.entries[0].day, err)
+	for _, x := range u.entries {
+		if x.live && (en == nil || x == en) {
+			x.verdict, x.reason, x.live = runs.Failed, "VM error", false
 		}
-		e.logf("%s day %d: run VM: %v\n", u.member.Handle, u.entries[0].day, err)
-		for _, en := range u.entries {
-			if en.live {
-				en.verdict, en.reason, en.live = runs.Failed, "VM error", false
-			}
-		}
-		return nil
+	}
+	return nil, nil
+}
+
+// qualify is the qualifying round of a unit: one run VM, every live entry
+// once, judged before any timing.
+func (e *Engine) qualify(ctx context.Context, u *unit, limit time.Duration) error {
+	s, err := e.startRun(ctx, u, nil)
+	if s == nil {
+		return err
 	}
 	defer s.Close()
 	es := append([]*entry(nil), u.entries...)
@@ -610,49 +650,77 @@ func (e *Engine) round(ctx context.Context, u *unit, round int, limit time.Durat
 		if !en.live {
 			continue
 		}
-		plan, err := mustResolve(en)
-		if err != nil {
-			en.verdict, en.reason, en.live = runs.Failed, "no run command for this day", false
-			continue
-		}
-		token := ""
-		if u.harness {
-			token = report.NewToken()
-		}
-		res, err := s.Run(ctx, vm.RunOptions{Command: plan.Run, Input: en.input.InputPath(), Timeout: limit, Fresh: true, Report: token})
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if res.SolveNote != "" && en.timingNote == "" {
-			en.timingNote = res.SolveNote // the VM's agent does not report solve times
-		}
-		verdict, reason := judge(res, err, en, limit)
-		if verdict != runs.Failed && verdict != runs.TimedOut {
-			en.answers = append(en.answers, executor.Answer(res.Stdout))
-		}
-		if verdict == runs.Unverified {
-			verdict, en.unverified = runs.Correct, true // nothing to judge against: keep measuring
-		}
-		if verdict != runs.Correct {
-			if round > 0 {
-				reason = fmt.Sprintf("run %d: %s", round+1, reason)
-			}
-			en.verdict, en.reason, en.live = verdict, reason, false
-			continue
-		}
-		if round > e.Warmups { // round 0 qualifies, then the warmups
-			w := res.ProcWall
-			if w <= 0 {
-				w = res.Wall
-			}
-			en.walls = append(en.walls, int64(w))
-			if res.HasSolve {
-				en.solves = append(en.solves, int64(res.Solve))
-			}
-			en.peak = max(en.peak, res.PeakRSS)
+		if _, _, err := e.call(ctx, s, u, en, limit); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// measured is one measured round of an entry: a fresh run VM, the warmup
+// calls in it, then the measured call, whose times are kept.
+func (e *Engine) measured(ctx context.Context, u *unit, en *entry, limit time.Duration) error {
+	s, err := e.startRun(ctx, u, en)
+	if s == nil {
+		return err
+	}
+	defer s.Close()
+	for w := 0; w < e.Warmups; w++ {
+		if _, ok, err := e.call(ctx, s, u, en, limit); err != nil || !ok {
+			return err
+		}
+	}
+	res, ok, err := e.call(ctx, s, u, en, limit)
+	if err != nil || !ok {
+		return err
+	}
+	w := res.ProcWall
+	if w <= 0 {
+		w = res.Wall
+	}
+	en.walls = append(en.walls, int64(w))
+	if res.HasSolve {
+		en.solves = append(en.solves, int64(res.Solve))
+	}
+	en.peak = max(en.peak, res.PeakRSS)
+	return nil
+}
+
+// call makes one call of an entry in a run VM, in a fresh workspace, and
+// judges it: ok is false when the entry stopped (its verdict says why).
+func (e *Engine) call(ctx context.Context, s Session, u *unit, en *entry, limit time.Duration) (executor.Result, bool, error) {
+	plan, err := mustResolve(en)
+	if err != nil {
+		en.verdict, en.reason, en.live = runs.Failed, "no run command for this day", false
+		return executor.Result{}, false, nil
+	}
+	token := ""
+	if u.harness {
+		token = report.NewToken()
+	}
+	en.calls++
+	res, err := s.Run(ctx, vm.RunOptions{Command: plan.Run, Input: en.input.InputPath(), Timeout: limit, Fresh: true, Report: token})
+	if ctx.Err() != nil {
+		return res, false, ctx.Err()
+	}
+	if res.SolveNote != "" && en.timingNote == "" {
+		en.timingNote = res.SolveNote // the VM's agent does not report solve times
+	}
+	verdict, reason := judge(res, err, en, limit)
+	if verdict != runs.Failed && verdict != runs.TimedOut {
+		en.answers = append(en.answers, executor.Answer(res.Stdout))
+	}
+	if verdict == runs.Unverified {
+		verdict, en.unverified = runs.Correct, true // nothing to judge against: keep measuring
+	}
+	if verdict != runs.Correct {
+		if en.calls > 1 {
+			reason = fmt.Sprintf("run %d: %s", en.calls, reason)
+		}
+		en.verdict, en.reason, en.live = verdict, reason, false
+		return res, false, nil
+	}
+	return res, true, nil
 }
 
 // mustResolve returns the entry's plan (resolved at planning time).
@@ -768,7 +836,7 @@ func (e *Engine) write(year int, all []*entry, label string) ([]string, error) {
 			replaced[fmt.Sprintf("%d/%s", en.part, en.input.ID)] = true
 			r := team.BenchResult{
 				Part: en.part, Input: en.input.ID, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
-				Key: en.key, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups,
+				Key: en.key, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups, Protocol: Protocol,
 			}
 			if en.timing() == runs.TimingHarness {
 				r.SolveNS, r.Timing = en.solves, runs.TimingHarness

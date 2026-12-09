@@ -133,7 +133,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 			Personal: en.input.Answers.Personal, Commit: commit, Dirty: dirty, Tree: tree,
 			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Machine: e.MachineID,
 			Bench: sum.Bench, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
-			Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups, Key: en.key, Team: sum.Commit,
+			Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups, Protocol: Protocol, Key: en.key, Team: sum.Commit,
 			Code: dayCode(c, en.day, files), Answers: en.answers,
 		}
 		r.Timing, r.TimingNote = en.recordedTiming()
