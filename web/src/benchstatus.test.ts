@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { BenchStatus } from "./api";
-import { benchLine, ordinal } from "./benchstatus";
+import { benchLine, ordinal, queueLines, requestText } from "./benchstatus";
 import { handleKey } from "./keys";
 
 const now = Date.parse("2026-11-24T13:40:00Z");
 const st = (over: Partial<BenchStatus>): BenchStatus => ({ job: "j", state: "running", ...over });
+
+describe("the benchmark queue", () => {
+  it("lists queued jobs in line, this day's marked", () => {
+    expect(queueLines(undefined)).toEqual([]);
+    expect(queueLines(st({ queue: [
+      { job: "a", position: 1, what: "2026 day 4 part 1", day: true },
+      { job: "b", position: 2, what: "2026 day 5", day: false, deferred: "benchmark gate failed" },
+    ] }))).toEqual(["#1 2026 day 4 part 1 (this day)", "#2 2026 day 5 · waiting: benchmark gate failed"]);
+  });
+  it("says where a request went", () => {
+    expect(requestText({ note: "queued (#2)" }, "day 4 part 1")).toBe("benchmark queued (#2): day 4 part 1");
+    expect(requestText({ note: "already queued (#1)" }, "day 4 part 1")).toBe("benchmark already queued (#1): day 4 part 1");
+    expect(requestText({}, "day 4")).toBe("benchmark queued: day 4");
+  });
+});
 
 describe("benchLine", () => {
   it("is nothing without a benchmark", () => {

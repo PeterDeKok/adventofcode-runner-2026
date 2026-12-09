@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { benchTimingMark, bestText, boxTimingMark, runTimingMark } from "./timingmark";
+import { benchModeMark, benchTimingMark, bestText, boxTimingMark, runTimingMark } from "./timingmark";
 
 describe("timing marks", () => {
+  it("mark runs made while benchmark mode was on", () => {
+    expect(benchModeMark({ bench: "turbo off (bench mode)" })?.mark).toBe("t");
+    expect(benchModeMark({ bench: "dev: warm VM, not a benchmark; turbo off (bench mode)" })?.quiet).toBe(false);
+    expect(benchModeMark({ bench: "dev: warm VM, not a benchmark" })).toBeNull();
+    expect(benchModeMark({})).toBeNull();
+  });
   it("say a speed run fell back, with the reason", () => {
     const note = "timing harness: the VM's guest agent (from an older aoc) does not report solve times; timed as a process";
     expect(runTimingMark({ timing: "process", timing_note: note, variant: "speed" })).toEqual({ mark: "~", title: note, quiet: false });

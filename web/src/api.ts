@@ -69,6 +69,7 @@ export interface Run {
   metrics: Metrics; measurement_version: number;
   timing?: "harness" | "process"; // harness: metrics.solve_ns is the runtime; process: the harness was asked for but not used (timing_note)
   timing_note?: string;
+  bench?: string; // VM runs: canonical / non-canonical: …, or the dev VM's label; "turbo off (bench mode)" added while benchmark mode was on
   seq: number; label: string;
   output?: boolean; // what it printed is recorded (GET .../runs/{id}/output)
   files?: number; files_cut?: boolean; // what it wrote to AOC_OUT (GET .../runs/{id}/files)
@@ -212,7 +213,10 @@ export interface BenchStatus {
   position?: number; deferred?: string; retry?: string;
   phase?: "starting" | "building" | "qualifying" | "warming up" | "measuring"; done?: number; total?: number; so_far_ns?: number;
   error?: string; finished?: string; reused?: string;
+  queue?: QueuedJob[]; // every queued job, in line (with a queued or running one for this day)
 }
+/** A queued benchmark job as the day view lists it: its place (1: next), what it measures, whether it is this day's. */
+export interface QueuedJob { job: string; position: number; what: string; day: boolean; deferred?: string }
 /** A solved part's time (the main solution, the code now): its benchmark median, else its fastest correct dev run. */
 export interface PartTime {
   day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean;
@@ -312,6 +316,8 @@ export interface BenchJob {
   members?: string[]; days?: number[]; force?: boolean;
   started?: string; finished?: string; deferred?: string; error?: string; summary?: BenchSummary;
 }
+/** The answer to a benchmark request: the job that does it, its place (0: running), and the note to show ("queued (#2)", "already queued (#1)", "already running"). */
+export interface BenchRequested extends BenchJob { position: number; duplicate?: boolean; note?: string }
 export interface BenchView {
   configured: boolean; machine: string; gate_ok: boolean; gate?: string; vm?: string;
   worker: boolean; note?: string; log: string[];
@@ -467,11 +473,11 @@ export class Api {
   team(): Promise<TeamView> { return this.call(`/api/team${this.q()}`); }
   teamSync(): Promise<TeamView> { return this.call(`/api/team/sync${this.q()}`, { method: "POST" }); }
   bench(): Promise<BenchView> { return this.call(`/api/bench${this.q()}`); }
-  benchJob(members: string[], days: number[], force: boolean): Promise<BenchJob> {
+  benchJob(members: string[], days: number[], force: boolean): Promise<BenchRequested> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ members, days, force }) });
   }
   /** Benchmarks your own code (the profile's repo) for one day: part 1, 2, or 0 for both (one job). */
-  benchMine(day: number, part: number, solution: string, force = false): Promise<BenchJob> {
+  benchMine(day: number, part: number, solution: string, force = false): Promise<BenchRequested> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, days: [day], part, solution, force }) });
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {

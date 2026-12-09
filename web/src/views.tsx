@@ -6,10 +6,10 @@ import { RunOutput } from "./output";
 import { FileTab, useRunFiles } from "./files";
 import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
 import { bytes, clock, countdown, cpu, duration, pad2, printedLine, runtime, SOLVE_TITLE, unlockText } from "./format";
-import { benchTimingMark, bestText, runTimingMark, type TimingMark } from "./timingmark";
+import { benchModeMark, benchTimingMark, bestText, runTimingMark, type TimingMark } from "./timingmark";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
 import { starLine } from "./solvetime";
-import { benchLine } from "./benchstatus";
+import { benchLine, queueLines } from "./benchstatus";
 import { commitRow } from "./commitflow";
 import { benchRowStale } from "./solvestrip";
 import { StoryText, type StorySamples } from "./storyview";
@@ -196,7 +196,7 @@ function RuntimeCell({ r }: { r: Run }) {
   const t = runtime(r.metrics);
   const fb = runTimingMark(r);
   const title = t.solve ? `${SOLVE_TITLE} · process: ${duration(r.metrics.wall_ns)}` : fb?.title;
-  return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}<Mark m={fb} /></td>;
+  return <td className="num" title={title}>{duration(t.ns)}{t.solve && <span className="muted"> ⏱</span>}<Mark m={fb} /><Mark m={benchModeMark(r)} /></td>;
 }
 
 /** A timing mark after a time (timingmark.ts): quiet ones muted, fallbacks as a warning. */
@@ -246,6 +246,7 @@ function RunDetails(props: {
     r.differs && differsLabel(r),
     r.metrics.solve_ns != null && `solve: ${duration(r.metrics.solve_ns)} (the solve call alone, aoc's timing harness) · process: ${duration(r.metrics.wall_ns)}`,
     r.timing_note,
+    benchModeMark(r)?.title,
     `self: ${duration(r.metrics.self_ns)} (indicative) · build: ${duration(r.metrics.build_ns)} (indicative)`,
     `input: ${r.input.slice(0, 16)}…`,
   ].filter(Boolean).join("\n");
@@ -670,7 +671,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
   const benchmarks = view.benchmarks ?? []; // a daemon from before benchmarks sends none
   const many = new Set(benchmarks.map((b) => b.solution)).size > 1 || view.solutions.length > 1;
   const line = benchLine(view.bench_status, view.bench_job, Date.now(), props.part);
-  const busy = !!view.bench_job;
+  const queue = queueLines(view.bench_status);
   const bench = <button className="link-btn" onClick={() => props.onBench()}>[{line?.retry ? "retry" : `bench part ${props.part}${props.solution !== "main" ? ` · ${props.solution}` : ""}`}]</button>;
   // Before acceptance the table is dimmed, and says why (b still works).
   const accepted = !!view.parts.find((p) => p.part === props.part)?.accepted;
@@ -680,14 +681,14 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           long one never squeezes the title. */}
       <div className="sec-head runs-head">
         <span>-- benchmarks --</span>
-        {!busy && (
-          <span className="keys">
-            {bench} <kbd>b</kbd>
-            {line?.again && <> · <button className="link-btn" onClick={() => props.onBench(true)}>[measure again]</button> <kbd>B</kbd></>}
-          </span>
-        )}
+        {/* Always offered: a request while one runs queues behind it. */}
+        <span className="keys">
+          {bench} <kbd>b</kbd>
+          {line?.again && <> · <button className="link-btn" onClick={() => props.onBench(true)}>[measure again]</button> <kbd>B</kbd></>}
+        </span>
       </div>
       {line && <div className={`bench-line ${line.tone}`} role="status">{line.text}</div>}
+      {queue.length > 0 && <div className="bench-why muted" title="benchmark jobs waiting, in line">queue: {queue.join(" · ")}</div>}
       {!accepted && <div className="bench-why muted">part {props.part} is not accepted yet: benchmarks compare accepted solutions, so this is dimmed until then (<kbd>b</kbd> measures it anyway, from any tab)</div>}
       {benchmarks.length === 0 ? (
         <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (10 measured runs, each in a fresh VM after 2 warmup calls there)</div>

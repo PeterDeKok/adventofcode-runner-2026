@@ -11,7 +11,7 @@ import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, nextAnswer, watchToast } from "./watchfold";
 import { TOP, pick, resolveSel, type RunSel } from "./runsel";
 import { runAgainLine } from "./determinism";
-import { cachedText } from "./benchstatus";
+import { cachedText, requestText } from "./benchstatus";
 import { loadMode, modeFlag, nextMode, saveMode, type ModeChoice } from "./runmode";
 import { earlyBanner, showChecklist, SKIP_KEY, skipTarget } from "./unlockplan";
 import { ackKey, answerRun, previewKey, submitLine, submitStep } from "./submitflow";
@@ -661,7 +661,7 @@ export function App(props: { token: string }) {
     try {
       const j = await api.benchMine(d, p, curSol, force);
       benchQueued.current = j.id;
-      setToast({ ok: true, text: `benchmark queued${force ? " (measured again)" : ""}: day ${d} ${benchPartsName(p)}${curSol !== "main" ? ` (${curSol})` : ""}`, more: false });
+      setToast({ ok: true, text: requestText(j, `day ${d} ${benchPartsName(p)}${curSol !== "main" ? ` (${curSol})` : ""}${force ? " (measured again)" : ""}`), more: false });
       await loadDay(d);
     } catch (e) {
       setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
@@ -998,7 +998,12 @@ export function App(props: { token: string }) {
           <ErrorBoundary section="team view" resetKey={`${state.year}`}>
           <Team view={team} now={now} error={teamErr} onSync={() => void loadTeam(true)} bench={benchView}
             onQueue={async (members, days, force) => {
-              try { await api.benchJob(members, days, force); await loadBench(); return null; }
+              try {
+                const j = await api.benchJob(members, days, force);
+                setToast({ ok: true, text: requestText(j, `${days.length ? `days ${days.join(",")}` : "all days"} (team)`), more: false });
+                await loadBench();
+                return null;
+              }
               catch (e) { return String(e instanceof Error ? e.message : e); }
             }}
             onCancel={(id) => { void api.benchCancel(id).then(loadBench, loadBench); }} />

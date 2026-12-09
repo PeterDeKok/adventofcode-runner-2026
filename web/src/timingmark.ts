@@ -18,6 +18,15 @@ export function runTimingMark(r: Pick<Run, "timing" | "timing_note" | "variant">
   return { mark: "~", title: r.timing_note || "timing harness: not used; timed as a process", quiet: false };
 }
 
+/** The label a run made while benchmark mode was on carries (Go: executor.BenchModeNote). */
+export const BENCH_MODE_NOTE = "turbo off (bench mode)";
+
+/** A run made while benchmark mode was on (turbo off): slower than usual, so marked. */
+export function benchModeMark(r: Pick<Run, "bench">): TimingMark | null {
+  if (!r.bench?.includes(BENCH_MODE_NOTE)) return null;
+  return { mark: "t", title: `${BENCH_MODE_NOTE}: benchmark mode was on, so this run is slower than usual`, quiet: false };
+}
+
 /** A benchmark's fallback mark (benchmarks are always speed: never quiet). */
 export function benchTimingMark(b: Pick<BenchVersion, "timing" | "timing_note">): TimingMark | null {
   if (b.timing !== "process") return null;

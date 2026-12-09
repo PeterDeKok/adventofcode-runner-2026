@@ -1,4 +1,4 @@
-import type { BenchStatus } from "./api";
+import type { BenchRequested, BenchStatus } from "./api";
 import { duration } from "./format";
 
 /**
@@ -21,6 +21,23 @@ function hhmm(t: Date): string {
 function when(t: Date, now: number): string {
   if (t.toDateString() === new Date(now).toDateString()) return hhmm(t);
   return t.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/**
+ * queueLines is the benchmark queue as the Benchmarks section lists it,
+ * one line per queued job: "#1 2026 day 4 part 1", this day's marked.
+ */
+export function queueLines(st: BenchStatus | undefined): string[] {
+  return (st?.queue ?? []).map((q) => `#${q.position} ${q.what}${q.day ? " (this day)" : ""}${q.deferred ? ` · waiting: ${q.deferred}` : ""}`);
+}
+
+/**
+ * requestText is what a benchmark request says in the toast: "benchmark
+ * queued (#2): day 4 part 1", "benchmark already queued (#1): …". A daemon
+ * from before the queue sends no note: "queued".
+ */
+export function requestText(r: Pick<BenchRequested, "note">, what: string): string {
+  return `benchmark ${r.note ?? "queued"}: ${what}`;
 }
 
 /**

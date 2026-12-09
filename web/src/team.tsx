@@ -79,12 +79,12 @@ export function BenchPanel(props: {
       {b.vm && <div className="warn" style={{ marginBottom: 8 }}>{b.vm}</div>}
       {b.note && <div className="muted" style={{ marginBottom: 8 }}>{b.note}</div>}
       <div className="list">
-        {[...b.running.map((j) => ({ j, st: "running" })), ...b.queued.map((j) => ({ j, st: "queued" }))].map(({ j, st }) => (
+        {[...b.running.map((j) => ({ j, st: "running" })), ...b.queued.map((j, i) => ({ j, st: `queued #${i + 1}` }))].map(({ j, st }) => (
           <div className="line" key={j.id}>
             <span className={st === "running" ? "warn" : "muted"}>[{st}]</span>
             <span>{jobLine(j)}</span>
             {j.deferred && <span className="muted" title={j.deferred}>waiting: {j.deferred.split(":")[0]}</span>}
-            {st === "queued" && <button className="link-btn" onClick={() => props.onCancel(j.id)}>[cancel]</button>}
+            {st !== "running" && <button className="link-btn" onClick={() => props.onCancel(j.id)}>[cancel]</button>}
           </div>
         ))}
         {b.done.slice().reverse().slice(0, 5).map((j) => (
