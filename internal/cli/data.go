@@ -643,7 +643,8 @@ func cachedDays(a *app.App, year, day int, fn func(d int, page gateway.Response)
 // still only suggested in line with what the current parser reads from the
 // newest cached page (a new answer, or withdrawn when it no longer suggests
 // that text for that part), then new samples are added as without -refresh.
-// Confirmed, hand-added, edited and out samples are left alone.
+// A withdrawn part the parser suggests again is suggested again. Confirmed,
+// hand-added, edited, declined and deleted samples are left alone.
 func refreshSuggestions(c *Ctx, day int, dry bool) error {
 	year, err := c.Year()
 	if err != nil {
@@ -656,7 +657,7 @@ func refreshSuggestions(c *Ctx, day int, dry bool) error {
 	if err != nil {
 		return err
 	}
-	var updated, withdrawn, added int
+	var updated, withdrawn, added, back int
 	err = cachedDays(a, year, day, func(d int, page gateway.Response) error {
 		samples := puzzle.Parse(page.BodyBytes).Samples()
 		res, err := a.Inputs.Refresh(year, d, samples, page.Body, a.Clock.Now(), dry)
@@ -675,6 +676,9 @@ func refreshSuggestions(c *Ctx, day int, dry bool) error {
 					whole = " (nothing of it left: the sample is out)"
 				}
 				c.Printf("day %d part %d: sample %s withdrawn (was %s)%s\n", d, ch.Part, ch.Entry.Short(), oneLine(ch.Old), whole)
+			case inputs.RefreshResuggested:
+				back++
+				c.Printf("day %d part %d: sample %s suggested again → %s (was withdrawn)\n", d, ch.Part, ch.Entry.Short(), oneLine(ch.New))
 			case inputs.RefreshAdded:
 				added++
 				c.Printf("day %d part %d: sample %s added part %d → %s\n", d, ch.Part, ch.Entry.Short(), ch.Part, oneLine(ch.New))
@@ -689,11 +693,15 @@ func refreshSuggestions(c *Ctx, day int, dry bool) error {
 	if err != nil {
 		return err
 	}
+	again := ""
+	if back > 0 {
+		again = fmt.Sprintf(", %d suggested again", back)
+	}
 	if dry {
-		c.Printf("%d: %d would be updated, %d withdrawn, %d added (dry run: nothing changed)\n", year, updated, withdrawn, added)
+		c.Printf("%d: %d would be updated, %d withdrawn, %d added%s (dry run: nothing changed)\n", year, updated, withdrawn, added, again)
 		return nil
 	}
-	c.Printf("%d: %d updated, %d withdrawn, %d added", year, updated, withdrawn, added)
+	c.Printf("%d: %d updated, %d withdrawn, %d added%s", year, updated, withdrawn, added, again)
 	if withdrawn > 0 {
 		c.Printf("; withdrawn ones are out (aoc samples -all lists them, aoc samples restore brings one back)")
 	}

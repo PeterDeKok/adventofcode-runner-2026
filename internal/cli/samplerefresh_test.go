@@ -12,6 +12,15 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
 )
 
+func containsEntry(es []inputs.Entry, id string) bool {
+	for _, e := range es {
+		if e.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // aoc samples suggest -refresh: a suggestion an older parser got wrong gets
 // the answer the page gives now, one the page no longer has is withdrawn
 // (listed as out, restorable, not suggested again); -dry-run writes nothing.
@@ -88,6 +97,21 @@ func TestSamplesSuggestRefresh(t *testing.T) {
 	}
 	if out, e, code := h.run("samples", "suggest"); code != 0 || !strings.Contains(out, "0 new sample suggestions") {
 		t.Fatalf("suggest: %d %s %s", code, out, e)
+	}
+	// A withdrawn suggestion the page has after all (a newer parser):
+	// suggested again, never confirmed.
+	if err := s.Update(sample, func(a *inputs.Answers, _ bool) error {
+		a.Declined = &inputs.Decline{How: inputs.HowWithdrawn}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again := "day 2 part " + string(rune('0'+part)) + ": sample " + sample.Short() + " suggested again → " + right + " (was withdrawn)"
+	if out, e, code := h.run("samples", "suggest", "-refresh"); code != 0 || !strings.Contains(out, again) || !strings.Contains(out, ", 1 suggested again") {
+		t.Fatalf("suggested again: %d %s %s", code, out, e)
+	}
+	if list, _ := s.Samples(2026, 2); !containsEntry(list, sample.ID) {
+		t.Fatalf("not back in play: %+v", list)
 	}
 	if _, e, code := h.run("samples", "restore", "-day", "2", stray[0].Short()); code != 0 {
 		t.Fatalf("restore: %s", e)

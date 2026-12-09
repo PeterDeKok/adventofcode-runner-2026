@@ -2,17 +2,20 @@ package inputs
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // Refreshing treats the suggestions nobody has acted on as if the current
 // parser made them (aoc samples suggest -refresh): a part whose provenance
 // is still "suggested" follows what the parser now reads from the page. A
-// confirmed part, a part or sample that is out (declined, deleted, edited,
-// withdrawn), and an edited copy are never touched; samples added by hand
-// are confirmed, so they are not either.
+// confirmed part, a part or sample that is out (declined, deleted, edited),
+// and an edited copy are never touched; samples added by hand are
+// confirmed, so they are not either. A withdrawn part the parser suggests
+// again goes back to suggested (Resuggest, also on Suggest and SuggestNew).
 
 // RefreshChange is one change Refresh makes (or would make) to a sample.
 type RefreshChange struct {
@@ -31,6 +34,9 @@ const (
 	RefreshUpdated   = "updated"
 	RefreshWithdrawn = "withdrawn"
 	RefreshAdded     = "added"
+	// RefreshResuggested: a withdrawn part the parser suggests again, back
+	// as suggested (Old the answer it had, New the parser's).
+	RefreshResuggested = "suggested again"
 )
 
 // suggestedBy is what the parser suggests: each (text, part) with an answer,
@@ -117,6 +123,119 @@ func refreshAnswers(a *Answers, want map[int]string, confirmed map[int]bool, sou
 	return append(out, withdrawn...)
 }
 
+// resuggestAnswers brings back what a's text had withdrawn (HowWithdrawn)
+// where the parser suggests it again (want): such a part goes back to
+// suggested with the parser's answer, never to confirmed. A sample
+// withdrawn as a whole comes back for those parts; its other parts, which
+// the parser still does not suggest, stay out on their own (withdrawn). A
+// part some sample of the day has confirmed (confirmed) gets nothing, as in
+// Suggest. What the user declined or deleted, and edited copies, are left
+// alone. It changes a in place like refreshAnswers.
+func resuggestAnswers(a *Answers, want map[int]string, confirmed map[int]bool, source string, now time.Time) []RefreshChange {
+	if a.Kind != KindSample || a.EditedFrom != "" {
+		return nil
+	}
+	whole := a.Declined != nil && a.Declined.How == HowWithdrawn
+	if a.Declined != nil && !whole {
+		return nil
+	}
+	var back []int
+	for p := 1; p <= 2; p++ {
+		if _, ok := want[p]; !ok || confirmed[p] {
+			continue
+		}
+		d := a.DeclinedPart(p)
+		if (d != nil && d.How == HowWithdrawn) || (d == nil && whole && a.Part(p) != nil) {
+			back = append(back, p)
+		}
+	}
+	if len(back) == 0 {
+		return nil
+	}
+	if whole {
+		a.Declined = nil
+		for q := 1; q <= 2; q++ {
+			if a.Part(q) != nil && !slices.Contains(back, q) {
+				declinePart(a, q, HowWithdrawn, now)
+			}
+		}
+	}
+	var out []RefreshChange
+	for _, p := range back {
+		was := a.Part(p)
+		if d := a.DeclinedPart(p); d != nil {
+			was = d.Answer
+			a.SetDeclinedPart(p, nil)
+		}
+		x := &Answer{Value: want[p], Provenance: Suggested, At: stamp(now), Source: source}
+		c := RefreshChange{Part: p, What: RefreshResuggested, New: want[p]}
+		if was != nil {
+			x.Params, c.Old = cloneParams(was.Params), was.Value
+		}
+		a.SetPart(p, x)
+		out = append(out, c)
+	}
+	return out
+}
+
+// ResuggestNote is the history note (answers.jsonl) of a withdrawn
+// suggestion the parser made again.
+func ResuggestNote() string { return "suggested again by parser " + version.Version }
+
+// Resuggest brings back the day's withdrawn suggestions that the parser
+// suggests again (resuggestAnswers), each write with ResuggestNote in the
+// history. Every parser run does it: Suggest (a fetch, an import),
+// SuggestNew (aoc samples suggest) and Refresh. With dry set it writes
+// nothing and reports what it would do.
+func (s Store) Resuggest(year, day int, samples []puzzle.Sample, source string, now time.Time, dry bool) ([]RefreshChange, error) {
+	all, errs := s.List(year, day)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	confirmed := map[int]bool{}
+	for _, e := range all {
+		if e.Answers.Kind != KindSample || e.Answers.Out() {
+			continue
+		}
+		for p := 1; p <= 2; p++ {
+			if x := e.Answers.Part(p); x != nil && x.Provenance == Confirmed {
+				confirmed[p] = true
+			}
+		}
+	}
+	want := suggestedBy(samples)
+	var out []RefreshChange
+	for _, e := range all {
+		w := want[e.ID]
+		if len(w) == 0 || e.Answers.Kind != KindSample {
+			continue
+		}
+		var changes []RefreshChange
+		if dry {
+			a := e.Answers
+			changes = resuggestAnswers(&a, w, confirmed, source, now)
+		} else {
+			err := s.UpdateNote(e, ResuggestNote(), func(a *Answers, _ bool) error {
+				changes = resuggestAnswers(a, w, confirmed, source, now)
+				return nil
+			})
+			if err != nil {
+				return out, err
+			}
+			if len(changes) > 0 {
+				if ne, err := s.load(year, day, e.ID); err == nil {
+					e = ne
+				}
+			}
+		}
+		for _, c := range changes {
+			c.Entry = e
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // Refreshed is what Refresh did (or would do) for a day.
 type Refreshed struct {
 	Changes []RefreshChange // to samples the day had
@@ -138,6 +257,13 @@ type Refreshed struct {
 // do.
 func (s Store) Refresh(year, day int, samples []puzzle.Sample, source string, now time.Time, dry bool) (Refreshed, error) {
 	var res Refreshed
+	// Withdrawn suggestions the parser makes again come back first, so
+	// the rest of the refresh sees them in play.
+	back, err := s.Resuggest(year, day, samples, source, now, dry)
+	res.Changes = back
+	if err != nil {
+		return res, err
+	}
 	all, errs := s.List(year, day)
 	if err := errors.Join(errs...); err != nil {
 		return res, err // an unreadable entry might be one of these

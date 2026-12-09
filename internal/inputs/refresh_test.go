@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/puzzle"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
 
 // dayFiles reads every file under a day's directory, for "nothing changed".
@@ -191,17 +192,11 @@ func TestRefresh(t *testing.T) {
 		t.Errorf("retired: %+v", hows)
 	}
 
-	// Not suggested again: another refresh, Suggest and SuggestNew leave it.
+	// While the parser does not suggest them, another refresh leaves them
+	// (TestWithdrawnComeBack: when it does).
 	again, err := s.Refresh(2026, 7, page, "http/new", later, false)
 	if err != nil || len(again.Changes) != 0 || len(again.NewSamples) != 0 {
 		t.Fatalf("second refresh: %+v %v", again, err)
-	}
-	back := []puzzle.Sample{sm(1, "gone\n", "5"), sm(2, "half\n", "8")}
-	if got, err := s.Suggest(2026, 7, back, "http/x", later); err != nil || len(got) != 0 {
-		t.Fatalf("Suggest brought it back: %+v %v", got, err)
-	}
-	if got, err := s.SuggestNew(2026, 7, back, "http/x", later); err != nil || len(got) != 0 {
-		t.Fatalf("SuggestNew brought it back: %+v %v", got, err)
 	}
 
 	// Restore: as it was before the withdrawal.
@@ -217,6 +212,142 @@ func TestRefresh(t *testing.T) {
 	if a := load("half\n"); a.DeclinedP2 != nil || a.P2 == nil || a.P2.Value != "8" {
 		t.Errorf("half restored: %+v", a)
 	}
+}
+
+// A withdrawn suggestion the parser makes again (a refresh, Suggest on a
+// fetch, SuggestNew) goes back to suggested, never confirmed, with the
+// parser's answer and a history note; a withdrawn sample's other part that
+// the parser still does not suggest stays out on its own. What the user
+// declined or deleted, and a part some sample has confirmed, stay as they
+// are.
+func TestWithdrawnComeBack(t *testing.T) {
+	s := Store{Root: t.TempDir()}
+	old := []puzzle.Sample{
+		sm(1, "gone\n", "5"), sm(2, "gone\n", "6"), // withdrawn as a whole
+		sm(1, "half\n", "7"), sm(2, "half\n", "8"), // part 2 withdrawn
+		sm(1, "late\n", "9"),                      // withdrawn, back through SuggestNew
+		sm(2, "conf\n", "4"),                      // part 2 confirmed below
+		sm(1, "decl\n", "1"), sm(1, "del\n", "2"), // the user's doing
+		sm(1, "keep\n", "3"), // stays in play: the parser always gives it
+	}
+	by := map[string]Entry{}
+	got, err := s.Suggest(2026, 9, old, "http/old", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range got {
+		b, _ := os.ReadFile(e.InputPath())
+		by[string(b)] = e
+	}
+	if _, err := s.Decline(by["decl\n"], 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Delete(by["del\n"], 0, now); err != nil {
+		t.Fatal(err)
+	}
+	t1 := now.Add(time.Hour)
+	// A parser that sees none of them but keep and half part 1: the rest is withdrawn.
+	if _, err := s.Refresh(2026, 9, []puzzle.Sample{sm(1, "keep\n", "3"), sm(1, "half\n", "7")}, "http/old", t1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Confirm(by["conf\n"], 2, "", t1); err != nil { // a confirmed part 2: withdrawn ones never come back over it
+		t.Fatal(err)
+	}
+	load := func(txt string) Answers {
+		e, err := s.load(2026, 9, ID([]byte(txt)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.Answers
+	}
+	if a := load("gone\n"); a.Declined == nil || a.Declined.How != HowWithdrawn {
+		t.Fatalf("setup: gone %+v", a)
+	}
+
+	// A newer parser suggests gone's part 1 (with another answer) and
+	// decl, del and a part 2 of gone's text again: a refresh, dry and not.
+	t2 := t1.Add(time.Hour)
+	page := []puzzle.Sample{sm(1, "keep\n", "3"), sm(1, "half\n", "7"), sm(1, "gone\n", "50"), sm(1, "decl\n", "1"), sm(1, "del\n", "2")}
+	before := dayFiles(t, s, 2026, 9)
+	dry, err := s.Refresh(2026, 9, page, "http/new", t2, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameFiles(t, before, dayFiles(t, s, 2026, 9))
+	res, err := s.Refresh(2026, 9, page, "http/new", t2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := RefreshChange{Part: 1, What: RefreshResuggested, Old: "5", New: "50"}
+	for name, r := range map[string]Refreshed{"dry": dry, "refresh": res} {
+		if len(r.Changes) != 1 || r.Changes[0].Entry.ID != ID([]byte("gone\n")) {
+			t.Fatalf("%s: %+v", name, r.Changes)
+		}
+		c := r.Changes[0]
+		c.Entry = Entry{}
+		if c != want {
+			t.Errorf("%s: %+v, want %+v", name, c, want)
+		}
+	}
+	a := load("gone\n")
+	if a.Out() || a.P1 == nil || a.P1.Value != "50" || a.P1.Provenance != Suggested || a.P1.Source != "http/new" || a.P1.At != stamp(t2) {
+		t.Errorf("gone part 1: %+v", a)
+	}
+	if a.P2 != nil || a.DeclinedP2 == nil || a.DeclinedP2.How != HowWithdrawn || a.DeclinedP2.Answer.Value != "6" {
+		t.Errorf("gone part 2 should stay withdrawn on its own: %+v %+v", a.P2, a.DeclinedP2)
+	}
+	h, _, _ := s.History(by["gone\n"])
+	if note := h[len(h)-1].Note; note != "suggested again by parser "+version.Version {
+		t.Errorf("history note %q", note)
+	}
+	if a := load("decl\n"); a.Declined == nil || a.Declined.How != HowDeclined {
+		t.Errorf("declined came back: %+v", a)
+	}
+	if a := load("del\n"); a.Declined == nil || a.Declined.How != HowDeleted {
+		t.Errorf("deleted came back: %+v", a)
+	}
+
+	// Suggest (a fetch) brings half's part 2 back; conf's confirmed part 2
+	// keeps out a withdrawn part 2 of another text.
+	got, err = s.Suggest(2026, 9, []puzzle.Sample{sm(1, "half\n", "7"), sm(2, "half\n", "8")}, "http/fetch", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Part 2 is confirmed on conf: half's part 2 stays out.
+	if a := load("half\n"); a.P2 != nil || a.DeclinedP2 == nil {
+		t.Errorf("half part 2 came back over a confirmed part 2: %+v", a)
+	}
+	if _, err := s.Delete(by["conf\n"], 0, t2); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Suggest(2026, 9, []puzzle.Sample{sm(1, "half\n", "7"), sm(2, "half\n", "8")}, "http/fetch", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := load("half\n"); a.DeclinedP2 != nil || a.P2 == nil || a.P2.Value != "8" || a.P2.Provenance != Suggested {
+		t.Errorf("half part 2: %+v", a)
+	}
+	if !hasEntry(got, "half\n") {
+		t.Errorf("Suggest did not report it: %+v", got)
+	}
+
+	// SuggestNew (aoc samples suggest) does too.
+	got, err = s.SuggestNew(2026, 9, []puzzle.Sample{sm(1, "late\n", "9")}, "http/x", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := load("late\n"); a.Out() || a.P1 == nil || a.P1.Provenance != Suggested || !hasEntry(got, "late\n") {
+		t.Errorf("late: %+v (%+v)", a, got)
+	}
+}
+
+func hasEntry(es []Entry, text string) bool {
+	for _, e := range es {
+		if e.ID == ID([]byte(text)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Without suggestions left to compare, a day is untouched, and a refresh of

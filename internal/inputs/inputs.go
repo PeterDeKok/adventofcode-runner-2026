@@ -127,7 +127,10 @@ left without p1 and p2 (a drop before declines were remembered) counts as out as
 aoc samples suggest -refresh re-reads the page with the current parser: a part still
 "suggested" gets the answer the parser now gives, or goes out with how = "withdrawn" when
 the parser no longer suggests that text for that part (the whole sample when nothing of it
-is left in play); withdrawn is out like declined, and restorable the same way.
+is left in play); withdrawn is out like declined, and restorable the same way. When a later
+parser run (a refresh, a fetch, aoc samples suggest) suggests a withdrawn part again, it
+goes back to "suggested" on its own, never to confirmed, with a history note; declined and
+deleted ones never come back that way.
 A sample part may carry params ([p1.params], [p2.params]): the example's own constants
 ("after 6 steps"), passed to that part's runs as AOC_PARAM_<NAME>; changing them is an update
 of the same sample (its ID stays the text's hash), and earlier runs with other params show as
@@ -156,6 +159,7 @@ type Snapshot struct {
 	Schema  int       `json:"schema" doc:"format version"`
 	At      time.Time `json:"at" doc:"when answers.toml was written"`
 	Answers Answers   `json:"answers" doc:"the full new contents of answers.toml"`
+	Note    string    `json:"note,omitempty" doc:"why aoc made the change, when it says (suggested again by parser <version>: a withdrawn suggestion the parser made again); absent: no note"`
 }
 
 // History returns an entry's answers.toml snapshots, oldest first.
@@ -271,6 +275,12 @@ func (s Store) Add(year, day int, content []byte, a Answers) (Entry, error) {
 
 // Update read-modify-writes an entry's answers.toml under a lock.
 func (s Store) Update(e Entry, fn func(a *Answers, exists bool) error) error {
+	return s.UpdateNote(e, "", fn)
+}
+
+// UpdateNote is Update with a note on the history snapshot it appends
+// (answers.jsonl): why aoc made the change, when it says.
+func (s Store) UpdateNote(e Entry, note string, fn func(a *Answers, exists bool) error) error {
 	path := filepath.Join(e.Dir, "answers.toml")
 	lock, err := store.LockFile(path)
 	if err != nil {
@@ -313,7 +323,7 @@ func (s Store) Update(e Entry, fn func(a *Answers, exists bool) error) error {
 	// History first: a crash between the two leaves a snapshot that
 	// answers.toml lacks, never a change the history lacks.
 	if err := store.AppendJSON(filepath.Join(e.Dir, "answers.jsonl"),
-		Snapshot{Schema: HistorySchema, At: time.Now().UTC(), Answers: a}); err != nil {
+		Snapshot{Schema: HistorySchema, At: time.Now().UTC(), Answers: a, Note: note}); err != nil {
 		return err
 	}
 	return store.WriteFileAtomic(path, after)
@@ -424,9 +434,10 @@ func (s Store) Samples(year, day int) ([]Entry, error) {
 }
 
 // Suggest records scraped samples as suggestions. It never touches a part
-// that already has a confirmed sample, and never brings back what is out:
-// a sample declined, deleted or replaced by an edit (Answers.Out) is
-// skipped for every part, and a part declined on its own for that part.
+// that already has a confirmed sample, and never brings back what the user
+// took out: a sample declined, deleted or replaced by an edit is skipped
+// for every part, and a part declined on its own for that part. A withdrawn
+// suggestion the parser makes again comes back as suggested (Resuggest).
 func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
 	all, errs := s.List(year, day)
 	if err := errors.Join(errs...); err != nil {
@@ -473,7 +484,23 @@ func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, no
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return s.resuggested(out, year, day, samples, source, now)
+}
+
+// resuggested is out with the entries Resuggest brought back added.
+func (s Store) resuggested(out []Entry, year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
+	back, err := s.Resuggest(year, day, samples, source, now, false)
+	seen := map[string]bool{}
+	for _, e := range out {
+		seen[e.ID] = true
+	}
+	for _, c := range back {
+		if !seen[c.Entry.ID] {
+			seen[c.Entry.ID] = true
+			out = append(out, c.Entry)
+		}
+	}
+	return out, err
 }
 
 // SuggestNew records scraped samples as suggestions only where they are new:
@@ -482,7 +509,8 @@ func (s Store) Suggest(year, day int, samples []puzzle.Sample, source string, no
 // or an input in whatever state (suggested, confirmed, declined, deleted,
 // edited, added by hand), is left alone, so nothing there changes or comes back; as in
 // Suggest, a part that already has a confirmed sample gets none. It only
-// creates entries, each with unconfirmed suggestions (NewSamples says which).
+// creates entries, each with unconfirmed suggestions (NewSamples says which),
+// and brings back withdrawn suggestions the parser makes again (Resuggest).
 func (s Store) SuggestNew(year, day int, samples []puzzle.Sample, source string, now time.Time) ([]Entry, error) {
 	fresh, err := s.NewSamples(year, day, samples)
 	if err != nil {
@@ -507,7 +535,7 @@ func (s Store) SuggestNew(year, day int, samples []puzzle.Sample, source string,
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return s.resuggested(out, year, day, samples, source, now)
 }
 
 // NewSamples is what SuggestNew would add: the samples with an answer whose

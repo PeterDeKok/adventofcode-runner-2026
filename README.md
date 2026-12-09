@@ -244,16 +244,20 @@ aoc version
 cached page: a different answer for the same text and part replaces the
 suggested one (still suggested, with the new time and source), and a text
 the parser no longer suggests for that part is withdrawn: out like a
-decline (`how = "withdrawn"`), so it is not suggested again, listed by
-`aoc samples -all` and the dashboard's declined list as "withdrawn by a
-newer parser", and `aoc samples restore` brings it back. A sample left
+decline (`how = "withdrawn"`), listed by `aoc samples -all` and the
+dashboard's declined list as "withdrawn by a newer parser", and
+`aoc samples restore` brings it back. When a later parser run (another
+refresh, a fetch, `aoc samples suggest`) suggests it again, it goes back
+to *suggested* by itself, never to confirmed, with the parser's answer and
+a history note ("suggested again by parser <version>" in answers.jsonl);
+what you declined or deleted never comes back that way. A sample left
 with nothing in play goes out as a whole. A sample made only of
 suggestions also gets a part the parser now gives it, unless a sample of
 the day has that part confirmed; then new samples are added as without
 `-refresh`. Confirmed parts, samples added by hand (they are confirmed),
 edited copies and everything declined, deleted or edited are never
 touched. Each change is printed per day (old → new answer, withdrawn,
-added), then the counts; `-dry-run` prints the same and writes nothing.
+suggested again, added), then the counts; `-dry-run` prints the same and writes nothing.
 
 ### Solve times
 
