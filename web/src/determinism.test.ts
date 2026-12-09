@@ -26,13 +26,14 @@ describe("benchmarks", () => {
     expect(benchUnreliable({})).toBeNull();
   });
 
-  it("mark the year overview's bench times", () => {
+  it("mark the year overview's times: a benchmark (≈ when the gate failed) or a dev run", () => {
     const t: PartTime = { day: 1, part: 1, ns: 5, source: "bench", canonical: true };
-    expect(timeMark(t)).toEqual({ mark: "b", title: "benchmark median" });
-    expect(timeMark({ ...t, canonical: false, nondeterministic: true }))
-      .toEqual({ mark: "b≈!", title: "benchmark median (gate failed: not comparable) · unreliable: its runs printed different answers" });
-    expect(timeMark({ ...t, source: "run", nondeterministic: true }).mark).toBe("r");
-    expect(timeMark({ ...t, timing: "harness" }).title).toBe("benchmark median · the solve call alone (aoc's timing harness), not the process");
+    expect(timeMark(t)).toEqual({ mark: "b", title: "benchmark median of the code now" });
+    expect(timeMark({ ...t, canonical: false }))
+      .toEqual({ mark: "b≈", title: "benchmark median of the code now (gate failed: not comparable)" });
+    expect(timeMark({ ...t, source: "run" }))
+      .toEqual({ mark: "r", title: "no benchmark of the code now: its fastest correct dev run (not a benchmark)" });
+    expect(timeMark({ ...t, timing: "harness" }).title).toBe("benchmark median of the code now · the solve call alone (aoc's timing harness), not the process");
   });
 });
 

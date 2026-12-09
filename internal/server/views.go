@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/besttime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
@@ -112,10 +113,11 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	subs, _, _ := a.Submissions.Read(year)
 	cache := a.Cache()
+	hashOf := a.RunCodeHasher(year)
 	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
 		t := dayTile{Day: d, Unlock: calendar.Unlock(year, d), Locked: !calendar.Unlocked(year, d, now)}
 		recs, _, _ := a.Runs.Read(year, d)
-		var local []bench.Version
+		var local []bench.LocalResult
 		for p := 1; p <= 2; p++ {
 			_, solved := a.Inputs.Solved(year, d, p)
 			if _, ok := submissions.AcceptedAt(subs, d, p); !ok && !solved {
@@ -123,9 +125,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			}
 			t.Stars++
 			if local == nil {
-				local = localBench(a.DataDir(), year, d)
+				local, _ = bench.ReadLocal(a.DataDir(), year, d)
 			}
-			if pt := solvedTime(local, recs, a.Inputs, year, d, p); pt.NS > 0 {
+			if pt := solvedTime(local, recs, a.Inputs, year, d, p, hashOf(d)); pt.NS > 0 {
 				t.Times = append(t.Times, pt)
 			}
 		}
@@ -199,105 +201,25 @@ func (s *Server) ready() readyView {
 	return rv
 }
 
-// bestTime is the fastest correct personal run of a part in
-// speed: a debug or draw run's time includes its logging and drawing, so it
-// says nothing about the solution. Runs from before modes count as speed.
-// A run's time is its headline (runs.Metrics.Headline): the solve time
-// where the timing harness measured one, which beats any process time;
-// timing says which it is.
-func bestTime(recs []runs.Record, st inputs.Store, year, day, part int) (best *int64, timing string) {
-	answers := map[string]inputs.Answers{}
-	for _, r := range recs {
-		ns, how, ok := r.Metrics.Headline()
-		if !r.Personal || r.Part != part || !ok || contract.RunMode(r.Variant) != contract.ModeSpeed {
-			continue
-		}
-		a, ok := answers[r.Input]
-		if !ok {
-			if e, err := st.Find(year, day, r.Input); err == nil {
-				a = e.Answers
-			}
-			answers[r.Input] = a
-		}
-		if runs.Rejudge(r, a).Verdict != runs.Correct {
-			continue
-		}
-		var bestNS int64
-		if best != nil {
-			bestNS = *best
-		}
-		if runs.Faster(ns, how, bestNS, timing) {
-			best, timing = runs.I64(ns), how
-		}
-	}
-	return best, timing
-}
-
-// bestView is a part's best time and where it comes from.
+// bestView is a part's best time and where it comes from (besttime.Part).
 type bestView struct {
 	NS     int64  `json:"ns"`
 	Timing string `json:"timing"` // harness: the solve call alone; process: the process start to exit
-	Source string `json:"source"` // run: the fastest correct speed run; bench: a benchmark median
+	Source string `json:"source"` // bench: a benchmark median of the code now; run: its fastest correct speed run (a dev run, not a benchmark)
+	// Canonical: a benchmark that passed the gate (false on a bench: ≈).
+	Canonical bool `json:"canonical,omitempty"`
 }
 
-// timedTier is the rule every "best" and every solved part's time follows
-// (the day's parts, its solutions, the year overview and its totals):
-// solve times (the timing harness) and process times measure different
-// things, so they are never compared. Harness times are taken first,
-// wherever there is one, runs or benchmarks; process times only when the
-// part has no harness time at all, and they say so.
-var timedTier = []string{runs.TimingHarness, runs.TimingProcess}
-
-// benchTiming is how a benchmark version was timed (its headline).
-func benchTiming(b bench.Version) string {
-	if b.Timing == runs.TimingHarness {
-		return runs.TimingHarness
+// partBest is a part's best time for a solution ("" is main) and the day's
+// code now (hash): the one rule every view follows (besttime.Part). recs
+// are the day's runs and benches its local benchmarks, as read. Nil:
+// nothing of this code timed.
+func partBest(recs []runs.Record, benches []bench.LocalResult, st inputs.Store, year, day, part int, sol, hash string) *bestView {
+	b := besttime.Part(recs, benches, st, year, day, part, sol, hash)
+	if b == nil {
+		return nil
 	}
-	return runs.TimingProcess
-}
-
-// usableBench: a correct benchmark of your input with a time, of the
-// solution and part.
-// sol "" is any solution.
-func usableBench(b bench.Version, sol string, part int) bool {
-	return (sol == "" || b.Solution == sol) && b.Part == part && b.Personal && b.Verdict == runs.Correct && b.Runs > 0 && b.MedianNS > 0
-}
-
-// partBest is a part's best time for a solution (timedTier): the fastest
-// correct speed run of the best timing there is, else the fastest
-// benchmark median of that timing (the runs of a part benchmarked since
-// the repo moved to the harness may all be process-timed), then the same
-// for process times. Nondeterministic benchmarks do not count: their
-// times are unreliable. Nil: nothing timed.
-func partBest(recs []runs.Record, benches []bench.Version, st inputs.Store, year, day, part int, sol string) *bestView {
-	run, runTiming := bestTime(recs, st, year, day, part)
-	for _, timing := range timedTier {
-		if run != nil && runTiming == timing {
-			return &bestView{NS: *run, Timing: timing, Source: "run"}
-		}
-		var best *bestView
-		for _, b := range benches {
-			if usableBench(b, sol, part) && !b.Nondeterministic && benchTiming(b) == timing && (best == nil || b.MedianNS < best.NS) {
-				best = &bestView{NS: b.MedianNS, Timing: timing, Source: "bench"}
-			}
-		}
-		if best != nil {
-			return best
-		}
-	}
-	return nil
-}
-
-// solutionRuns are the records of one solution (main: also those from
-// before solutions had names).
-func solutionRuns(recs []runs.Record, sol string) []runs.Record {
-	var only []runs.Record
-	for _, r := range recs {
-		if r.Solution == sol || (sol == contract.Main && r.Solution == "") {
-			only = append(only, r)
-		}
-	}
-	return only
+	return &bestView{NS: b.NS, Timing: b.Timing, Source: b.Source, Canonical: b.Canonical}
 }
 
 type dayView struct {
@@ -451,12 +373,15 @@ type runView struct {
 type partView struct {
 	Part     int    `json:"part"`
 	Accepted string `json:"accepted,omitempty"`
-	// BestNS is the part's best time (partBest, any solution): a solve
-	// time when BestTiming is harness, else a process time; BestSource
-	// says whether a run or a benchmark median.
+	// BestNS is the part's best time (partBest, the main solution, the
+	// code now; the year overview's time for it): a solve time when
+	// BestTiming is harness, else a process time; BestSource says whether
+	// a benchmark median or a dev run, and BestCanonical whether that
+	// benchmark passed the gate.
 	BestNS        *int64   `json:"best_ns,omitempty"`
 	BestTiming    string   `json:"best_timing,omitempty"`
 	BestSource    string   `json:"best_source,omitempty"`
+	BestCanonical bool     `json:"best_canonical,omitempty"`
 	Latest        *runView `json:"latest,omitempty"`
 	DefaultAnswer string   `json:"default_answer,omitempty"`
 	FromRun       int      `json:"from_run,omitempty"`
@@ -519,14 +444,19 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	v.Solutions = []string{contract.Main}
 	home, _ := os.UserHomeDir()
 	v.Repo = a.Config.RepoFor(year, "", home)
+	// timed is the code whose times count (besttime.Part): the day's code
+	// as a run of it now would record it, also before the day's directory
+	// exists (CodeHash is then absent).
+	timed := ""
 	if c, code := s.dayCode(year, day); c != nil {
 		if all, err := c.Solutions(day); err == nil {
 			v.Solutions = all
 		}
 		v.Bench, _ = c.BenchSolution(day)
 		v.Code = code
+		timed = repofiles.ContractDayHash(c, day)
 		if v.Code {
-			v.CodeHash = repofiles.ContractDayHash(c, day)
+			v.CodeHash = timed
 			if days, _, err := a.CommitStatus(r.Context(), year); err == nil && day <= len(days) {
 				v.Commit = &days[day-1]
 			}
@@ -536,10 +466,10 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 
 	v.Benchmarks = []bench.Version{}
 	var benched []runs.Sighting
-	var benches []bench.Version // for the parts' best times: more versions than shown
+	var benches []bench.LocalResult // for the parts' best times
 	if rs, err := bench.ReadLocal(a.DataDir(), year, day); err == nil {
 		v.Benchmarks = bench.History(rs, 5)
-		benches = bench.History(rs, 50)
+		benches = rs
 		benched = bench.Sightings(rs)
 	}
 	if v.BenchStatus = s.mineJobStatus(year, day); v.BenchStatus != nil && (v.BenchStatus.State == bench.Queued || v.BenchStatus.State == bench.Running) {
@@ -649,8 +579,8 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 	}
 	for p := 1; p <= 2; p++ {
 		pv := partView{Part: p}
-		if b := partBest(recs, benches, a.Inputs, year, day, p, ""); b != nil {
-			pv.BestNS, pv.BestTiming, pv.BestSource = runs.I64(b.NS), b.Timing, b.Source
+		if b := partBest(recs, benches, a.Inputs, year, day, p, contract.Main, timed); b != nil {
+			pv.BestNS, pv.BestTiming, pv.BestSource, pv.BestCanonical = runs.I64(b.NS), b.Timing, b.Source, b.Canonical
 		}
 		if st, ok := stars[p]; ok {
 			pv.Star = newStarView(st)
@@ -658,7 +588,7 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		if len(v.Solutions) > 1 {
 			pv.BestBySolution = map[string]bestView{}
 			for _, sol := range v.Solutions {
-				if b := partBest(solutionRuns(recs, sol), benches, a.Inputs, year, day, p, sol); b != nil {
+				if b := partBest(recs, benches, a.Inputs, year, day, p, sol, timed); b != nil {
 					pv.BestBySolution[sol] = *b
 				}
 			}

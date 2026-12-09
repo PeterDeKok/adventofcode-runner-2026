@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/besttime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/commit"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
@@ -14,8 +15,9 @@ import (
 )
 
 // The year overview: stars and how fast the year's solutions are. A part's
-// time is your benchmark median (main solution, your input, correct) where
-// there is one, else the fastest correct run; each says which it is.
+// time is the main solution's, of the day's code now (besttime.Part): your
+// benchmark median where there is one, else the fastest correct dev run;
+// each says which it is.
 
 type partTime struct {
 	Day       int    `json:"day"`
@@ -24,9 +26,6 @@ type partTime struct {
 	Source    string `json:"source"`              // bench | run
 	Timing    string `json:"timing,omitempty"`    // harness: NS is the solve call alone (aoc's timing harness); absent: the process
 	Canonical bool   `json:"canonical,omitempty"` // a benchmark that passed the gate
-	// Nondeterministic: the benchmark's runs gave different answers, so
-	// its time is unreliable (the code did different work between runs).
-	Nondeterministic bool `json:"nondeterministic,omitempty"`
 }
 
 // boxStats summarise a set of times (nanoseconds); quartiles interpolate.
@@ -111,8 +110,9 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	if days, unborn, err := a.CommitStatus(ctx, year); err == nil {
 		v.Commits, v.Unborn = days, unborn
 	}
+	hashOf := a.RunCodeHasher(year)
 	for d := 1; d <= v.Days; d++ {
-		local := localBench(a.DataDir(), year, d)
+		local, _ := bench.ReadLocal(a.DataDir(), year, d)
 		recs, _, _ := a.Runs.Read(year, d)
 		v.Runs[d-1] = len(recs)
 		if c, code := s.dayCode(year, d); c != nil && code {
@@ -129,7 +129,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 			if v.Commits != nil && v.Commits[d-1].Committed(p) == "" {
 				v.Uncommitted++
 			}
-			t := solvedTime(local, recs, a.Inputs, year, d, p)
+			t := solvedTime(local, recs, a.Inputs, year, d, p, hashOf(d))
 			if t.NS == 0 {
 				v.Untimed = append(v.Untimed, t)
 				continue
@@ -164,32 +164,19 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 }
 
 // solvedTime is a solved part's time, the one the year overview, the
-// header's total and the calendar block all take. Like every best time it
-// follows timedTier: solve times (the timing harness) first, process times
-// only when the part has none. Within a timing: the main solution's newest
-// correct personal benchmark median, else its fastest correct personal
-// speed run (bestTime). NS 0: no timed run.
-func solvedTime(local []bench.Version, recs []runs.Record, st inputs.Store, year, d, p int) partTime {
+// header's total and the calendar block all take: the main solution's
+// best time for the day's code now (hash), by the rule every view follows
+// (besttime.Part). NS 0: nothing of this code timed.
+func solvedTime(local []bench.LocalResult, recs []runs.Record, st inputs.Store, year, d, p int, hash string) partTime {
 	t := partTime{Day: d, Part: p}
-	run, runTiming := bestTime(mainOnly(recs), st, year, d, p)
-	for _, timing := range timedTier {
-		if timing == runs.TimingHarness {
-			t.Timing = timing // partTime.Timing: harness or absent
-		} else {
-			t.Timing = ""
-		}
-		for _, b := range local { // newest version first
-			if usableBench(b, contract.Main, p) && benchTiming(b) == timing {
-				t.NS, t.Source, t.Canonical, t.Nondeterministic = b.MedianNS, "bench", b.Canonical, b.Nondeterministic
-				return t
-			}
-		}
-		if run != nil && runTiming == timing {
-			t.NS, t.Source = *run, "run"
-			return t
-		}
+	b := besttime.Part(recs, local, st, year, d, p, contract.Main, hash)
+	if b == nil {
+		return t
 	}
-	t.Timing = ""
+	t.NS, t.Source, t.Canonical = b.NS, b.Source, b.Canonical
+	if b.Timing == runs.TimingHarness {
+		t.Timing = b.Timing // partTime.Timing: harness or absent
+	}
 	return t
 }
 
@@ -210,24 +197,4 @@ func timingOf(ts []partTime) string {
 		return runs.TimingHarness
 	}
 	return "mixed"
-}
-
-// localBench is the day's local benchmark versions, newest first, as the year overview reads them.
-func localBench(dataDir string, year, d int) []bench.Version {
-	rs, err := bench.ReadLocal(dataDir, year, d)
-	if err != nil {
-		return nil
-	}
-	return bench.History(rs, 50)
-}
-
-// mainOnly keeps the main solution's runs.
-func mainOnly(recs []runs.Record) []runs.Record {
-	var out []runs.Record
-	for _, r := range recs {
-		if r.Solution == "" || r.Solution == contract.Main {
-			out = append(out, r)
-		}
-	}
-	return out
 }

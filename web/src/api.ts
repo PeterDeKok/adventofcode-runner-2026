@@ -172,12 +172,12 @@ export interface Preview {
   run_id?: string; run_seq?: number; // the run the answer came from (absent: typed)
   warnings?: Warning[]; hints?: Warning[];
 }
-/** A best time and where it comes from (server bestView). */
-export interface BestTime { ns: number; timing: "harness" | "process"; source: "run" | "bench" }
+/** A best time and where it comes from (server bestView): a benchmark median of the code now (canonical: it passed the gate), else its fastest correct dev run. */
+export interface BestTime { ns: number; timing: "harness" | "process"; source: "run" | "bench"; canonical?: boolean }
 export interface Part {
   part: number; accepted?: string; latest?: Run;
-  // The part's best time: solve times (harness) first, from runs or benchmark medians; process times only when there is no solve time.
-  best_ns?: number; best_timing?: "harness" | "process"; best_source?: "run" | "bench";
+  // The part's best time (main solution, the code now; the year overview's): the benchmark median of the code now, else its fastest correct dev run; best_canonical: that benchmark passed the gate (absent on a bench: ≈).
+  best_ns?: number; best_timing?: "harness" | "process"; best_source?: "run" | "bench"; best_canonical?: boolean;
   default_answer?: string; from_run?: number; from_run_id?: string; preview?: Preview; wrong_count: number;
   from_watch?: boolean; stale?: boolean; // the default answer: from a watch run; from code that changed since
   best_by_solution?: Record<string, BestTime>;
@@ -212,11 +212,10 @@ export interface BenchStatus {
   phase?: "starting" | "building" | "qualifying" | "warming up" | "measuring"; done?: number; total?: number; so_far_ns?: number;
   error?: string; finished?: string; reused?: string;
 }
-/** A solved part's time: benchmark median, else the fastest correct run. */
+/** A solved part's time (the main solution, the code now): its benchmark median, else its fastest correct dev run. */
 export interface PartTime {
   day: number; part: number; ns: number; source?: "bench" | "run"; canonical?: boolean;
   timing?: "harness"; // ns is the solve call alone (aoc's timing harness), not the process
-  nondeterministic?: boolean; // the benchmark's runs gave different answers: its time is unreliable
 }
 export interface BoxStats {
   n: number; min: number; q1: number; median: number; q3: number; max: number; total: number;

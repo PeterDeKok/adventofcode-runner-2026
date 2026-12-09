@@ -113,20 +113,27 @@ func TestBoxStats(t *testing.T) {
 }
 
 // The year overview counts stars and takes each solved part's time from
-// the fastest correct run when there is no benchmark.
+// the fastest correct run of the day's code now when there is no
+// benchmark; runs of other code (another repo) do not count.
 func TestYearOverview(t *testing.T) {
 	r := newRig(t, calendar.Unlock(2026, 2).Add(time.Minute))
 	var res commandResponse
 	r.api("POST", "/api/command", map[string]string{"line": "fetch 1"}, &res)
 	r.api("POST", "/api/command", map[string]string{"line": "fetch 2"}, &res)
 	a := r.s.App
-	e, _, _ := a.Inputs.Personal(2026, 1)
-	a.Inputs.Accept(e, 1, "41", "test", time.Now())
 	e2, _, _ := a.Inputs.Personal(2026, 2)
-	a.Inputs.Accept(e2, 1, "7", "test", time.Now()) // solved, never run here
+	a.Inputs.Accept(e2, 1, "7", "test", time.Now()) // solved, run only in another repo
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 41\"\n"), 0o644)
-	r.api("POST", "/api/command", map[string]string{"line": "run 1 -p 1 -repo " + repo}, &res)
+	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 7\"\n"), 0o644)
+	r.api("POST", "/api/command", map[string]string{"line": "run 2 -p 1 -repo " + repo}, &res)
+	// Day 1 runs in the configured repo; its answer is then accepted.
+	r.api("POST", "/api/command", map[string]string{"line": "run 1 -p 1"}, &res)
+	recs, _, _ := a.Runs.Read(2026, 1)
+	if len(recs) == 0 || recs[len(recs)-1].Answer == "" {
+		t.Fatalf("day 1 run: %+v %+v", recs, res)
+	}
+	e, _, _ := a.Inputs.Personal(2026, 1)
+	a.Inputs.Accept(e, 1, recs[len(recs)-1].Answer, "test", time.Now())
 	var v yearOverview
 	r.api("GET", "/api/year", nil, &v)
 	if v.Stars != 2 || v.StarsMax != 2*v.Days || len(v.Times) != 1 || v.Times[0].Source != "run" || v.Times[0].Day != 1 ||
@@ -140,8 +147,8 @@ func TestYearOverview(t *testing.T) {
 		v.All == nil || st.Days[0].Times[0].NS != v.All.Total {
 		t.Fatalf("blocks: %+v %+v, overview %+v", st.Days[0], st.Days[1], v.Times)
 	}
-	recs, _, _ := a.Runs.Read(2026, 1)
-	if len(v.Runs) != v.Days || len(recs) == 0 || v.Runs[0] != len(recs) || v.Runs[1] != 0 || len(v.Langs) != v.Days {
+	recs2, _, _ := a.Runs.Read(2026, 2)
+	if len(v.Runs) != v.Days || v.Runs[0] != len(recs) || len(recs2) == 0 || v.Runs[1] != len(recs2) || v.Runs[2] != 0 || len(v.Langs) != v.Days {
 		t.Fatalf("runs per day: %+v", v.Runs)
 	}
 }

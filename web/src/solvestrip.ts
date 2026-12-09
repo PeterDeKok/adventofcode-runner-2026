@@ -156,17 +156,17 @@ export function benchRowStale(b: Pick<BenchVersion, "code_hash" | "commit" | "di
 
 /**
  * Whether the day's benchmarks are for the code as it is: "current" when
- * each accepted part has a benchmark of the bench solution on the day's
- * code now (benchRowStale's rule; a row known by neither hash nor git does
- * not count); "stale" when there are benchmarks but not of this code;
- * "none" without any.
+ * each accepted part's time for the bench solution is a benchmark (the
+ * server's rule for every view, besttime.Part: a benchmark of the day's
+ * code now that is not nondeterministic), so the strip and the part line
+ * cannot disagree; "stale" when there are benchmarks but not of this code
+ * (or only unreliable ones); "none" without any.
  */
-export function benchState(v: Pick<DayView, "benchmarks" | "commit" | "parts" | "bench" | "code_hash">): "current" | "stale" | "none" {
-  const all = v.benchmarks ?? [];
-  if (all.length === 0) return "none";
+export function benchState(v: Pick<DayView, "benchmarks" | "parts" | "bench">): "current" | "stale" | "none" {
+  if ((v.benchmarks ?? []).length === 0) return "none";
   const sol = v.bench || "main";
   const ok = v.parts.filter((p) => p.accepted).every((p) =>
-    all.some((b) => b.part === p.part && (b.solution || "main") === sol && rowCurrent(b, v.commit, v.code_hash) === true));
+    (sol === "main" ? p.best_source : p.best_by_solution?.[sol]?.source) === "bench");
   return ok ? "current" : "stale";
 }
 

@@ -139,6 +139,8 @@ describe("solving a part", () => {
 describe("after both parts", () => {
   const solved = [part(1, { accepted: "4817", star: { at: unlock, official_s: 728 } }), part(2, { accepted: "1204", star: { at: unlock, official_s: 2080 } })];
   const bench = (p: number, commit: string, dirty = false): BenchVersion => ({ solution: "main", part: p, code: commit, commit, dirty, runs: 10, verdict: "correct", canonical: true, personal: true, at: unlock });
+  // The parts' best times are benchmarks of the code now (the server's rule, besttime.Part).
+  const benched = solved.map((p) => ({ ...p, best_ns: 5, best_source: "bench" as const }));
   it("9: the commit step", () => {
     const m = solveStrip(input({ part: 2 }, { parts: solved, commit: { day: 7, parts: ["abc", ""] } }));
     expect(m.state).toBe("commit");
@@ -154,7 +156,7 @@ describe("after both parts", () => {
     expect(m.next[1]).toMatchObject({ tone: "stale", stale: true });
   });
   it("done: committed, bench as a status item, the next open day", () => {
-    const m = solveStrip(input({ part: 2, nextDay: 8 }, { parts: solved, commit: { day: 7, parts: ["abc", "abc"] }, benchmarks: [bench(1, "abc1234"), bench(2, "abc1234")] }));
+    const m = solveStrip(input({ part: 2, nextDay: 8 }, { parts: benched, commit: { day: 7, parts: ["abc", "abc"] }, benchmarks: [bench(1, "abc1234"), bench(2, "abc1234")] }));
     expect(m.state).toBe("done");
     expect(texts(m.next)).toBe("✓ committed · bench ✓ · day 08 open");
     expect(m.button).toMatchObject({ kind: "next", label: "[day 08 ▸]", key: "g n", disabled: false });
@@ -176,13 +178,13 @@ describe("after both parts", () => {
   });
   it("done: benchmarked before the commit, committed unchanged: bench ✓", () => {
     const pre = (p: number) => ({ ...bench(p, "prevhead", true), code: "prevhead +edits 1a2b3c4d", code_hash: "c1" });
-    const m = solveStrip(input({ part: 2 }, { parts: solved, code_hash: "c1", commit: { day: 7, parts: ["abc", "abc"] }, benchmarks: [pre(1), pre(2)] }));
+    const m = solveStrip(input({ part: 2 }, { parts: benched, code_hash: "c1", commit: { day: 7, parts: ["abc", "abc"] }, benchmarks: [pre(1), pre(2)] }));
     expect(m.state).toBe("done");
     expect(m.next[1]).toMatchObject({ text: "· bench ✓", tone: "ok", title: "benchmarked on this code" });
   });
   it("changed since the commit, but benchmarked on the changed code: no stale bench item", () => {
     const cur = (p: number) => ({ ...bench(p, "abc", true), code_hash: "c1" });
-    const m = solveStrip(input({ part: 2 }, { parts: solved, code_hash: "c1", code_dir: "/repo/d07", commit: { day: 7, parts: ["abc", "abc"], changed: true }, benchmarks: [cur(1), cur(2)] }));
+    const m = solveStrip(input({ part: 2 }, { parts: benched, code_hash: "c1", code_dir: "/repo/d07", commit: { day: 7, parts: ["abc", "abc"], changed: true }, benchmarks: [cur(1), cur(2)] }));
     expect(m.state).toBe("commit");
     expect(texts(m.next)).toBe("~ d07/ changed since commit");
   });
@@ -191,12 +193,24 @@ describe("after both parts", () => {
 describe("benchmarks against the code", () => {
   const b = (p: number, commit: string, dirty = false): BenchVersion => ({ solution: "main", part: p, code: commit, commit, dirty, runs: 10, verdict: "correct", canonical: true, personal: true, at: unlock });
   const parts = [part(1, { accepted: "1" }), part(2, { accepted: "2" })];
-  it("is current only for clean measurements at a solution commit, nothing changed", () => {
-    expect(benchState({ parts, benchmarks: [], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("none");
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef")], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("current");
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef", true)], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("stale");
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef")], commit: { day: 7, parts: ["abc", "abc"] } })).toBe("stale");
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef")], commit: { day: 7, parts: ["abc", "abc"], changed: true } })).toBe("stale");
+  const best = (source: "bench" | "run") => ({ ns: 5, timing: "process" as const, source });
+  it("is current when every accepted part's time is a benchmark of the code now (the server's rule)", () => {
+    const benched = parts.map((p) => ({ ...p, best_ns: 5, best_source: "bench" as const }));
+    expect(benchState({ parts, benchmarks: [] })).toBe("none");
+    expect(benchState({ parts: benched, benchmarks: [b(1, "abcdef"), b(2, "abcdef")] })).toBe("current");
+    // A part timed by a dev run: its benchmarks are of other code, or unreliable.
+    expect(benchState({ parts: [benched[0], { ...parts[1], best_ns: 5, best_source: "run" }], benchmarks: [b(1, "abcdef"), b(2, "abcdef")] })).toBe("stale");
+    expect(benchState({ parts: [benched[0], parts[1]], benchmarks: [b(1, "abcdef")] })).toBe("stale");
+    // Parts not solved yet do not count.
+    expect(benchState({ parts: [benched[0], part(2)], benchmarks: [b(1, "abcdef")] })).toBe("current");
+  });
+  it("goes by the bench solution's time", () => {
+    const fast = parts.map((p) => ({ ...p, best_ns: 5, best_source: "bench" as const, best_by_solution: { main: best("bench"), fast: best("run") } }));
+    const rows = [b(1, "abcdef"), b(2, "abcdef")];
+    expect(benchState({ parts: fast, benchmarks: rows, bench: "fast" })).toBe("stale");
+    const fastBenched = fast.map((p) => ({ ...p, best_source: "run" as const, best_by_solution: { main: best("run"), fast: best("bench") } }));
+    expect(benchState({ parts: fastBenched, benchmarks: rows, bench: "fast" })).toBe("current");
+    expect(benchState({ parts: fastBenched, benchmarks: rows })).toBe("stale");
   });
   it("marks a row stale when measured on other code", () => {
     const c = { day: 7, parts: ["abc", "abc"] as [string, string] };
@@ -213,14 +227,9 @@ describe("benchmarks against the code", () => {
     expect(benchRowStale(pre(1), c, "h-now")).toBe(false);
     expect(benchRowStale(pre(1), { ...c, changed: true }, "h-now")).toBe(false);
     expect(benchRowStale(pre(1), undefined, "h-now")).toBe(false);
-    expect(benchState({ parts, benchmarks: [pre(1), pre(2)], commit: c, code_hash: "h-now" })).toBe("current");
-    expect(benchState({ parts, benchmarks: [pre(1), pre(2)], commit: undefined, code_hash: "h-now" })).toBe("current");
     // At a solution commit, clean, but of other code than now.
     const old = { ...b(1, "abcdef"), code_hash: "h-old" };
     expect(benchRowStale(old, c, "h-now")).toBe(true);
-    expect(benchState({ parts, benchmarks: [old, pre(2)], commit: c, code_hash: "h-now" })).toBe("stale");
-    // Another solution's current rows do not count for the bench solution.
-    expect(benchState({ parts, benchmarks: [{ ...pre(1), solution: "fast" }, pre(2)], commit: c, code_hash: "h-now" })).toBe("stale");
   });
   it("falls back to git when a hash is missing", () => {
     const c = { day: 7, parts: ["abc", "abc"] as [string, string] };
@@ -229,10 +238,6 @@ describe("benchmarks against the code", () => {
     expect(benchRowStale(b(1, "abcdef"), c, "h-now")).toBe(false);
     // The view has no hash: git decides, whatever the row says.
     expect(benchRowStale({ ...b(1, "prevhead", true), code_hash: "h-now" }, c, undefined)).toBe(true);
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef")], commit: c, code_hash: "h-now" })).toBe("current");
-    expect(benchState({ parts, benchmarks: [b(1, "prevhead", true), b(2, "abcdef")], commit: c, code_hash: "h-now" })).toBe("stale");
-    // Neither hash nor git: nothing says the code is this one.
-    expect(benchState({ parts, benchmarks: [b(1, "abcdef"), b(2, "abcdef")], commit: undefined })).toBe("stale");
   });
 });
 

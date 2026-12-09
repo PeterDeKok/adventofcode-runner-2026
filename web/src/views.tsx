@@ -456,7 +456,7 @@ function CommitLine({ s }: { s: CommitStatus }) {
 function PartLine({ p }: { p: Part }) {
   if (p.accepted) {
     const st = p.star && starLine(p.star);
-    const best = bestText({ ns: p.best_ns, timing: p.best_timing, source: p.best_source });
+    const best = bestText({ ns: p.best_ns, timing: p.best_timing, source: p.best_source, canonical: p.best_canonical });
     return (
       <div><span className="nowrap">part {p.part} <span className="gold">★</span></span><span>{p.accepted} · <span title={best.title}>{best.text}</span>
         {st && <span className="solve-time" title={st.title}>{st.official} · <span className="muted">{st.yours}</span></span>}

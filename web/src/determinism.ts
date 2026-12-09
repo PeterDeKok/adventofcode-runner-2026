@@ -33,17 +33,17 @@ export function benchUnreliable(v: Pick<BenchVersion, "nondeterministic" | "diff
   return `nondeterministic: its runs printed different answers${v.differs ? ` (${v.differs})` : ""}; the times are unreliable (the code did different work between runs)`;
 }
 
-/** The year overview's source mark for a part's time: r, b, b≈, with ! when unreliable. */
+/**
+ * The year overview's source mark for a part's time: b, b≈ (the benchmark
+ * gate failed) or r (no benchmark of the code now: its fastest dev run).
+ * Unreliable (nondeterministic) benchmarks never get here: the server skips them.
+ */
 export function timeMark(t: PartTime): { mark: string; title: string } {
   const solve = t.timing === "harness" ? " · the solve call alone (aoc's timing harness), not the process" : "";
-  if (t.source !== "bench") return { mark: "r", title: "fastest correct run" + solve };
-  let title = t.canonical ? "benchmark median" : "benchmark median (gate failed: not comparable)";
-  let mark = t.canonical ? "b" : "b≈";
-  if (t.nondeterministic) {
-    mark += "!";
-    title += " · unreliable: its runs printed different answers";
-  }
-  return { mark, title: title + solve };
+  if (t.source !== "bench") return { mark: "r", title: "no benchmark of the code now: its fastest correct dev run (not a benchmark)" + solve };
+  return t.canonical
+    ? { mark: "b", title: "benchmark median of the code now" + solve }
+    : { mark: "b≈", title: "benchmark median of the code now (gate failed: not comparable)" + solve };
 }
 
 /**

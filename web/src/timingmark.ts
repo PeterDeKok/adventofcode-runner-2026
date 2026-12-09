@@ -35,14 +35,19 @@ export function boxTimingMark(b: Pick<BoxStats, "timing"> | null | undefined): T
 
 /**
  * A best time as the day's part line and solutions line show it: the time,
- * ⏱ for a solve time, "bench" when it is a benchmark median; the tooltip
- * says which and how it was timed.
+ * ⏱ for a solve time, "bench" when it is a benchmark median of the code
+ * now (≈ when it failed the benchmark gate), "dev" when there is none and
+ * it is the code's fastest correct dev run; the tooltip says which and how
+ * it was timed.
  */
-export function bestText(b: { ns?: number; timing?: string; source?: string }): { text: string; title: string } {
-  if (b.ns == null) return { text: duration(undefined), title: "no correct speed run or benchmark yet" };
+export function bestText(b: { ns?: number; timing?: string; source?: string; canonical?: boolean }): { text: string; title: string } {
+  if (b.ns == null) return { text: duration(undefined), title: "no correct speed run or benchmark of the code now" };
   const solve = b.timing === "harness";
   const bench = b.source === "bench";
-  const from = bench ? "benchmark median" : "fastest correct speed run";
+  const approx = bench && !b.canonical;
+  const from = bench
+    ? `benchmark median of the code now${approx ? " (gate failed: not comparable)" : ""}`
+    : "no benchmark of the code now: its fastest correct dev run (not a benchmark)";
   const how = solve ? SOLVE_TITLE : "process time, start to exit (no solve time from aoc's timing harness)";
-  return { text: `${duration(b.ns)}${solve ? " ⏱" : ""}${bench ? " bench" : ""}`, title: `${from} · ${how}` };
+  return { text: `${duration(b.ns)}${solve ? " ⏱" : ""}${bench ? " bench" : " dev"}${approx ? " ≈" : ""}`, title: `${from} · ${how}` };
 }

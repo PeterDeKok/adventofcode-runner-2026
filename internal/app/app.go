@@ -338,6 +338,32 @@ func (a *App) DayCodeHash(year, day int) string {
 	return repofiles.ContractDayHash(c, day)
 }
 
+// RunCodeHasher gives each day's code hash in the year's configured repo
+// as a run of it now would record it (runs.Record.Code; "" without a
+// contract): the code whose times count (besttime.Part). The contract is
+// found and the repo's files listed once, on the first call, for views
+// that need every day's (the year overview, the calendar, the README).
+func (a *App) RunCodeHasher(year int) func(day int) string {
+	var c *contract.Contract
+	var files []string
+	loaded := false
+	return func(day int) string {
+		if !loaded {
+			loaded = true
+			home, _ := os.UserHomeDir()
+			if found, err := contract.Find(a.Config.RepoFor(year, "", home)); err == nil {
+				if fs, err := repofiles.List(found.Dir); err == nil {
+					c, files = found, fs
+				}
+			}
+		}
+		if c == nil {
+			return ""
+		}
+		return repofiles.Hash(c.Dir, repofiles.DayScope(c, day, files))
+	}
+}
+
 // BenchSightings are the answers your benchmarks of a day printed, for the
 // determinism check beside the runs' (bench.Sightings; none when the log
 // cannot be read).

@@ -12,7 +12,7 @@ function tile(day: number, over: Partial<DayTile> = {}): DayTile {
 }
 
 function pt(part: number, ns: number, source: "bench" | "run" = "run"): PartTime {
-  return { day: 1, part, ns, source };
+  return { day: 1, part, ns, source, canonical: source === "bench" || undefined };
 }
 
 function overview(over: Partial<YearOverview> = {}): YearOverview {
@@ -90,9 +90,11 @@ describe("a block's time", () => {
     expect(tileTime(tile(1, { stars: 2 }))).toEqual({ text: "solved", why: "p1 no timed run · p2 no timed run" });
     expect(tileTime(tile(1, { stars: 1 }))).toEqual({ text: "", why: "p1 no timed run · part 2 not solved" });
   });
-  it("says when a benchmark is unreliable", () => {
-    expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), nondeterministic: true }] })).why)
-      .toBe("p1 1.0 ms (bench, unreliable) · part 2 not solved");
+  it("says when a benchmark failed the gate", () => {
+    expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), canonical: false }] })).why)
+      .toBe("p1 1.0 ms (bench ≈) · part 2 not solved");
+    expect(tileTime(tile(1, { stars: 1, times: [{ ...pt(1, MS, "bench"), canonical: true }] })).why)
+      .toBe("p1 1.0 ms (bench) · part 2 not solved");
   });
 });
 

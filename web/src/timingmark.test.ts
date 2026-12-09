@@ -33,17 +33,23 @@ describe("timing marks", () => {
 
 describe("the part line's best time", () => {
   it("labels a harness benchmark median", () => {
-    const b = bestText({ ns: 23_000, timing: "harness", source: "bench" });
+    const b = bestText({ ns: 23_000, timing: "harness", source: "bench", canonical: true });
     expect(b.text).toBe("23 µs ⏱ bench");
-    expect(b.title).toMatch(/^benchmark median · the solve call alone/);
+    expect(b.title).toMatch(/^benchmark median of the code now · the solve call alone/);
   });
-  it("labels a harness run", () => {
-    expect(bestText({ ns: 5_500, timing: "harness", source: "run" }).text).toBe("5.5 µs ⏱");
+  it("labels a harness run as a dev run", () => {
+    expect(bestText({ ns: 5_500, timing: "harness", source: "run" }).text).toBe("5.5 µs ⏱ dev");
   });
   it("labels a process time as one", () => {
     const b = bestText({ ns: 2_200_000, timing: "process", source: "run" });
-    expect(b.text).toBe("2.2 ms");
-    expect(b.title).toBe("fastest correct speed run · process time, start to exit (no solve time from aoc's timing harness)");
+    expect(b.text).toBe("2.2 ms dev");
+    expect(b.title).toBe("no benchmark of the code now: its fastest correct dev run (not a benchmark) · process time, start to exit (no solve time from aoc's timing harness)");
+  });
+  it("marks a benchmark that failed the gate", () => {
+    const b = bestText({ ns: 23_000, timing: "harness", source: "bench", canonical: false });
+    expect(b.text).toBe("23 µs ⏱ bench ≈");
+    expect(b.title).toMatch(/^benchmark median of the code now \(gate failed: not comparable\) · /);
+    expect(bestText({ ns: 23_000, timing: "harness", source: "bench", canonical: true }).text).toBe("23 µs ⏱ bench");
   });
   it("has nothing without a time", () => {
     expect(bestText({}).text).toBe("–");
