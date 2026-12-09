@@ -540,6 +540,8 @@ func runOne(c *Ctx, a *app.App, o runOpts) error {
 	for _, rec := range out.Main {
 		if strings.HasPrefix(rec.Bench, "non-canonical") {
 			fmt.Fprintf(c.Stderr, "note: %s (timings are not comparable with benchmark runs)\n", rec.Bench)
+		} else if strings.Contains(rec.Bench, executor.BenchModeNote) {
+			fmt.Fprintf(c.Stderr, "note: %s: benchmark mode is on, so this run is slower than usual\n", executor.BenchModeNote)
 		}
 		c.Printf("day %d part %d%s: %s  [%s]  %s\n", d, p, solTag(sol), orDash(rec.Answer), rec.Verdict, metricsLine(rec))
 		if rec.Reason != "" {

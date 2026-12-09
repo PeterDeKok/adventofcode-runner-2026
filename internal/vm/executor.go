@@ -81,6 +81,7 @@ func (e *Executor) Run(ctx context.Context, s executor.Spec) executor.Result {
 		r, err = e.build(ctx, s)
 	} else {
 		r, err = e.run(ctx, s)
+		r.Bench = executor.WithBenchMode(r.Bench)
 	}
 	if err != nil {
 		r.Err, r.ExitCode = err, -1

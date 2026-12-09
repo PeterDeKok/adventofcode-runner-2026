@@ -268,7 +268,45 @@ func (n Native) Env() []string {
 
 const stderrTail = 64 << 10
 
+// BenchModeState is the state file aoc-bench-mode keeps while benchmark
+// mode is on (a fixed path in the script; tests point it elsewhere).
+var BenchModeState = "/run/aoc-bench-mode.state"
+
+// BenchModeNote labels runs made while benchmark mode is on: turbo is off,
+// so their times are slower than usual (a benchmark job holds the daemon's
+// command slot, so this is a run outside the daemon, e.g. aoc run -native
+// with AOC_NO_DAEMON).
+const BenchModeNote = "turbo off (bench mode)"
+
+// BenchModeOn reports whether benchmark mode is on.
+func BenchModeOn() bool {
+	_, err := os.Lstat(BenchModeState)
+	return err == nil
+}
+
+// WithBenchMode is a run's label (Result.Bench) with BenchModeNote added
+// while benchmark mode is on.
+func WithBenchMode(label string) string {
+	switch {
+	case !BenchModeOn():
+		return label
+	case label == "":
+		return BenchModeNote
+	}
+	return label + "; " + BenchModeNote
+}
+
+// Run runs a phase; a run (not a build) made while benchmark mode is on
+// is labelled so.
 func (n Native) Run(ctx context.Context, s Spec) Result {
+	r := n.run(ctx, s)
+	if s.Phase != "build" {
+		r.Bench = WithBenchMode(r.Bench)
+	}
+	return r
+}
+
+func (n Native) run(ctx context.Context, s Spec) Result {
 	if !n.Supports(s.Executor) {
 		return Result{Err: fmt.Errorf("%w: executor %q", ErrUnsupported, s.Executor), ExitCode: -1}
 	}

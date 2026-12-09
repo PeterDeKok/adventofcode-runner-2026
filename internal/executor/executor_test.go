@@ -3,10 +3,37 @@ package executor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// A run made while benchmark mode is on (aoc-bench-mode's state file
+// exists: turbo off) is labelled so; a build is not, and neither is a run
+// once the mode is off.
+func TestNativeRunLabelledInBenchMode(t *testing.T) {
+	old := BenchModeState
+	t.Cleanup(func() { BenchModeState = old })
+	BenchModeState = filepath.Join(t.TempDir(), "aoc-bench-mode.state")
+	run := func(phase string) Result {
+		return Native{}.Run(context.Background(), Spec{Executor: "go", Dir: t.TempDir(), Command: "echo 1", Phase: phase})
+	}
+	if r := run("run"); r.Bench != "" {
+		t.Fatalf("mode off: %q", r.Bench)
+	}
+	os.WriteFile(BenchModeState, nil, 0o600)
+	if r := run("run"); r.Bench != BenchModeNote || r.Err != nil {
+		t.Fatalf("mode on: %q %v", r.Bench, r.Err)
+	}
+	if r := run("build"); r.Bench != "" {
+		t.Fatalf("build: %q", r.Bench)
+	}
+	if got := WithBenchMode("dev: warm VM, not a benchmark"); got != "dev: warm VM, not a benchmark; turbo off (bench mode)" {
+		t.Fatalf("appended: %q", got)
+	}
+}
 
 // Security invariant 1 (native part): nothing of the tool's environment, and
 // in particular no session cookie, reaches a solution's process.

@@ -465,7 +465,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 		}
 	}
 	if s.Phase != "build" {
-		r.Bench = DevBench
+		r.Bench = executor.WithBenchMode(DevBench)
 		if v.sess.Counting != "guest" && r.MetricsNote == "" {
 			r.MetricsNote = v.sess.CountNote
 		}
