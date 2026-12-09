@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { drawSpace, fileLabels, fileTab, fileView, newerHint, shownTab, tabFile } from "./runtab";
+import { drawSpace, fileLabels, fileTab, fileView, FIRST_TAB, newerHint, shownTab, tabFile } from "./runtab";
+
+describe("a profile run's tabs", () => {
+  it("open on the profile tab, which comes first; a picked tab the run has stays", () => {
+    const avail = ["profile", "output", "stdout", "stderr", fileTab("report.html")];
+    expect(shownTab(FIRST_TAB, avail)).toBe("profile");
+    expect(shownTab(fileTab("plate.jsonl"), avail)).toBe("profile");
+    expect(shownTab("output", avail)).toBe("output");
+    expect(shownTab(FIRST_TAB, ["output", "stdout", "stderr"])).toBe("output");
+    expect(shownTab("profile", ["output", "stdout", "stderr"])).toBe("output");
+  });
+});
 
 describe("run details tabs", () => {
   it("name files without their extension, unless two would clash", () => {

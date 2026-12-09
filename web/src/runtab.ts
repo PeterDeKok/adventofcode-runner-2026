@@ -2,12 +2,16 @@
 // then one per file the run wrote to AOC_OUT, named without its extension
 // (handoff item 11, topic 4); logs and replay after those when there is
 // something for them. The tab you picked stays picked while j / k step to
-// other runs, and comes back on a run that has it.
+// other runs, and comes back on a run that has it. A profile run's
+// profile tab comes before all of them, and is where it opens.
 
-/** A tab: "output", "stdout", "stderr", "logs", "replay", or "file:" + a file's name. */
+/** A tab: "output", "stdout", "stderr", "logs", "replay", "profile", "file:" + a file's name, or FIRST_TAB. */
 export type Tab = string;
 
 export const STREAM_TABS: Tab[] = ["output", "stdout", "stderr"];
+
+/** Not picked yet: the run's first tab (a profile run's profile tab, else its output). */
+export const FIRST_TAB: Tab = "first";
 
 export const fileTab = (name: string): Tab => `file:${name}`;
 export const tabFile = (t: Tab): string | null => (t.startsWith("file:") ? t.slice(5) : null);
@@ -23,9 +27,9 @@ export function fileLabels(names: string[]): { name: string; label: string }[] {
   return names.map((n) => ({ name: n, label: (count.get(base(n)) ?? 0) > 1 ? n : base(n) }));
 }
 
-/** The tab to show: the one picked when this run has it, else its output. */
+/** The tab to show: the one picked when this run has it, else its first (profile, else output). */
 export function shownTab(wanted: Tab, available: Tab[]): Tab {
-  return available.includes(wanted) ? wanted : "output";
+  return available.includes(wanted) ? wanted : available[0] ?? "output";
 }
 
 /** How a file tab shows its file, by its name. */

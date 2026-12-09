@@ -114,6 +114,35 @@ table.runs.rt td, table.runs.rt th { white-space: nowrap; overflow: hidden; text
 .run-output .dtabs .acts { margin-left: auto; font-size: 13px; }
 .run-output .dtabs .acts .link-btn { color: var(--green); }
 .file-image { max-width: 100%; image-rendering: pixelated; border: 1px solid var(--line); background: var(--ground); }
+.run-output .dtabs .dtab-lead { display: inline-flex; gap: 10px; }
+.run-output .dtabs .dtab-lead .link-btn:not(.on) { color: var(--gold); }
+
+/* A profile run's profile tab (profileview.tsx). */
+.profile-tab { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.prof-acts { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
+.prof-acts .link-btn { color: var(--green); }
+.prof-acts .link-btn.off { color: var(--dim); }
+.prof-acts .sep { color: var(--dim); }
+.prof-help { font-size: 13px; max-width: 110ch; }
+.prof-help p { margin: 4px 0; }
+.prof-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 6px 0; }
+.prof-kv > span:nth-child(odd) { color: var(--muted); }
+.prof-head { color: var(--muted); margin-top: 12px; }
+.prof-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.prof-table th { color: var(--muted); font-weight: 400; text-align: left; padding: 2px 8px; }
+.prof-table td { padding: 2px 8px; border-top: 1px solid var(--line-3); vertical-align: top; }
+.prof-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prof-barcell { width: 18%; }
+.prof-bar { display: block; height: 8px; margin-top: 5px; background: var(--green); opacity: .55; border-radius: 1px; }
+.prof-path { overflow-wrap: anywhere; color: var(--text); }
+.prof-label { color: var(--amber); }
+.prof-list { margin: 2px 0; padding-left: 20px; font-size: 13px; }
+.prof-diff { margin-top: 4px; }
+.prof-flame { margin: 6px 0; }
+.prof-flame figcaption { font-size: 13px; margin-bottom: 4px; }
+.prof-img { display: block; border: 1px solid var(--line); background: #ffffff; }
+.prof-img.fit { width: 100%; height: auto; }
+.prof-scroll { overflow: auto; max-height: 70vh; }
 
 /* ---- samples in the story ---- */
 .story article { scroll-margin-top: calc(var(--strip-h, 42px) + 12px); }

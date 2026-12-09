@@ -7,7 +7,7 @@ import { screenGrid } from "./textgrid";
 import { TextView } from "./textview";
 import type { Start } from "./zoompan";
 import { cutNote, hiddenNote, tail } from "./outtail";
-import { shownTab, STREAM_TABS, tabFile, type Tab } from "./runtab";
+import { shownTab, STREAM_TABS, type Tab } from "./runtab";
 import { replaySchedule, type ExportCtx } from "./exportmodel";
 import { readTheme, textStill, type Movie } from "./exportdraw";
 import { ExportButtons } from "./exportdialog";
@@ -37,8 +37,8 @@ export function AnsiText(props: { text: string; className?: string }) {
 
 const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /warn/.test(l) ? "warn" : /debug|trace/.test(l) ? "muted" : "");
 
-/** A tab of the run details beyond the output's: one per AOC_OUT file. */
-export interface ExtraTab { tab: Tab; label: string; title?: string }
+/** A tab of the run details beyond the output's: one per AOC_OUT file; lead: before the output's (a profile run's profile tab). */
+export interface ExtraTab { tab: Tab; label: string; title?: string; lead?: boolean }
 
 /**
  * A run's details tabs: what it printed (all of it, stdout, stderr), then
@@ -85,15 +85,17 @@ export function RunOutput(props: {
   }, [texts]);
   const levels = useMemo(() => [...new Set(logs.map((l) => l.level).filter(Boolean))], [logs]);
   const replay = (chunks ?? []).filter((c) => c.stream === "err" || c.stream === "out").length > 1;
-  const available = [...STREAM_TABS, ...props.extra.map((e) => e.tab), ...(logs.length ? ["logs"] : []), ...(replay ? ["replay"] : [])];
+  const leads = props.extra.filter((e) => e.lead), files = props.extra.filter((e) => !e.lead);
+  const available = [...leads.map((e) => e.tab), ...STREAM_TABS, ...files.map((e) => e.tab), ...(logs.length ? ["logs"] : []), ...(replay ? ["replay"] : [])];
   // While the output loads, a file tab the run has can already show.
   const tab = chunks === null && props.extra.some((e) => e.tab === props.tab) ? props.tab : shownTab(props.tab, available);
+  const extraTab = props.extra.some((e) => e.tab === tab);
   const btn = (t: Tab, label: string, title?: string) => (
     <button key={t} className={"link-btn" + (tab === t ? " on" : "")} title={title} onClick={() => props.onTab(t)}>{label}</button>
   );
   const shown = tab === "output" || tab === "stderr" || tab === "stdout" ? texts[tab] : null;
   let body: ReactNode;
-  if (tabFile(tab) !== null) body = props.renderExtra(tab);
+  if (extraTab) body = props.renderExtra(tab);
   else if (err) body = <div className="bad">output: {err}</div>;
   else if (!chunks) body = <div className="muted">loading output…</div>;
   else if (!hasOutput) body = <div className="muted">what it printed was not recorded</div>;
@@ -126,9 +128,10 @@ export function RunOutput(props: {
   return (
     <div className="run-output">
       <div className="dtabs">
+        {leads.map((e) => <span key={e.tab} className="dtab-lead">{btn(e.tab, e.label, e.title)}<span className="sep bar" aria-hidden="true">│</span></span>)}
         {btn("output", "output")}{sep}{btn("stdout", "stdout")}{sep}{btn("stderr", "stderr")}
-        {props.extra.length > 0 && <span className="sep bar" aria-hidden="true">│</span>}
-        {props.extra.map((e, i) => <span key={e.tab} className="dtab-file">{i > 0 && sep}{btn(e.tab, e.label, e.title)}</span>)}
+        {files.length > 0 && <span className="sep bar" aria-hidden="true">│</span>}
+        {files.map((e, i) => <span key={e.tab} className="dtab-file">{i > 0 && sep}{btn(e.tab, e.label, e.title)}</span>)}
         {(logs.length > 0 || replay) && <span className="sep bar" aria-hidden="true">│</span>}
         {logs.length > 0 && btn("logs", `logs ${logs.length}`)}
         {logs.length > 0 && replay && sep}
@@ -137,7 +140,7 @@ export function RunOutput(props: {
         {props.acts && <span className="acts">{props.acts(tab)}</span>}
       </div>
       {shown && shown.hidden > 0 && <div className="muted">{hiddenNote(shown.hidden)}</div>}
-      {build && tabFile(tab) === null && (
+      {build && !extraTab && (
         <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
       )}
       {body}

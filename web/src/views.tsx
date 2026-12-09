@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import type { Api, BenchVersion, BestTime, Chunk, CommitStatus, DayView, Part, Preview, Problem, Ready, Run, UpdateInfo, GatewayInfo, WatchStatus } from "./api";
 import { RUNS_PAGE, statusText } from "./watchfold";
 import { benchUnreliable, differsLabel, differsSummary } from "./determinism";
-import { RunOutput } from "./output";
+import { RunOutput, type ExtraTab } from "./output";
+import { ProfileTab } from "./profileview";
+import { copyText } from "./clipboard";
 import { FileTab, useRunFiles } from "./files";
-import { fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
+import { FIRST_TAB, fileLabels, fileTab, newerHint, tabFile, type Tab as RunTab } from "./runtab";
 import { bytes, clock, countdown, cpu, duration, pad2, printedLine, SOLVE_TITLE, unlockText } from "./format";
 import { benchModeMark, benchTimingMark, bestText, runTimingMark, shownTime, type TimingMark } from "./timingmark";
 import { checklist, codeRow, fetchedRow, SKIP_KEY } from "./unlockplan";
@@ -16,7 +18,7 @@ import { StoryText, type StorySamples } from "./storyview";
 import { submitButton } from "./submitflow";
 import { fix, type Strip } from "./readystrip";
 import { asMode, modeTitle, runVariant, variantTag, variantTitle, type ModeChoice } from "./runmode";
-import { profileFacts } from "./profilemodel";
+import { PROFILE_TAB, profileFacts } from "./profilemodel";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
 
@@ -230,11 +232,13 @@ function RunDetails(props: {
   const [copied, setCopied] = useState<string | null>(null);
   // What an export of the replay or a drawing says it shows.
   const exportCtx = useMemo(() => ({ year: r.year, day: r.day, part: r.part }), [r.year, r.day, r.part]);
-  const extra = list ? fileLabels(list.files.map((f) => f.name)).map((f) => ({
+  // A profile run opens on its profile tab, before the output's (runtab.ts).
+  const lead: ExtraTab[] = r.variant === "profile" ? [{ tab: PROFILE_TAB, label: "profile", title: "the profile: facts, patterns, diff and flame graphs (profile.json)", lead: true }] : [];
+  const extra = [...lead, ...(list ? fileLabels(list.files.map((f) => f.name)).map((f) => ({
     tab: fileTab(f.name), label: f.label, title: `${f.name} · ${list.files.find((x) => x.name === f.name)?.size ?? 0} bytes`,
-  })) : [];
+  })) : [])];
   const copy = (text: string) => {
-    navigator.clipboard?.writeText(text).then(() => { setCopied(text); setTimeout(() => setCopied(null), 1500); }, () => { /* nothing to say */ });
+    void copyText(text).then((ok) => { if (ok) { setCopied(text); setTimeout(() => setCopied(null), 1500); } });
   };
   const facts = [
     r.reason && `reason: ${r.reason}`,
@@ -263,6 +267,11 @@ function RunDetails(props: {
       {props.loadOutput && (
         <RunOutput id={r.id} load={props.loadOutput} hasOutput={!!r.output} tab={props.tab} onTab={props.onTab} extra={extra} ctx={exportCtx}
           renderExtra={(t) => {
+            if (t === PROFILE_TAB) {
+              if (!props.api || !props.day) return null;
+              return (r.files ?? 0) > 0 ? <ProfileTab api={props.api} day={props.day} r={r} list={list} />
+                : <div className="muted">this profile run kept no files: it stopped before its report (its reason and output say why)</div>;
+            }
             const name = tabFile(t);
             return name && list && props.api && props.day ? <FileTab api={props.api} day={props.day} id={r.id} name={name} list={list} ctx={exportCtx} /> : null;
           }}
@@ -363,7 +372,7 @@ export function Runs(props: {
   const openRow = useKeepOnScreen(props.open ? props.selected : null);
   const wide = useWide();
   // The details tab, kept across runs (j / k) and while other tabs are shown.
-  const [tab, setTab] = useState<RunTab>("output");
+  const [tab, setTab] = useState<RunTab>(FIRST_TAB);
   // Every run, newest first, a page at a time.
   const main = props.runs;
   const limit = props.limit ?? RUNS_PAGE;
@@ -412,7 +421,7 @@ export function Runs(props: {
           )}
         </div>
       )}
-      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details under the row · <kbd>K</kbd> the newest run · <kbd>esc</kbd> closes · instr: measured in VM runs only{wide ? "" : " (cpu, peak mem and instr are in the details at this width)"} · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work) · cut: its output went past the recording cap</div>
+      <div className="note"><kbd>j</kbd> <kbd>k</kbd> select · <kbd>enter</kbd> details under the row · <kbd>K</kbd> the newest run · <kbd>esc</kbd> closes · instr: measured in VM runs only{wide ? "" : " (cpu, peak mem and instr are in the details at this width)"} · self and build times are indicative · w: a watch run (re-run on save) · debug, draw: the run's mode (its time includes that work) · profile: aoc profile (prof: the profiled loop's median call, not a benchmark, never a best; its details open on the profile tab) · cut: its output went past the recording cap</div>
     </section>
   );
 }
