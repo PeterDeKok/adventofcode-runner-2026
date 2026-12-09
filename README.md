@@ -231,6 +231,7 @@ aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc test shared          # the [shared] test command (below)
 aoc runs 3               # run history with verdicts and metrics
+aoc profile 3            # where the time goes: solve in a loop with pprof, facts, flame graphs, diff vs HEAD (below)
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
 aoc commit 3             # commit the part in your repo: solution(d03:p1): <title>, with trailers (below)
 aoc commit -all          # catch up: a commit per day for every solved part not committed yet
@@ -478,6 +479,10 @@ of its own:
   package variables run before the clock starts; that is accepted.
 - **Your `main` does not run.** Keep `solve` self-contained: setup that
   `main` does before calling it (flags, globals) is skipped.
+- **Repeatable for profiling:** [`aoc profile`](#profiling-where-the-time-goes)
+  calls `solve` many times in one process and compares every answer with the
+  first, so a profiled `solve` must not carry package-level state between
+  calls nor change its input in place.
 - **Nothing in your repo changes.** The build uses `go build -overlay`: a
   copy of the file with `func main` (renamed with `go/ast`, same lines, so
   positions in panics hold) and a generated `zz_aocharness_<hash>.go`, both
@@ -1016,6 +1021,79 @@ A run made while benchmark mode is on anyway (outside the daemon) is labelled
 - Runs on your input without an accepted answer are measured and marked
   unverified. Only the benchmark machine with the gate passing gives
   canonical numbers; elsewhere they are marked ≈.
+
+### Profiling: where the time goes
+
+```sh
+aoc profile 3                 # the last unsolved part (else 2) of main, your input
+aoc profile 3 -p 1 -s fast    # another part or solution
+aoc profile 3 -input 3f9a1c   # a stored input or sample (ID prefix)
+aoc profile 3 -samples 3000   # a longer loop (default 1000 CPU samples, ~10 s of CPU)
+```
+
+A profile run calls your Go `solve` in a loop with `runtime/pprof` on and
+explains where the time goes: the heaviest call paths through your code, the
+hot functions with their facts, named patterns, flame graphs, and the change
+since the last committed code. It is not a benchmark: it runs in the warm dev
+VM (or natively with `-native`, or when `run_mode = "native"`), as a speed
+build, with profiling overhead, and it never counts as a part's runtime, in
+the determinism check, the README table, a commit's `Runtime` or benchmarks.
+The dashboard's command bar takes `profile [flags] DAY` too.
+
+- **Needs** an executor whose recipe declares a profiler (`profilers =
+  ["pprof"]` in `executors.toml`: `go` does) and the timing harness's
+  contract, `func solve(part int, input string) (R, error)`, whatever
+  `timing` says. Otherwise it refuses: `profiling is not supported for
+  executor node`.
+- **The loop:** solve is called until about `-samples` CPU samples are
+  collected (100 per second of CPU), or until the next call would pass 30%
+  of the time limit (`-timeout`). Then a window with every allocation
+  recorded (`runtime.MemProfileRate = 1`, up to 1 s or 100 calls) and a
+  short trace (up to 1 s, 5 calls or 32 MiB).
+- **Repeatable solve:** every call's answer is compared with the first
+  call's; a difference stops the run, `solve is not repeatable: iteration N
+  gave a different answer (package-level state, or the input changed in
+  place?)`. So a profiled `solve` must not carry package-level state from
+  one call to the next. With only one call in the time limit it says
+  `repeatability not checked (1 call)`. The answer itself is never printed
+  by `aoc profile`; the run's record keeps it, as every run's does.
+- **What it prints:** where it ran, the calls and samples, repeatability,
+  the median call of the loop (labelled profiled, not a benchmark), the
+  verdict, the heaviest paths (`solve → part2 → neighbours   41.2%`), the
+  hot functions' facts, the patterns, the diff headline and the absolute
+  path of `report.html`.
+- **Facts** (deterministic, from the profiles and the compiler): per hot
+  function (your module, from 2% cumulative CPU, at most 15) flat and
+  cumulative share, CPU per call, allocations and bytes per call, not
+  inlined (with the inline cost), values escaping to the heap, bounds
+  checks kept; and the GC's share of CPU. **Patterns** are neutral labels
+  for known causes recognised from runtime functions under a hot function
+  (map access, allocation, slice growth, string building or conversion,
+  hashing, interface conversion or assertion, fmt/slog in a hot path,
+  defer, channel operations, sorting through an interface) and GC
+  pressure (GC from 10% of CPU). They describe; they never say what to do.
+- **Baseline, per part** (same solution and input): the last committed code
+  (HEAD), from a stored profile of exactly that code, else HEAD is profiled
+  first in the same invocation, as a record of its own (from a snapshot of
+  the committed files, `git archive`); without committed code of the part,
+  the previous profile run of the part. When the working tree equals HEAD
+  there is no diff, and it says so. The diff is per solve call (the loops
+  make different numbers of calls): `neighbours −62% (12.1ms → 4.6ms per
+  call)`, by function and by path, plus `go tool pprof -diff_base`'s own
+  output in `baseline.txt`.
+- **Files** (the run's details, `runs/<year>/dDD/<id>.files/`):
+  `cpu.pprof`, `allocs.pprof`, `trace.out`, `diag.txt` (the `-gcflags=-m=2`
+  and bounds-check diagnostics of the hot functions), `flame-cpu.svg`,
+  `flame-allocs.svg`, `summary.txt`, `report.html` (all of it on one page,
+  no script, no network), `baseline.txt` and `profile.json` (the same as
+  data). `go tool pprof cpu.pprof` reads them on any machine with Go.
+- **Never in your repo:** no profile is ever written there, in particular
+  never a `default.pgo` (Go's default `-pgo=auto` would quietly change your
+  speed and benchmark builds). The harness build uses `-overlay` from
+  outside the repo, as timing does.
+- **Where the post-processing runs:** `go tool pprof` (built from the
+  toolchain where the run is) turns the profiles into text there; aoc reads
+  that text on the host. No pprof library, no new dependency.
 
 ### Committing a part
 

@@ -324,6 +324,13 @@ func (r *Runner) profileInput(req ProfileRequest) (inputs.Entry, error) {
 	return e, nil
 }
 
+func orNone(s string) string {
+	if s == "" {
+		return "(no build command)"
+	}
+	return s
+}
+
 // checkSolution: an unknown solution is a usage error.
 func checkSolution(c *contract.Contract, day int, solution string) error {
 	if solution == "" || solution == contract.Main {

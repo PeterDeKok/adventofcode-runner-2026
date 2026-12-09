@@ -296,6 +296,7 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 			timingNote = contract.RunMode(rec.Variant) + runs.DebugTimingNote
 		}
 	}
+	userBuild := plan.Build
 	plan = hp.Plan
 	if !b.r.Exec.Supports(plan.Executor) {
 		rec.Verdict, rec.Reason = runs.Failed, fmt.Sprintf("no executor for %q", plan.Executor)
@@ -307,7 +308,11 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 	if plan.Build != "" {
 		res, ok := b.built[plan.BuildKey]
 		if !ok {
-			b.r.progress("build (%s): %s\n", rec.Variant, plan.Build)
+			if b.prof != nil {
+				b.r.progress("build (profile): %s, then the profile harness, go tool pprof and the -m=2 rebuild\n", orNone(userBuild))
+			} else {
+				b.r.progress("build (%s): %s\n", rec.Variant, plan.Build)
+			}
 			var buildOut executor.OutputFunc
 			if out != nil {
 				buildOut = func(_ executor.Stream, at time.Duration, p []byte) { out(0, at, p) }

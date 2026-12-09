@@ -75,6 +75,9 @@ type Func struct {
 	BoundsChecks int  `json:"bounds_checks,omitempty"`
 	// File and lines of its declaration (when the diagnostics found it).
 	File string `json:"file,omitempty"`
+	// depth is how close to the root it first appears (ties of cum go
+	// to the caller).
+	depth int
 }
 
 // Pattern is a named pattern seen in a hot function: a neutral label for
@@ -162,7 +165,7 @@ func Analyze(code Code, meta Meta, cpu, allocObjects, allocSpace *Traces) *Repor
 	get := func(name string) *Func {
 		f := funcs[name]
 		if f == nil {
-			f = &Func{Name: name, Display: code.Display(name)}
+			f = &Func{Name: name, Display: code.Display(name), depth: 1 << 30}
 			funcs[name] = f
 		}
 		return f
@@ -178,14 +181,16 @@ func Analyze(code Code, meta Meta, cpu, allocObjects, allocSpace *Traces) *Repor
 		lastOwn := ""
 		isGC := false
 		hit := map[pkey]bool{}
-		for _, fr := range t.Frames {
+		for fi, fr := range t.Frames {
 			if hasPrefix(fr, gcFrames) {
 				isGC = true
 			}
 			if code.Own(fr) {
 				if !seen[fr] {
 					seen[fr] = true
-					get(fr).CumNS += t.Value
+					f := get(fr)
+					f.CumNS += t.Value
+					f.depth = min(f.depth, fi)
 				}
 				d := code.Display(fr)
 				if n := len(ownPath); n == 0 || ownPath[n-1] != d {
@@ -289,6 +294,9 @@ func Analyze(code Code, meta Meta, cpu, allocObjects, allocSpace *Traces) *Repor
 		a, b := r.Funcs[i], r.Funcs[j]
 		if a.CumNS != b.CumNS {
 			return a.CumNS > b.CumNS
+		}
+		if a.depth != b.depth {
+			return a.depth < b.depth
 		}
 		if a.Allocs != b.Allocs {
 			return a.Allocs > b.Allocs
