@@ -8,6 +8,7 @@
 // page order, and the day's samples and runs.
 import type { Run, Sample } from "./api";
 import { paramsStale, paramsSuffix, runHasParams } from "./sampleparams";
+import { counted } from "./verdict";
 
 /**
  * The story in page order: example blocks (<pre>), emphasized answers
@@ -138,11 +139,12 @@ export interface Badge {
  * runs of the code as it is all pass ("k/k runs pass"); its latest run
  * failed (red); its runs were all of older code or other params (◷,
  * muted); never run. Only runs with the part's params as they are now
- * count: a run with other params answered another question.
+ * count: a run with other params answered another question. A cancelled
+ * run never counts.
  */
 export function badge(s: Sample, runs: Pick<Run, "input" | "part" | "verdict" | "code" | "answer" | "params">[], codeHash?: string): Badge {
   const head = `sample ${s.index} · p${s.part} → ${s.expected}${paramsSuffix(s.params)}`;
-  const mine = runs.filter((r) => r.input === s.id && r.part === s.part && runHasParams(s, r));
+  const mine = counted(runs).filter((r) => r.input === s.id && r.part === s.part && runHasParams(s, r));
   const now = codeHash ? mine.filter((r) => r.code === codeHash) : mine;
   const otherParams = paramsStale(s);
   const stale = !!s.last && (otherParams || (!!codeHash && !!s.last.code && s.last.code !== codeHash));

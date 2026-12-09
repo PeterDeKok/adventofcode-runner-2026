@@ -21,6 +21,7 @@ import { asMode, modeTitle, runVariant, variantTag, variantTitle, type ModeChoic
 import { PROFILE_TAB, profileFacts } from "./profilemodel";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
+import { verdictClass, verdictText } from "./verdict";
 
 /** The gateway's rate limiting, refreshed while shown. */
 export function GatewayCard(props: { api: { gateway: () => Promise<GatewayInfo> } }) {
@@ -132,15 +133,6 @@ export function Story(props: { view: DayView; auto: boolean; onFetch: () => void
   return <StoryText articles={view.articles} onGo={props.onGo} ss={props.samples} />;
 }
 
-function verdictClass(v?: string): string {
-  switch (v) {
-    case "correct": return "ok";
-    case "wrong": case "failed": case "timed_out": return "bad";
-    case "unverified": return "warn";
-  }
-  return "muted";
-}
-
 /**
  * Whether the window is wide enough for every run column: below about
  * 1100 px cpu, peak mem and instr leave the list (they stay in the
@@ -181,7 +173,7 @@ function RunRow(props: { r: Run; sel: boolean; solutions?: boolean; wide: boolea
       {props.solutions && <td>{r.solution ?? "main"}</td>}
       <td title={r.label}>{r.label}</td>
       <td>{r.part}</td>
-      <td className={verdictClass(r.verdict)}>{r.verdict.replace("_", " ")}</td>
+      <td className={verdictClass(r.verdict)} title={r.verdict === "cancelled" ? "stopped before it finished: it never counts (best time, determinism, README, commit, benchmarks)" : undefined}>{verdictText(r)}</td>
       <td className="answer" title={r.answer}>{r.answer ?? "–"}{r.refused && <span className="refused" title={r.refused === "known wrong" ? "submitted before, and wrong" : "outside what AoC's too high / too low hints allow"}>{r.refused}</span>}
         {r.differs && <span className="differs-mark" title={`${differsLabel(r)}\nruns (or benchmark runs) of this same code on this input printed these answers: it does not always give the same one`}>≠</span>}</td>
       <RuntimeCell r={r} />

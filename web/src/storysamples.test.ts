@@ -113,6 +113,10 @@ describe("the badge", () => {
     const s = sample({ provenance: "confirmed", last: run({}) });
     expect(badge(s, [run({}), run({}), run({ code: "old", verdict: "wrong" })], "c1")).toMatchObject({ tone: "pass", note: "2/2 runs pass" });
   });
+  it("a cancelled run never counts", () => {
+    const s = sample({ provenance: "confirmed", last: run({}) });
+    expect(badge(s, [run({}), run({ verdict: "cancelled", answer: undefined })], "c1")).toMatchObject({ tone: "pass", note: "1/1 runs pass" });
+  });
   it("failing: red, with what it printed", () => {
     const s = sample({ provenance: "confirmed", last: run({ verdict: "wrong", answer: "12" }) });
     expect(badge(s, [], "c1")).toMatchObject({ tone: "fail", note: "got 12" });

@@ -58,7 +58,7 @@ export interface Metrics {
   instructions?: number; self_ns?: number; build_ns?: number;
   solve_ns?: number; // the solve call alone, timed by aoc's harness (aoc.toml timing = "harness")
 }
-export type Verdict = "correct" | "wrong" | "unverified" | "timed_out" | "failed";
+export type Verdict = "correct" | "wrong" | "unverified" | "timed_out" | "failed" | "cancelled"; // cancelled: reason says why (cancel button, client gone, watcher, shutdown)
 export interface Run {
   id: string; at: string; year: number; day: number; part: number; solution?: string;
   input: string; input_kind: "input" | "sample"; personal?: boolean;

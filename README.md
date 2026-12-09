@@ -789,8 +789,8 @@ and hidden directories are not watched.
 - **What counts as a save:** saves within 300 ms are one; a save that
   changes no code file's content (the same bytes again, a touched file,
   editor swap files, ignored build output) runs nothing.
-- **A newer save wins:** it cancels a run still in progress, which is not
-  recorded. `-samples` (the dashboard's `[samples only]`) skips your input,
+- **A newer save wins:** it cancels a run still in progress, which is
+  recorded as `cancelled · watcher` and never counts. `-samples` (the dashboard's `[samples only]`) skips your input,
   for slow solutions.
 - **Recorded like any run** (dev VM, or native with `run_mode = "native"`),
   with their output, and marked as watch runs. Nothing is ever submitted
@@ -1369,7 +1369,14 @@ itself is not edited); the runs of a sample that went out stay, labelled
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or
-`ctrl-c` cancels it (killing the solution). A benchmark job is the
+`ctrl-c` cancels it (killing the solution). A run that was cancelled is
+recorded with verdict `cancelled` and why: `cancel button` (`x`),
+`client gone` (the terminal or tab that asked for it went away, as ctrl-c
+of a forwarded `aoc run` does), `watcher` (a newer save, a command that runs
+the code, or the watcher stopping), `shutdown` (the daemon stopping). The run
+list and `aoc runs` show it quietly, its output stays viewable, and it never
+counts: no best time, determinism check, README, commit Runtime, benchmark,
+watch baseline or sample result takes it. A benchmark job is the
 exception: a command that runs code waits for it, and goes before the next. The dashboard listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
