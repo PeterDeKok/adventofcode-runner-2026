@@ -48,6 +48,23 @@ func TestLocalTableMarksTimingFallback(t *testing.T) {
 	}
 }
 
+// A benchmark of an older protocol keeps its numbers, marked ° and
+// explained; a current one is not marked.
+func TestLocalTableMarksOlderMethod(t *testing.T) {
+	at := time.Date(2026, 12, 3, 6, 0, 0, 0, time.UTC)
+	cur := bench.Version{Solution: "main", Part: 1, Code: "abc", MedianNS: 2e6, LoNS: 1e6, HiNS: 3e6, Runs: 10, Verdict: "correct", Canonical: true, Personal: true, At: at}
+	if out := localTable([]bench.Version{cur}); strings.Contains(out, "°") {
+		t.Fatalf("current:\n%s", out)
+	}
+	old := cur
+	old.Code, old.OlderMethod = "def", true
+	out := localTable([]bench.Version{cur, old})
+	lines := strings.Split(out, "\n")
+	if !strings.Contains(lines[3], "correct °") || strings.Contains(lines[2], "°") || !strings.Contains(out, "° older method") {
+		t.Fatalf("older:\n%s", out)
+	}
+}
+
 // A run's line: a speed run that fell back says why, plainly; a debug run
 // in a harness repo only says it is process-timed.
 func TestMetricsLineTimingFallback(t *testing.T) {

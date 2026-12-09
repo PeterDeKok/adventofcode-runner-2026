@@ -60,14 +60,15 @@ func init() {
 						return err
 					}
 				}
-				j, err := a.BenchQueue().Add(bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: year,
+				got, err := a.BenchQueue().Request(bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: year,
 					Days: []int{day}, Force: *force, Mine: m})
 				if err != nil {
 					return err
 				}
-				c.Printf("benchmarking your code, %d day %d: 1 qualifying run, then %d measured runs per part and input, each in a fresh VM after %d warmup calls there\n",
-					year, day, bench.DefaultReps, bench.DefaultWarmups)
-				if err := mineWork(c, a, j); err != nil {
+				c.Printf("benchmarking your code, %d day %d: %s\n", year, day, got.Note())
+				c.Printf("1 qualifying run, then %d measured runs per part and input, each in a fresh VM after %d warmup calls there\n",
+					bench.DefaultReps, bench.DefaultWarmups)
+				if err := mineWork(c, a, got.Job); err != nil {
 					return err
 				}
 				printLocal(c, a, year, day, 3)
@@ -124,11 +125,11 @@ func init() {
 							}
 							j.Days = append(j.Days, n)
 						}
-						j, err = a.BenchQueue().Add(j)
+						got, err := a.BenchQueue().Request(j)
 						if err != nil {
 							return err
 						}
-						c.Printf("queued %s\n", j)
+						c.Printf("%s: %s\n", got.Note(), got.Job)
 						return benchWork(c, a)
 					}
 				},
