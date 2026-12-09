@@ -117,7 +117,7 @@ export function BenchPanel(props: {
               <button className="primary">[queue]</button>
               <button type="button" className="ghost-btn" onClick={() => setOpen(false)}>[close]</button>
             </div>
-            <div className="hint">runs in VMs: 1 qualifying run, 2 warmups, 10 measured runs per entry; results are pushed to the stats repo{err && <span className="bad"> · {err}</span>}</div>
+            <div className="hint">runs in VMs: 1 qualifying run, then 10 measured runs per entry, each in a fresh VM after 2 warmup calls there; results are pushed to the stats repo{err && <span className="bad"> · {err}</span>}</div>
           </form>
         )}
       </div>

@@ -48,14 +48,20 @@ type LocalResult struct {
 	TimingNote      string    `json:"timing_note,omitempty" doc:"why a benchmark the contract wanted harness-timed is timed as a process"`
 	PeakRSS         int64     `json:"peak_rss,omitempty" doc:"highest peak memory over the measured runs, bytes"`
 	Measurement     int       `json:"measurement" doc:"measurement method version: 1 process timing, 2 the timing harness"`
-	Warmups         int       `json:"warmups" doc:"warmup runs before the measured ones"`
-	Key             string    `json:"key" doc:"cache key: code, executor, input, part, profile, measurement, solution"`
+	Warmups         int       `json:"warmups" doc:"warmup calls before each measured one"`
+	Protocol        int       `json:"protocol,omitempty" doc:"benchmark protocol: 2, each measured run's warmups run in its own fresh VM just before it; absent (1): every warmup booted its own VM (an older method: measured again when benchmarked next)"`
+	Key             string    `json:"key" doc:"cache key: code, executor, input, part, profile, measurement, protocol, solution"`
 	Team            string    `json:"team,omitempty" doc:"stats repo commit, when the result also went to the team"`
 	// Code and Answers feed the determinism check: Code ties a benchmark
 	// to the runs of the same code, Answers shows whether its runs agreed.
 	Code    string   `json:"code,omitempty" doc:"hash of the day's code that was measured, as runs record it (absent: older results)"`
-	Answers []string `json:"answers,omitempty" doc:"what each run printed, in order: the qualifying run, the warmups, the measured runs (failed and timed-out runs add nothing; absent: older results). More than one distinct answer: nondeterministic, and its times are unreliable"`
+	Answers []string `json:"answers,omitempty" doc:"what each run printed, in order: the qualifying run, then each measured run's warmups and the measured run itself (failed and timed-out runs add nothing; absent: older results). More than one distinct answer: nondeterministic, and its times are unreliable"`
 }
+
+// OlderMethod reports whether the benchmark was measured by an older
+// protocol than the current one (Protocol): its numbers stand, but are
+// not comparable with current ones until it is measured again.
+func (r LocalResult) OlderMethod() bool { return r.Protocol < Protocol }
 
 // Headline is the benchmark's runtimes as shown: the solve times when the
 // timing harness measured them, else the process wall times; timing says
@@ -186,6 +192,10 @@ type Version struct {
 	// says which, "7291 ×8 · 7290 ×5".
 	Nondeterministic bool   `json:"nondeterministic,omitempty"`
 	Differs          string `json:"differs,omitempty"`
+	// OlderMethod: measured by an older benchmark protocol (each warmup
+	// in its own VM), so not comparable with current benchmarks; the next
+	// benchmark of this code measures it again.
+	OlderMethod bool `json:"older_method,omitempty"`
 }
 
 // History groups local results by solution and part (main first), newest
@@ -259,6 +269,7 @@ func History(rs []LocalResult, n int) []Version {
 			}
 			v.Verdict, v.Reason, v.Canonical, v.Team, v.Personal, v.At = r.Verdict, r.Reason, r.Bench == "canonical", r.Team != "", r.Personal, r.At
 			v.Nondeterministic, v.Differs = r.Nondeterministic(), r.Differs()
+			v.OlderMethod = r.OlderMethod()
 			out = append(out, v)
 		}
 	}

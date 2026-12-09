@@ -966,11 +966,13 @@ aoc bench stats 3          # your history: median and spread per code version
 
 The same protocol as team benchmarks: the working tree is copied once (later
 edits change nothing), built in a build VM, then each part and input gets
-1 qualifying run, 2 warmups and 10 measured runs, each in a fresh run VM. `b`
+1 qualifying run and 10 measured runs. Each measured run boots its own fresh
+run VM, makes 2 warmup calls in it and then the measured call, each in a
+fresh copy of the build, so the warmups warm the VM that measures. `b`
 on a day in the dashboard does the same for the selected part and solution,
 and the day shows the history under its runs. While a benchmark of the day
 is queued or runs, its header says where it is, live: `queued · 2nd in
-line`, `building`, `warming up 1/2`, `measuring 3/10 · 1.32 ms so far` (the
+line`, `building`, `qualifying run`, `measuring 3/10 · 1.32 ms so far` (the
 median of the runs so far, when one part on one input is measured), or
 `deferred: <why> · retried 14:45`; a benchmark that failed says why, with
 `[retry]`, for a day or until the next one.
@@ -1365,11 +1367,14 @@ members' new commits (polled every 30 minutes) and a full job daily; the
 dashboard's Team view queues and follows jobs too.
 
 Every member's code (`repo` in `team.toml`) runs in VMs only, against every
-input on this machine with a proven answer: a qualifying run, then 2 warmups
-and 10 measured runs in randomized order, each in a fresh copy of the build
-(nothing a run writes survives into the next). Entries whose cache key
-(commit, VM image, input, part, VM profile, measurement version) already has a
-result are skipped. Results, with the raw samples, go to
+input on this machine with a proven answer: a qualifying run, then 10
+measured runs in randomized order, each in its own fresh run VM after 2
+warmup calls in that VM; every call gets a fresh copy of the build (nothing a
+run writes survives into the next). Entries whose cache key (commit, VM
+image, input, part, VM profile, measurement version, benchmark protocol)
+already has a result are skipped. Results from before protocol 2 (when every
+warmup booted its own VM) are measured again by the next job and shown as an
+older method (°) until then. Results, with the raw samples, go to
 `bench/<machine>/<year>/<member>/dDD.json` in the stats repo; they never
 contain inputs, answers or solution output. Scheduled jobs wait while the
 benchmark gate (`aoc vm status`) fails; manual ones run and are marked

@@ -65,8 +65,8 @@ func init() {
 				if err != nil {
 					return err
 				}
-				c.Printf("benchmarking your code, %d day %d: 1 qualifying run, %d warmups, %d measured runs per part and input, each in a fresh VM\n",
-					year, day, bench.DefaultWarmups, bench.DefaultReps)
+				c.Printf("benchmarking your code, %d day %d: 1 qualifying run, then %d measured runs per part and input, each in a fresh VM after %d warmup calls there\n",
+					year, day, bench.DefaultReps, bench.DefaultWarmups)
 				if err := mineWork(c, a, j); err != nil {
 					return err
 				}
@@ -262,7 +262,7 @@ func printLocal(c *Ctx, a *app.App, year, day, n int) bool {
 func localTable(vs []bench.Version) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%-10s %-4s %-26s %-10s %-21s %-12s %s\n", "SOLUTION", "PART", "CODE", "MEDIAN", "RANGE", "VERDICT", "WHEN")
-	odd, solve, fellBack := false, false, false
+	odd, solve, fellBack, older := false, false, false, false
 	for _, v := range vs {
 		med, rng := "-", "-"
 		if v.Runs > 0 {
@@ -287,6 +287,9 @@ func localTable(vs []bench.Version) string {
 		if !v.Personal {
 			verdict += " *"
 		}
+		if v.OlderMethod {
+			verdict, older = verdict+" °", true
+		}
 		fmt.Fprintf(&b, "%-10s %-4d %-26s %-10s %-21s %-12s %s\n", v.Solution, v.Part, v.Code, med, rng, verdict, v.At.Local().Format("Jan 2 15:04"))
 		if v.Nondeterministic {
 			odd = true
@@ -309,6 +312,9 @@ func localTable(vs []bench.Version) string {
 	}
 	if odd {
 		fmt.Fprintf(&b, " · ! unreliable: the code did different work between runs")
+	}
+	if older {
+		fmt.Fprintf(&b, " · ° older method (each warmup in its own VM): not comparable; aoc bench measures it again")
 	}
 	b.WriteString("\n")
 	return b.String()

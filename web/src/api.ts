@@ -242,6 +242,7 @@ export interface BenchVersion {
   timing_note?: string; // timing process: the harness was asked for, and why it was not used
   verdict: string; reason?: string; canonical: boolean; team?: boolean; personal: boolean; at: string;
   nondeterministic?: boolean; differs?: string; // its runs printed different answers ("7291 ×8 · 7290 ×5"): times unreliable
+  older_method?: boolean; // measured by an older benchmark protocol (each warmup in its own VM): not comparable; the next b measures it again
 }
 export interface CommandResult {
   code: number; stdout: string; stderr: string; args: string[]; took_ns: number;

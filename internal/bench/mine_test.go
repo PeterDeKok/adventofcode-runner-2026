@@ -181,8 +181,8 @@ func TestMineNondeterministic(t *testing.T) {
 		switch x.Input {
 		case other.ID:
 			// No proven answer: measured to the end, every answer kept
-			// (1 qualifying + 1 warmup + 3 measured runs).
-			if x.Verdict != runs.Unverified || len(x.Answers) != 5 || len(x.WallNS) != 3 || !x.Nondeterministic() || !strings.HasSuffix(x.Differs(), " · 7290 ×2") {
+			// (1 qualifying, then 3 measured runs after 1 warmup each).
+			if x.Verdict != runs.Unverified || len(x.Answers) != 7 || len(x.WallNS) != 3 || !x.Nondeterministic() || !strings.HasSuffix(x.Differs(), " · 7290 ×3") {
 				t.Fatalf("unverified: %+v %q", x, x.Differs())
 			}
 		case personal.ID:
@@ -191,7 +191,7 @@ func TestMineNondeterministic(t *testing.T) {
 				t.Fatalf("proven: %+v", x)
 			}
 		default:
-			if x.Nondeterministic() || len(x.Answers) != 5 || x.Differs() != "" {
+			if x.Nondeterministic() || len(x.Answers) != 7 || x.Differs() != "" {
 				t.Fatalf("steady: %+v", x)
 			}
 		}
@@ -203,7 +203,7 @@ func TestMineNondeterministic(t *testing.T) {
 	// The sightings carry each distinct answer with its count.
 	ds := runs.Disagreements(Sightings(rs))
 	d, ok := ds[runs.Group{Code: code, Input: other.ID, Part: 1}]
-	if len(ds) != 2 || !ok || !strings.HasSuffix(d.Text(" · "), " · bench×2 7290") {
+	if len(ds) != 2 || !ok || !strings.HasSuffix(d.Text(" · "), " · bench×3 7290") {
 		t.Fatalf("%+v", ds)
 	}
 }
@@ -280,6 +280,28 @@ func TestHistoryCodeHash(t *testing.T) {
 	}
 	if got["aaaa1111 +edits tree0001"] != "day-hash-1" || got["bbbb2222"] != "day-hash-1" || got["cccc3333"] != "" {
 		t.Fatalf("code hashes: %v", got)
+	}
+}
+
+// A benchmark from before protocol 2 (no protocol recorded) keeps its
+// numbers and is marked as an older method; a current one is not.
+func TestHistoryOlderMethod(t *testing.T) {
+	rs := []LocalResult{
+		{Part: 1, Commit: "aaaa1111", Tree: "t1", Verdict: runs.Correct, WallNS: []int64{300, 100, 200}, Personal: true},
+		{Part: 1, Commit: "bbbb2222", Tree: "t2", Verdict: runs.Correct, WallNS: []int64{30, 10, 20}, Personal: true, Protocol: Protocol},
+	}
+	if !rs[0].OlderMethod() || rs[1].OlderMethod() {
+		t.Fatal("older method misjudged")
+	}
+	got := map[string]Version{}
+	for _, v := range History(rs, 5) {
+		got[v.Code] = v
+	}
+	if old := got["aaaa1111"]; !old.OlderMethod || old.MedianNS != 200 {
+		t.Fatalf("older: %+v", old)
+	}
+	if cur := got["bbbb2222"]; cur.OlderMethod || cur.MedianNS != 20 {
+		t.Fatalf("current: %+v", cur)
 	}
 }
 

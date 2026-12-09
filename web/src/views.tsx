@@ -654,8 +654,10 @@ export function About(props: {
 }
 
 function benchMarks(v: BenchVersion): string {
-  return (v.canonical ? "" : " ≈") + (v.team ? " ⇡" : "") + (v.personal ? "" : " *");
+  return (v.canonical ? "" : " ≈") + (v.team ? " ⇡" : "") + (v.personal ? "" : " *") + (v.older_method ? " °" : "");
 }
+
+const OLDER_METHOD = "older method: measured before warmups ran in the measuring VM, so not comparable with current benchmarks; b measures it again";
 
 /** Your own benchmarks for the day: newest code version first, per solution and part. */
 /** Whether a history row is the result a cached benchmark reused (same part, measured then). */
@@ -688,7 +690,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
       {line && <div className={`bench-line ${line.tone}`} role="status">{line.text}</div>}
       {!accepted && <div className="bench-why muted">part {props.part} is not accepted yet: benchmarks compare accepted solutions, so this is dimmed until then (<kbd>b</kbd> measures it anyway, from any tab)</div>}
       {benchmarks.length === 0 ? (
-        <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (a fresh VM per run, 2 warmups, 10 measured runs)</div>
+        <div className="empty">no benchmarks yet: <kbd>b</kbd> measures part {props.part} the way the team board does (10 measured runs, each in a fresh VM after 2 warmup calls there)</div>
       ) : (
         <div className={`table-wrap${accepted ? "" : " dimmed"}`}>
           <table className="runs">
@@ -699,7 +701,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
               {benchmarks.map((b, i) => {
                 const odd = benchUnreliable(b);
                 return (
-                <tr key={i} title={[b.reason, odd].filter(Boolean).join(" · ")}>
+                <tr key={i} title={[b.reason, odd, b.older_method && OLDER_METHOD].filter(Boolean).join(" · ")}>
                   {many && <td>{b.solution}</td>}
                   <td>{b.part}</td>
                   <td><code>{b.code}</code>{benchRowStale(b, view.commit, view.code_hash) && <span className="stale-mark" title="benchmarked on other code than the day's code now"> ◷</span>}</td>
@@ -714,7 +716,7 @@ export function Benchmarks(props: { view: DayView; part: number; solution: strin
           </table>
         </div>
       )}
-      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input{benchmarks.some((b) => b.timing === "harness") ? " · ⏱ the solve call alone (aoc's timing harness), not the process" : ""}{benchmarks.some((b) => b.timing === "process") ? " · ~ the timing harness was asked for, but this is the process's time (hover: why)" : ""} · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
+      <div className="note">median and range (without the fastest and slowest) of 10 measured runs on your input{benchmarks.some((b) => b.timing === "harness") ? " · ⏱ the solve call alone (aoc's timing harness), not the process" : ""}{benchmarks.some((b) => b.timing === "process") ? " · ~ the timing harness was asked for, but this is the process's time (hover: why)" : ""} · ≈ benchmark gate failed (not comparable) · ⇡ also in the team's stats · * not your input · ◷ benchmarked on other code than the day's now{benchmarks.some((b) => b.older_method) ? " · ° older method (warmups in other VMs): not comparable, b measures it again" : ""}{benchmarks.some((b) => b.nondeterministic) ? " · ! unreliable: its runs printed different answers, so they timed different work" : ""} · <code>aoc bench stats {view.day}</code></div>
     </section>
   );
 }
