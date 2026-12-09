@@ -72,6 +72,7 @@ type Server struct {
 	watches   watchers
 	answers   answerStore      // confirmations streamed commands wait on
 	files     *filesOrigin     // where runs' AOC_OUT files are served (nil: not started)
+	tools     toolUIs          // the pprof / trace web UIs of profile runs (toolui.go)
 	watcher   *unlock.Watcher  // the unlock watcher, while auto-fetch runs
 	daycode   *daycode.Creator // code before unlock, when the profile asks for it
 	edits     editWatchers     // each served year's repo, for a day's first edit (solve times)
@@ -118,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/output", s.handleRunOutput)
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/files", s.handleRunFiles)
 	api.HandleFunc("GET /api/day/{day}/runs/{id}/file", s.handleRunFile)
+	api.HandleFunc("POST /api/day/{day}/runs/{id}/tool", s.handleRunTool)
 	api.HandleFunc("GET /api/day/{day}/preview", s.handlePreview)
 	api.HandleFunc("GET /api/day/{day}/commit", s.handleCommitPlan)
 	api.HandleFunc("GET /api/commit/all", s.handleCatchUpPlan)

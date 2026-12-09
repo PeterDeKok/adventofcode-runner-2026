@@ -450,6 +450,7 @@ func runDaemon(c *cli.Ctx, o daemonOpts) error {
 		defer cancel()
 		hs.Shutdown(sctx)
 		cs.Shutdown(sctx)
+		s.tools.closeAll() // the pprof / trace web UIs (toolui.go)
 	}()
 	state, why, _, _ := s.keeper.snapshot()
 	if o.notifyFD > 0 {

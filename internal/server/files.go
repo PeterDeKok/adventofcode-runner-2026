@@ -199,7 +199,8 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	if base != "" {
 		base += fmt.Sprintf("%d/%d/%s/", year, day, id)
 	}
-	writeJSON(w, map[string]any{"base": base, "dir": dir, "files": list})
+	// host_go: whether the pprof / trace web UI buttons can work (toolui.go).
+	writeJSON(w, map[string]any{"base": base, "dir": dir, "files": list, "host_go": s.tools.hasGo() == nil})
 }
 
 // maxDataFile: lib/draw keeps a frames file under its 32 MiB budget
