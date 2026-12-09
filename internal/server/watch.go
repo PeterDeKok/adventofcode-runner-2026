@@ -143,13 +143,21 @@ func (s *Server) startWatch(set watch.Settings) (*watch.Session, bool, error) {
 	return w, true, nil
 }
 
-// watchTurn waits until no command that runs code is running, then
-// registers the watch run so such a command can cancel it.
+// watchTurn waits until no command that runs code is running and no
+// benchmark job holds the slot (a waiting watch run goes before the next
+// job), then registers the watch run so such a command can cancel it.
 func (s *Server) watchTurn(ctx context.Context, state func(string)) (context.Context, func(), error) {
 	queued := false
+	defer func() {
+		if queued {
+			s.cmdMu.Lock()
+			s.slotWaiting--
+			s.cmdMu.Unlock()
+		}
+	}()
 	for {
 		s.cmdMu.Lock()
-		if s.running == nil || !cli.RunsCode(s.running.Args) {
+		if !s.benchSlot && (s.running == nil || !cli.RunsCode(s.running.Args)) {
 			rctx, cancel := context.WithCancel(ctx)
 			run := &watchRun{cancel: cancel, done: make(chan struct{})}
 			if s.watchRuns == nil {
@@ -165,14 +173,20 @@ func (s *Server) watchTurn(ctx context.Context, state func(string)) (context.Con
 				close(run.done)
 			}, nil
 		}
-		s.cmdMu.Unlock()
-		if !queued {
+		first := !queued
+		if first {
 			queued = true
+			s.slotWaiting++
+		}
+		ch := s.slotWaitLocked()
+		s.cmdMu.Unlock()
+		if first {
 			state(watch.StateQueued)
 		}
 		select {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
+		case <-ch:
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

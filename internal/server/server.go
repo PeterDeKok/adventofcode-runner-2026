@@ -58,8 +58,14 @@ type Server struct {
 	// wrote (an update's applied_at): started is wall time, for the status.
 	startedApp time.Time
 
-	cmdMu   sync.Mutex  // guards running and watchRuns
+	cmdMu   sync.Mutex  // guards running, watchRuns and the benchmark slot fields
 	running *runningCmd // the command in progress; commands run one at a time
+	// benchSlot: the benchmark worker holds the slot for a job; slotWaiting
+	// counts commands and watch runs waiting for it (they go before the
+	// next job); slotCh is closed when the slot changes hands (slot.go).
+	benchSlot   bool
+	slotWaiting int
+	slotCh      chan struct{}
 	// watchRuns are the watch runs in progress (watch.go): a command that
 	// runs code cancels them first.
 	watchRuns map[*watchRun]struct{}
@@ -405,7 +411,8 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 // RunCommand runs one command line through the CLI with the shared app,
 // without a way to ask for confirmation (streamCommand has one). Commands run
 // one at a time: while one runs, another is refused at once (Busy) instead of
-// queueing behind it.
+// queueing behind it. A benchmark job is different: a command that runs code
+// waits for the job and goes before the next one (slot.go).
 func (s *Server) RunCommand(ctx context.Context, args []string) commandResponse {
 	return s.runCommand(ctx, args, cmdIO{})
 }
@@ -421,12 +428,25 @@ type cmdIO struct {
 func (s *Server) runCommand(ctx context.Context, args []string, cio cmdIO) commandResponse {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if queuesBench(args) {
+		// It queues a benchmark and follows it: the worker takes the slot
+		// for the job, so holding it here would wait on itself.
+		resp := s.runLocked(ctx, &runningCmd{Args: args, Started: time.Now(), cancel: cancel}, args, cio)
+		s.Notify(0)
+		return resp
+	}
 	s.cmdMu.Lock()
 	if cur := s.running; cur != nil {
 		s.cmdMu.Unlock()
 		return commandResponse{Code: 1, Busy: true, Args: args, Stderr: fmt.Sprintf(
 			"busy: `%s` has been running for %s; press x (or ctrl-c) to cancel it\n",
 			strings.Join(cur.Args, " "), time.Since(cur.Started).Round(time.Second))}
+	}
+	if s.benchSlot && waitsForBench(args) {
+		if err := s.waitBenchJobLocked(ctx, cio); err != nil {
+			s.cmdMu.Unlock()
+			return commandResponse{Code: 130, Cancel: true, Args: args, Stderr: "cancelled while waiting for the benchmark job\n"}
+		}
 	}
 	cur := &runningCmd{Args: args, Started: time.Now(), cancel: cancel}
 	s.running = cur
@@ -452,6 +472,7 @@ func (s *Server) claim(args []string) bool {
 func (s *Server) release() {
 	s.cmdMu.Lock()
 	s.running = nil
+	s.slotChangedLocked()
 	s.cmdMu.Unlock()
 }
 
@@ -460,6 +481,7 @@ func (s *Server) runClaimed(ctx context.Context, cur *runningCmd, args []string,
 	resp := s.runLocked(ctx, cur, args, cio)
 	s.cmdMu.Lock()
 	s.running = nil
+	s.slotChangedLocked()
 	s.cmdMu.Unlock()
 	s.Notify(0) // after the slot is free, so reloading dashboards see it idle
 	return resp

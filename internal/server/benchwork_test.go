@@ -167,10 +167,13 @@ func TestBenchEventsFollowTheJob(t *testing.T) {
 	go func() { worked <- r.s.workBench(ctx) }()
 	for next() != "running qualifying 0/1" {
 	}
-	// 1 qualifying + 1 warmup + 3 measured runs, released one at a time.
-	for i := 0; i < 5; i++ {
+	// 1 qualifying run, then 3 measured rounds of 1 warmup and 1 measured
+	// call, released one at a time; progress moves per round.
+	for _, want := range []string{"running measuring 0/3", "", "running measuring 1/3", "", "running measuring 2/3", "", "running measuring 3/3"} {
 		m.step <- struct{}{}
-		want := []string{"running warming up 0/1", "running measuring 0/3", "running measuring 1/3", "running measuring 2/3", "running measuring 3/3"}[i]
+		if want == "" {
+			continue
+		}
 		for next() != want {
 		}
 	}
@@ -179,7 +182,7 @@ func TestBenchEventsFollowTheJob(t *testing.T) {
 	if err := <-worked; err != nil {
 		t.Fatal(err)
 	}
-	want := "queued #1, running starting 0/0, running qualifying 0/1, running warming up 0/1, running measuring 0/3, running measuring 1/3, running measuring 2/3, running measuring 3/3, none (1 benchmarks)"
+	want := "queued #1, running starting 0/0, running qualifying 0/1, running measuring 0/3, running measuring 1/3, running measuring 2/3, running measuring 3/3, none (1 benchmarks)"
 	if got := strings.Join(seen, ", "); got != want {
 		t.Fatalf("the day view went\n  %s\nwant\n  %s", got, want)
 	}

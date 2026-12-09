@@ -166,20 +166,6 @@ type benchJobRequest struct {
 	Solution string `json:"solution,omitempty"` // with mine: "" main, "all"
 }
 
-// mineJobState is "running" or "queued" while a benchmark of your own code
-// for the day is, else "".
-func mineJobState(q bench.Queue, year, day int) string {
-	for _, st := range []string{bench.Running, bench.Queued} {
-		js, _ := q.List(st)
-		for _, j := range js {
-			if isMineFor(j, year, day) {
-				return st
-			}
-		}
-	}
-	return ""
-}
-
 // benchStatus is the day view's benchmark of your own code: the one queued
 // or running for the day, else the last one when it failed or found
 // nothing to measure (cached: the same code was measured already).
@@ -205,6 +191,27 @@ type benchStatus struct {
 	// Cached: every entry had a result with the same key, so nothing was
 	// measured; Reused is when the newest of those results was measured.
 	Reused time.Time `json:"reused,omitzero"`
+	// Queue is every queued job, in line (queued or running only): what
+	// waits besides this one, this day's or not.
+	Queue []queuedJob `json:"queue,omitempty"`
+}
+
+// queuedJob is a queued benchmark job as the day view lists it.
+type queuedJob struct {
+	Job      string `json:"job"`
+	Position int    `json:"position"` // 1: next
+	What     string `json:"what"`     // "2026 day 4 part 1"
+	Day      bool   `json:"day"`      // a benchmark of this day's code
+	Deferred string `json:"deferred,omitempty"`
+}
+
+// queueOf lists the queued jobs for the day view.
+func queueOf(queued []bench.Job, year, day int) []queuedJob {
+	var out []queuedJob
+	for i, j := range queued {
+		out = append(out, queuedJob{Job: j.ID, Position: i + 1, What: j.What(), Day: isMineFor(j, year, day), Deferred: j.Deferred})
+	}
+	return out
 }
 
 // failedBenchShown is how long a failed (or cached) benchmark stays in the
@@ -230,9 +237,11 @@ func (s *Server) mineJobStatus(year, day int) *benchStatus {
 		return st
 	}
 	running, _ := q.List(bench.Running)
+	queued, _ := q.List(bench.Queued)
 	for _, j := range running {
 		if isMineFor(j, year, day) {
 			st := mk(j, bench.Running)
+			st.Queue = queueOf(queued, year, day)
 			st.Phase = bench.PhaseStarting
 			s.bench.mu.Lock()
 			if p := s.bench.prog; p != nil && p.Job == j.ID {
@@ -242,11 +251,11 @@ func (s *Server) mineJobStatus(year, day int) *benchStatus {
 			return st
 		}
 	}
-	queued, _ := q.List(bench.Queued)
 	for i, j := range queued {
 		if isMineFor(j, year, day) {
 			st := mk(j, bench.Queued)
 			st.Position, st.Deferred = i+1, j.Deferred
+			st.Queue = queueOf(queued, year, day)
 			if j.Deferred != "" {
 				for _, js := range s.sched.states() {
 					if js.Name == "bench" && !js.Running {
@@ -300,7 +309,18 @@ func (s *Server) newestMine(year, day, part int, before time.Time) time.Time {
 	return at
 }
 
-// handleBenchJob queues a manual job and starts the worker.
+// benchRequested is the answer to a benchmark request: the job that does
+// it, its place (0: running), whether it was there already, and the note
+// the dashboard shows ("queued (#2)", "already queued (#1)").
+type benchRequested struct {
+	bench.Job
+	Position  int    `json:"position"`
+	Duplicate bool   `json:"duplicate,omitempty"`
+	Note      string `json:"note"`
+}
+
+// handleBenchJob queues a manual job (or finds the equal one queued or
+// running) and starts the worker.
 func (s *Server) handleBenchJob(w http.ResponseWriter, r *http.Request) {
 	a := s.App
 	var req benchJobRequest
@@ -342,19 +362,15 @@ func (s *Server) handleBenchJob(w http.ResponseWriter, r *http.Request) {
 		if req.Solution != "" && req.Solution != "main" {
 			j.Mine.Solutions = []string{req.Solution}
 		}
-		if st := mineJobState(a.BenchQueue(), j.Year, req.Days[0]); st != "" {
-			apiError(w, http.StatusConflict, fmt.Errorf("a benchmark of this day is %s already", st))
-			return
-		}
 	}
-	j, err := a.BenchQueue().Add(j)
+	got, err := a.BenchQueue().Request(j)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.StartBenchWorker()
 	s.events.publish(`{"kind":"bench","day":0}`)
-	writeJSON(w, j)
+	writeJSON(w, benchRequested{Job: got.Job, Position: got.Position, Duplicate: got.Duplicate, Note: got.Note()})
 }
 
 func (s *Server) handleBenchCancel(w http.ResponseWriter, r *http.Request) {
@@ -403,6 +419,8 @@ func (s *Server) workBench(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	e := s.newBenchEngine(&s.bench)
+	// A job at a time holds the command slot; what waits goes between jobs.
+	e.Turn, e.Waiting = s.benchTurn, s.slotWaiters
 	s.bench.mu.Lock()
 	s.bench.running, s.bench.note, s.bench.log = true, "", nil
 	s.bench.cancel, s.bench.done, s.bench.mode, s.bench.prog = cancel, done, e.Mode, nil

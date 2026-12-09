@@ -94,11 +94,14 @@ type Queue struct{ Root string }
 
 func (q Queue) path(state, id string) string { return filepath.Join(q.Root, state, id+".json") }
 
-// NewID returns a sortable job id.
+// NewID returns a sortable job id: the time to the nanosecond, then
+// random ("20261204T060000123456789Z-a1b2c3"), so jobs queued within one
+// second keep their order. (Ids from before the nanoseconds end in "05Z-".)
 func NewID(now time.Time) string {
 	var b [3]byte
 	rand.Read(b[:])
-	return now.UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:])
+	now = now.UTC()
+	return now.Format("20060102T150405") + fmt.Sprintf("%09d", now.Nanosecond()) + "Z-" + hex.EncodeToString(b[:])
 }
 
 // Add queues a job.
@@ -401,6 +404,10 @@ func (q Queue) Request(j Job) (Requested, error) {
 		if Covers(x, j) {
 			return Requested{Job: x, Position: i + 1, Duplicate: true}, nil
 		}
+	}
+	// Last in line, also when the clock has not moved since the last one.
+	if n := len(queued); n > 0 && !j.Created.After(queued[n-1].Created) {
+		j.Created, j.ID = queued[n-1].Created.Add(time.Nanosecond), ""
 	}
 	added, err := q.Add(j)
 	if err != nil {
