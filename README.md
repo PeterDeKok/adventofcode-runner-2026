@@ -977,6 +977,18 @@ median of the runs so far, when one part on one input is measured), or
 `deferred: <why> · retried 14:45`; a benchmark that failed says why, with
 `[retry]`, for a day or until the next one.
 
+Asking for a benchmark while one runs queues it (say part 1 while part 2
+runs); the Benchmarks section lists the queue with each job's place, and the
+request answers `queued (#2)`. A request equal to a job already queued or
+running (same day, parts, code and `-force`) is not queued again: it answers
+`already queued (#1)` or `already running`, and `aoc bench` follows that job.
+A part a queued both-parts job covers counts as equal. Each job holds the
+daemon's command slot while it runs and gives it back between jobs: a run
+(`aoc run`, `r`, `t`, a watch run) asked for meanwhile waits for the job
+instead of being refused, then goes before the next job, with turbo back on.
+A run made while benchmark mode is on anyway (outside the daemon) is labelled
+`turbo off (bench mode)` (`t` next to its time in the dashboard).
+
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you
   can compare versions. The same code is not measured twice (`-force` does):
@@ -1245,7 +1257,8 @@ itself is not edited); the runs of a sample that went out stay, labelled
 Saving settings restarts the daemon in place; the cookie is handed over, so
 the agent does not ask again. Commands run one at a time: the status
 line shows what is running, another command is refused at once, and `x` or
-`ctrl-c` cancels it (killing the solution). The dashboard listens on loopback only,
+`ctrl-c` cancels it (killing the solution). A benchmark job is the
+exception: a command that runs code waits for it, and goes before the next. The dashboard listens on loopback only,
 refuses foreign Host headers and origins, and requires the per-session token
 embedded in the page it serves.
 
