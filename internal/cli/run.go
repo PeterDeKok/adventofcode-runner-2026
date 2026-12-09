@@ -116,7 +116,7 @@ func init() {
 		Sub: []*Command{{
 			Name:    "prune",
 			Daemon:  true, // the daemon knows which recordings a dashboard is viewing
-			Summary: fmt.Sprintf("trim old run output: per year, the newest %d recordings stay whole, older ones keep their first and last %d MiB", runs.PruneKeep, runs.PruneEdge>>20),
+			Summary: fmt.Sprintf("trim old run output: per year, the newest %d recordings and each part's latest run stay whole, others keep their first and last %d MiB", runs.PruneKeep, runs.PruneEdge>>20),
 			Usage:   "[-year Y] [-keep N]",
 			Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 				keep := fs.Int("keep", runs.PruneKeep, "recordings per year kept whole")
@@ -138,6 +138,9 @@ func init() {
 						res, err = runs.PruneYears(a.Runs.Root, *keep, OutputBusy, time.Now())
 					}
 					c.Printf("trimmed %d recordings (%s freed)", res.Trimmed, runs.HumanBytes(res.Saved))
+					if res.Latest > 0 {
+						c.Printf("; %d latest run of a part, left whole", res.Latest)
+					}
 					if res.Busy > 0 {
 						c.Printf("; %d in use or still recording, left whole", res.Busy)
 					}

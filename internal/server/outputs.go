@@ -221,7 +221,7 @@ func (s *Server) pruneOutputs(ctx context.Context) {
 			s.App.Log.Info("pruning run output", "err", err)
 		}
 		if res.Trimmed > 0 {
-			s.App.Log.Info("run output pruned", "recordings", res.Trimmed, "freed", runs.HumanBytes(res.Saved), "in_use", res.Busy)
+			s.App.Log.Info("run output pruned", "recordings", res.Trimmed, "freed", runs.HumanBytes(res.Saved), "in_use", res.Busy, "latest_kept", res.Latest)
 		}
 		t.Reset(pruneEvery)
 	}

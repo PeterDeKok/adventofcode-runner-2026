@@ -578,8 +578,10 @@ yours, and aoc keeps it:
   you open it (seconds for a big one). A run may print up to 256 MiB on
   each of stdout and stderr, natively and in VMs (an older VM guest agent
   stops at 16 MiB and says so); more on stdout stops the run.
-- **Older recordings:** per year, the newest 50 recordings stay whole;
-  older ones keep their first and last 1 MiB with a line saying how much
+- **Older recordings:** per year, the newest 50 recordings stay whole,
+  and so does the recording of each part's latest run (whatever its
+  verdict, input or solution; profile and cancelled runs too); the others
+  keep their first and last 1 MiB with a line saying how much
   was left out between them. The daemon trims them in the background
   (hourly; never one a dashboard has open, or one still being written);
   `aoc runs prune [-year Y] [-keep N]` does it now.

@@ -129,6 +129,17 @@ func TestRunsPrune(t *testing.T) {
 	if out, e, code := h.run("runs", "prune", "-keep", "0"); code != 0 || !strings.HasPrefix(out, "trimmed 2 recordings (") {
 		t.Fatalf("every year: %d %q %s", code, out, e)
 	}
+	// The latest run of a part keeps its recording whole, and prune says so.
+	r := runs.NewRecorder(root, 2026, 2, "latest", runs.OutputCapMaxMiB<<20)
+	r.Write(runs.StreamOut, 0, []byte(strings.Repeat("z", 3*runs.PruneEdge)))
+	r.Close()
+	os.Chtimes(runs.OutputPath(root, 2026, 2, "latest"), old, old)
+	if err := (runs.Log{Root: root}).Append(runs.Record{ID: "latest", At: old, Year: 2026, Day: 2, Part: 1, Verdict: runs.Wrong, Output: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out, e, code := h.run("runs", "prune", "-keep", "0"); code != 0 || !strings.HasPrefix(out, "trimmed 0 recordings (") || !strings.Contains(out, "1 latest run of a part, left whole") {
+		t.Fatalf("latest run: %d %q %s", code, out, e)
+	}
 	if _, e, code := h.run("runs", "prune", "-keep", "-1"); code != 2 {
 		t.Fatalf("-keep -1: %d %s", code, e)
 	}

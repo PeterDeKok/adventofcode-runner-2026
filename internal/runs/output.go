@@ -82,7 +82,7 @@ func init() {
 		Doc: "What a run printed, as it printed it: a header line, then one [at_ns, stream, data] array per write (stream out, err or build; " +
 			"at_ns since the phase started), so logs can be read and redrawn screens replayed. At most 16 MiB of output per run by default " +
 			"(profile output_cap, aoc run -output-cap: 1 to 256 MiB): a [at_ns, \"cut\", \"\"] line marks where recording stopped. " +
-			"Past the newest 50 recordings of a year (aoc runs prune, and the daemon hourly) a recording keeps its first and last 1 MiB of output, with a [at_ns, \"trim\", \"… N bytes trimmed (…) …\"] line between them. " +
+			"Past the newest 50 recordings of a year (aoc runs prune, and the daemon hourly) a recording that is not its part's latest run keeps its first and last 1 MiB of output, with a [at_ns, \"trim\", \"… N bytes trimmed (…) …\"] line between them. " +
 			"Benchmark runs are never recorded.",
 		Example: OutputHeader{},
 	})

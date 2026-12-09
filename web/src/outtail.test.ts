@@ -21,7 +21,7 @@ describe("the cut note", () => {
     expect(indexNotes({ ...idx, recorded: 5 })).toEqual([]);
     expect(indexNotes({ ...idx, recorded: 2 << 20, cut: true, trimmed: 14 << 20 })).toEqual([
       "recording stopped at 16 MiB (output_cap in Settings, or aoc run -output-cap)",
-      "an older run: the middle 14.0 MiB left out (the newest 50 recordings of a year are kept whole)",
+      "an older run: the middle 14.0 MiB left out (the newest 50 recordings of a year and each part's latest run stay whole)",
     ]);
   });
 });

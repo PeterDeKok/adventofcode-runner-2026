@@ -36,7 +36,7 @@ export function cutNote(chunks: Chunk[]): string {
 export function indexNotes(idx: PageIndex): string[] {
   const out: string[] = [];
   if (idx.cut) out.push(capNote(idx.recorded + (idx.trimmed ?? 0)));
-  if (idx.trimmed) out.push(`an older run: the middle ${mibs(idx.trimmed)} left out (the newest 50 recordings of a year are kept whole)`);
+  if (idx.trimmed) out.push(`an older run: the middle ${mibs(idx.trimmed)} left out (the newest 50 recordings of a year and each part's latest run stay whole)`);
   return out;
 }
 
