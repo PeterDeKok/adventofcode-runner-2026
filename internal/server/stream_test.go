@@ -175,3 +175,29 @@ func TestIncompleteUTF8IsHeldBack(t *testing.T) {
 		}
 	}
 }
+
+// A streamed command's output is passed on, never kept: a run printing
+// hundreds of MiB costs the daemon nothing, and the final response holds
+// only what was not streamed. Without a live follower it is kept whole.
+func TestCmdOutLiveKeepsOnlyItsEnd(t *testing.T) {
+	var live bytes.Buffer
+	o := &cmdOut{live: &live}
+	p := bytes.Repeat([]byte("x"), 1000)
+	for range 20000 { // 20 MB
+		o.Write(p)
+	}
+	o.Write([]byte("cancelled\n"))
+	if o.String() != "" || o.whole.Cap() != 0 || cap(o.end) > 3*cmdOutEnd || live.Len() != 20000010 || !o.endsWith("cancelled") {
+		t.Fatalf("kept %d (cap %d), end cap %d, live %d", len(o.String()), o.whole.Cap(), cap(o.end), live.Len())
+	}
+	k := &cmdOut{}
+	k.Write([]byte("cancelled\nall of it"))
+	if k.String() != "cancelled\nall of it" || !k.endsWith("cancelled") || k.endsWith("nope") {
+		t.Fatalf("kept: %q", k.String())
+	}
+	s := &streamWriter{e: &emitter{w: httptest.NewRecorder(), rc: http.NewResponseController(httptest.NewRecorder()), enc: json.NewEncoder(&bytes.Buffer{})}}
+	s.Write([]byte("é")[:1])
+	if got := s.rest("cancelled\n"); got != "\xc3cancelled\n" {
+		t.Fatalf("rest %q", got)
+	}
+}

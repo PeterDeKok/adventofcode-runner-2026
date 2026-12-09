@@ -102,12 +102,11 @@ func incompleteTail(b []byte) int {
 	return 0
 }
 
-// rest is what of full a stream did not send.
-func (s *streamWriter) rest(full string) string {
-	if s.sent > len(full) {
-		return ""
-	}
-	return full[s.sent:]
+// rest is what the stream did not send: an incomplete character it held
+// back, then extra (what the response adds itself: "cancelled", a busy
+// refusal). The command's own output was never kept (cmdOut).
+func (s *streamWriter) rest(extra string) string {
+	return string(s.pending) + extra
 }
 
 func (s *Server) streamCommand(w http.ResponseWriter, r *http.Request, args []string) {

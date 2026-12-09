@@ -454,6 +454,48 @@ func (s *Server) RunCommand(ctx context.Context, args []string) commandResponse 
 	return s.runCommand(ctx, args, cmdIO{})
 }
 
+// cmdOut is one stream of a command's output. Nobody following it live: it
+// is kept whole for the final response. Followed live (a streamed
+// command): it is only passed on, so a run printing hundreds of MiB costs
+// no memory here, and the final response holds only what was not
+// streamed; its end is kept for the cancelled check.
+type cmdOut struct {
+	live  io.Writer
+	whole bytes.Buffer
+	end   []byte
+}
+
+// cmdOutEnd is how much of a live stream's end cmdOut keeps.
+const cmdOutEnd = 4 << 10
+
+func (o *cmdOut) Write(p []byte) (int, error) {
+	if o.live == nil {
+		return o.whole.Write(p)
+	}
+	o.live.Write(p)
+	if len(p) >= cmdOutEnd {
+		o.end = append(o.end[:0], p[len(p)-cmdOutEnd:]...)
+	} else {
+		o.end = append(o.end, p...)
+		if len(o.end) > 2*cmdOutEnd {
+			o.end = append(o.end[:0], o.end[len(o.end)-cmdOutEnd:]...)
+		}
+	}
+	return len(p), nil
+}
+
+// String is the whole stream when it was kept ("" when it went live).
+func (o *cmdOut) String() string { return o.whole.String() }
+
+// endsWith reports whether s is in the stream's last few KiB (kept or live).
+func (o *cmdOut) endsWith(s string) bool {
+	if o.live == nil {
+		b := o.whole.Bytes()
+		return bytes.Contains(b[max(0, len(b)-cmdOutEnd):], []byte(s))
+	}
+	return bytes.Contains(o.end, []byte(s))
+}
+
 // cmdIO is how a running command talks back besides its final response.
 type cmdIO struct {
 	stdout, stderr io.Writer // live copies of the output (streaming); nil: none
@@ -535,16 +577,9 @@ func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, 
 			resp = commandResponse{Code: 1, Args: args, Stderr: fmt.Sprintf("internal error: %v\n", p)}
 		}
 	}()
-	var out, errb bytes.Buffer
-	stdout, stderr := io.Writer(&out), io.Writer(&errb)
-	if cio.stdout != nil {
-		stdout = io.MultiWriter(&out, cio.stdout)
-	}
-	if cio.stderr != nil {
-		stderr = io.MultiWriter(&errb, cio.stderr)
-	}
+	out, errb := &cmdOut{live: cio.stdout}, &cmdOut{live: cio.stderr}
 	env := cli.Env{
-		Stdout: stdout, Stderr: stderr, Getenv: func(string) string { return "" },
+		Stdout: out, Stderr: errb, Getenv: func(string) string { return "" },
 		Clock: s.App.Clock, App: s.App,
 	}
 	if cio.ask != nil {
@@ -558,7 +593,7 @@ func (s *Server) runLocked(ctx context.Context, cur *runningCmd, args []string, 
 	s.cmdMu.Unlock()
 	if stopped {
 		resp.Cancel, resp.Code = true, 130
-		if !strings.Contains(resp.Stderr, "cancelled") {
+		if !strings.Contains(resp.Stderr, "cancelled") && !errb.endsWith("cancelled") {
 			resp.Stderr += "cancelled\n"
 		}
 	}
