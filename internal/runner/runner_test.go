@@ -609,3 +609,44 @@ func TestHarnessTimingOldAgent(t *testing.T) {
 		t.Fatalf("old-agent run: %+v", m)
 	}
 }
+
+// timedExec is a native executor whose result carries fixed wall times, as
+// a VM executor's does: Wall is the host-side round trip, ProcWall the
+// process's own wall time measured by the guest agent (0: not measured).
+type timedExec struct {
+	executor.Native
+	wall, procWall time.Duration
+}
+
+func (x timedExec) Run(ctx context.Context, s executor.Spec) executor.Result {
+	r := x.Native.Run(ctx, s)
+	r.Wall, r.ProcWall = x.wall, x.procWall
+	return r
+}
+
+// A run records the process's own wall time when the executor measured it
+// (VM runs, like benchmarks), and the host's wall time otherwise (native).
+func TestRunWallIsTheProcessWall(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		wall, procWall time.Duration
+		want           int64
+	}{
+		{"vm: process wall, not the round trip", 9 * time.Millisecond, 4 * time.Millisecond, int64(4 * time.Millisecond)},
+		{"native: no process wall", 7 * time.Millisecond, 0, int64(7 * time.Millisecond)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.r.Exec = timedExec{wall: tc.wall, procWall: tc.procWall}
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, "aoc.toml"), []byte("schema = 1\nexecutor = \"go\"\nrun = \"echo 1\"\n"), 0o644)
+			out, err := f.r.Run(context.Background(), Request{Year: year, Day: day, Part: 1, RepoDir: dir, Inputs: []string{f.input.ID[:8]}})
+			if err != nil || len(out.Main) != 1 {
+				t.Fatalf("%+v %v", out, err)
+			}
+			if m := out.Main[0].Metrics; m.WallNS == nil || *m.WallNS != tc.want {
+				t.Fatalf("wall_ns %v, want %d", deref(m.WallNS), tc.want)
+			}
+		})
+	}
+}

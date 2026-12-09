@@ -323,7 +323,14 @@ func (b *batch) execute(ctx context.Context, e inputs.Entry) (rec runs.Record) {
 		os.RemoveAll(files) // nothing written: no empty directory left behind
 	}
 	m := &rec.Metrics
-	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(res.Wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
+	// The process's own wall time when the executor measured it (VM runs,
+	// as benchmarks record it), not the host-side round trip; the host's
+	// wall time otherwise (native).
+	wall := res.ProcWall
+	if wall <= 0 {
+		wall = res.Wall
+	}
+	m.WallNS, m.UserNS, m.SysNS = runs.I64(int64(wall)), runs.I64(int64(res.User)), runs.I64(int64(res.Sys))
 	if res.PeakRSS > 0 {
 		m.PeakRSS = runs.I64(res.PeakRSS)
 	}
