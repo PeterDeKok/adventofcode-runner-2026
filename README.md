@@ -231,6 +231,7 @@ aoc new 3 fast           # add a solution to day 3 (see below)
 aoc test 3               # the language's own tests, with the confirmed samples in $PUZZLE_SAMPLES
 aoc test shared          # the [shared] test command (below)
 aoc runs 3               # run history with verdicts and metrics
+aoc runs prune           # trim old recordings now (the daemon does it hourly)
 aoc profile 3            # where the time goes: solve in a loop with pprof, facts, flame graphs, diff vs HEAD (below)
 aoc submit 3 [ANSWER]    # default: your latest run's answer; always asks first (warnings: once more)
 aoc commit 3             # commit the part in your repo: solution(d03:p1): <title>, with trailers (below)
@@ -449,8 +450,8 @@ d01/ … d25/  the days
   would still be checked on every iteration, and its arguments built.
 - **Node:** check `process.env.AOC_MODE` once at start; nothing is
   compiled away, so keep debug work behind that check.
-- **Budgets:** the recording keeps 4 MiB per run by default (`output_cap`,
-  up to 64 MiB; what is past it is only counted), `$AOC_OUT` keeps 1000
+- **Budgets:** the recording keeps 16 MiB per run by default (`output_cap`,
+  up to 256 MiB; what is past it is only counted), `$AOC_OUT` keeps 1000
   files and 64 MiB, and a drawing of every step of a long loop is mostly
   waiting: draw every Nth step, and say so in the frame's label. One
   frames line looks like `{"frame": ["#..", ".#."], "label": "step 300"}`.
@@ -558,24 +559,35 @@ yours, and aoc keeps it:
 - **Live:** `aoc run` shows the solution's stderr as it is written, raw, so
   colours and redrawn screens work, under a header per run; the build's
   output too, so compile errors show at once. `-o` adds stdout, `-q` shows
-  nothing. `aoc test` streams the test output in full.
+  nothing. `aoc test` streams the test output in full. In the dashboard's
+  command bar the output is drawn a screen at a time and follows the end
+  while you are at it (scroll up to read, `[end]` to follow again), with
+  search; it keeps the last 64 MiB of a command's output (the run's
+  recording has its own budget).
 - **Recorded:** each run's stdout, stderr and build output, with the time of
-  every write, go to `runs/<year>/dDD/<run id>.out.jsonl` (up to 4 MiB per
+  every write, go to `runs/<year>/dDD/<run id>.out.jsonl` (up to 16 MiB per
   run by default; "Run output kept" in Settings, `aoc setup -output-cap MiB`
-  or `output_cap` in the profile raise it to at most 64 MiB, and
+  or `output_cap` in the profile set it from 1 to 256 MiB, and
   `aoc run -output-cap MiB` for one run). In the dashboard, a run's details
-  show it with colours rendered, per stream, and JSON lines on stderr (e.g.
-  Go's `slog` JSON handler) as a log table with level filters; past 4 MiB
-  those views show its last 4 MiB and say so, and the replay has all of it
-  (opening the replay of a 64 MiB recording takes a few seconds). Other
-  limits come first: a run that prints more than 16 MiB on stdout is
-  stopped, and in the dev VM stderr is sent on only up to 16 MiB, so a
-  bigger recording takes stderr from a native run.
+  show all of it, a screen at a time, with colours rendered, per stream:
+  `[start]`, `[end]`, and search (enter for the next match, shift-enter for
+  the previous; ignoring case unless you type capitals; the daemon searches
+  the whole recording, a few seconds for 256 MiB). JSON lines on stderr
+  (e.g. Go's `slog` JSON handler) show as a log table with level filters,
+  from the output's last 2 MiB. The replay loads the whole recording when
+  you open it (seconds for a big one). A run may print up to 256 MiB on
+  each of stdout and stderr, natively and in VMs (an older VM guest agent
+  stops at 16 MiB and says so); more on stdout stops the run.
+- **Older recordings:** per year, the newest 50 recordings stay whole;
+  older ones keep their first and last 1 MiB with a line saying how much
+  was left out between them. The daemon trims them in the background
+  (hourly; never one a dashboard has open, or one still being written);
+  `aoc runs prune [-year Y] [-keep N]` does it now.
 - **What printing cost:** every byte a run prints is counted per stream,
   also past the cap (counted, not stored), with the moment the cap was
   reached. A cut run says so in `aoc run`, in its details and with a small
-  `cut` mark in the run list: `output cut at 4 MiB after 49 ms · 2.1 GiB
-  printed` (in a VM, past 16 MiB of a stream: "more than …"). Printing in
+  `cut` mark in the run list: `output cut at 16 MiB after 49 ms · 2.1 GiB
+  printed` (in a VM, past 256 MiB of a stream: "more than …"). Printing in
   a hot loop is the usual way a solution gets slow unnoticed.
 - **Replay:** a run that redraws its state can be replayed in its details:
   a small terminal emulator shows the screen at any point, plays it frame
