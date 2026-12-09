@@ -19,6 +19,7 @@ import type {
 } from "./api";
 import type { TextGrid, TextLine } from "./textgrid";
 import { paramsText, type Params } from "./sampleparams";
+import { trimLine } from "./outview";
 
 const KEY = "aoc.public";
 
@@ -77,6 +78,26 @@ const FIRST = ["Ada", "Grace", "Linus", "Barbara", "Alan", "Edsger", "Margaret",
 
 // Escape sequences (viz.ts escapes): skipped, so colours and cursor moves survive.
 const ESC = /\x1b(?:\[[0-9;?]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
+/** Kinds of a command's output line (outputKinds), for Faker.outputLine. */
+export const OUT_PLAIN = 0, OUT_HEADER = 1, OUT_INSIDE = 2, OUT_VERDICT = 3;
+
+/**
+ * Classifies a command's output lines, read in order: a run's section
+ * header ("── your input · part 1 ──"), what the program printed under it
+ * until its result line, a sample's result line, or anything else. One per
+ * stream: the section state carries from line to line.
+ */
+export function outputKinds(): (line: string) => number {
+  let inside = false;
+  return (l) => {
+    const bare = l.replace(ESC, "");
+    if (/^── .* ─+\s*$/.test(bare)) { inside = true; return OUT_HEADER; }
+    if (inside && /^(?:day \d+ part \d+:|sample \S+(?: · [^:]*?)? part \d+:|build \(|── )/.test(bare)) inside = false;
+    if (inside) return OUT_INSIDE;
+    return /^\s*sample \S+(?: · [^:]*?)? part \d+:/.test(bare) ? OUT_VERDICT : OUT_PLAIN;
+  };
+}
 const SYMBOL = /[!-/:-@[-`{-~]/;
 const DIGIT = "0123456789", LOWER = "abcdefghijklmnopqrstuvwxyz", UPPER = LOWER.toUpperCase();
 const pick = (r: () => number, s: string) => s[Math.floor(r() * s.length)];
@@ -384,15 +405,18 @@ export class Faker {
    */
   output(s: string): string {
     if (!s) return s;
-    let inside = false;
-    return s.split("\n").map((l) => {
-      const bare = l.replace(ESC, "");
-      // A sample's section is faked like your input's (the sample is faked like the story's block it came from).
-      if (/^── .* ─+\s*$/.test(bare)) { inside = true; return this.params(l); }
-      if (inside && /^(?:day \d+ part \d+:|sample \S+(?: · [^:]*?)? part \d+:|build \(|── )/.test(bare)) inside = false;
-      if (inside) return this.text(l);
-      return /^\s*sample \S+(?: · [^:]*?)? part \d+:/.test(bare) ? this.verdicts(l) : this.scrub(l);
-    }).join("\n");
+    const kind = outputKinds();
+    return s.split("\n").map((l) => this.outputLine(l, kind(l))).join("\n");
+  }
+
+  /** One line of a command's output, of the kind outputKinds says (the output viewer fakes only the lines it draws). */
+  outputLine(l: string, kind: number): string {
+    switch (kind) {
+      case OUT_HEADER: return this.params(l); // a sample's section is faked like your input's (the sample is faked like the story's block it came from)
+      case OUT_INSIDE: return this.text(l);
+      case OUT_VERDICT: return this.verdicts(l);
+      default: return this.scrub(l);
+    }
   }
 
   private scaled(v: string, sp: string, u: string, k: number): string {
@@ -805,6 +829,10 @@ export function publicApi(api: Api, f: Faker): Api {
   // Text files faked; data files (draw frames, points) are parsed first and faked or covered where they are shown; profile.json masked as data.
   o.runFile = (d, id, name) => api.runFile(d, id, name).then((t) => maskRunFile(f, name, t));
   o.runOutput = (d, id) => api.runOutput(d, id).then((c) => maskChunks(f, c));
+  // Pages faked like the whole recording (private text, line by line); a
+  // search would say where real text is, so there is none.
+  o.runOutputPage = (d, id, view, k, v) => api.runOutputPage(d, id, view, k, v).then((p) => ({ ...p, text: p.text.split("\n").map((l) => (trimLine.test(l) ? l : f.text(l))).join("\n") }));
+  o.runOutputSearch = () => refuse("search a run's output");
   o.command = (line, h) => {
     const why = blockedLine(line);
     return why ? Promise.reject(new Error(why)) : api.command(line, h);

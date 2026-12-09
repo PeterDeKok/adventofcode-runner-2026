@@ -1,25 +1,20 @@
 import { clampPos, defaultPace, frameAt, frameIndexes, paces, splitFrames, step, termSize } from "./replay";
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import type { Chunk } from "./api";
-import { parseAnsi, parseLogLine, type LogLine, type Style } from "./ansi";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Chunk, OutputView } from "./api";
+import { parseAnsi, parseLogLine, type LogLine } from "./ansi";
 import { Term } from "./term";
 import { screenGrid } from "./textgrid";
 import { TextView } from "./textview";
 import type { Start } from "./zoompan";
-import { cutNote, hiddenNote, tail } from "./outtail";
+import { cutNote, indexNotes } from "./outtail";
 import { shownTab, STREAM_TABS, type Tab } from "./runtab";
 import { replaySchedule, type ExportCtx } from "./exportmodel";
 import { readTheme, textStill, type Movie } from "./exportdraw";
 import { ExportButtons } from "./exportdialog";
+import { LiveLog, pageLines, PagedSource, type LineSource, type PageIndex } from "./outview";
+import { css, OutViewer } from "./outviewer";
 
-/** A style as inline CSS (undefined: plain). */
-export function css(s: Style): CSSProperties | undefined {
-  if (!s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline) return undefined;
-  return {
-    color: s.fg, background: s.bg, fontWeight: s.bold ? 700 : undefined, opacity: s.dim ? 0.6 : undefined,
-    fontStyle: s.italic ? "italic" : undefined, textDecoration: s.underline ? "underline" : undefined,
-  };
-}
+export { css };
 
 /** Text with ANSI colours rendered (other escape sequences dropped). */
 export function AnsiText(props: { text: string; className?: string }) {
@@ -41,10 +36,63 @@ const levelClass = (l: string) => (/err|fatal|panic|crit/.test(l) ? "bad" : /war
 export interface ExtraTab { tab: Tab; label: string; title?: string; lead?: boolean }
 
 /**
+ * How the details read a run's recording in pages (the day's runs; App
+ * provides it). Without it, the whole recording is loaded and drawn from
+ * memory.
+ */
+export interface OutputPages {
+  index(id: string, view: OutputView): Promise<PageIndex>;
+  page(id: string, view: OutputView, k: number, v: string): Promise<string>;
+  search(id: string, view: OutputView, q: string, from: number, prev: boolean, v: string): Promise<number>;
+}
+export const OutputPagesCtx = createContext<OutputPages | null>(null);
+
+/** How much of the output's end the logs tab reads (its last pages). */
+const logsBytes = 2 << 20;
+
+const VIEW: Record<"output" | "stdout" | "stderr", OutputView> = { output: "all", stdout: "out", stderr: "err" };
+
+/** One view of a recording as a line source: paged from the daemon, or (no pages) from the chunks in memory. */
+function useViewSource(id: string, view: OutputView, on: boolean, pages: OutputPages | null, chunks: Chunk[] | null): { src: LineSource | null; idx: PageIndex | null; err: string } {
+  const [got, setGot] = useState<{ key: string; src: LineSource; idx: PageIndex | null } | null>(null);
+  const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0); // the recording changed: read its index again
+  const key = `${id}\x00${view}`;
+  useEffect(() => {
+    if (!on || !pages) return;
+    let live = true;
+    setErr("");
+    pages.index(id, view).then((idx) => {
+      if (!live) return;
+      const src = new PagedSource(idx, {
+        page: (k) => pages.page(id, view, k, idx.v),
+        search: (q, from, prev) => pages.search(id, view, q, from, prev, idx.v),
+      });
+      src.onError = (e) => { if (live && /changed/.test(String(e instanceof Error ? e.message : e))) setAgain((n) => n + 1); };
+      setGot({ key, src, idx });
+    }, (e) => { if (live) setErr(String(e instanceof Error ? e.message : e)); });
+    return () => { live = false; };
+  }, [id, view, on, pages, key, again]);
+  const mem = useMemo(() => {
+    if (pages || !chunks) return null;
+    const streams = view === "all" ? ["out", "err"] : view === "out" ? ["out"] : view === "err" ? ["err"] : ["build"];
+    const log = new LiveLog(Infinity);
+    for (const c of chunks) if (streams.includes(c.stream)) log.append(c.data);
+    return log;
+  }, [pages, chunks, view]);
+  if (!pages) return { src: mem, idx: null, err: "" };
+  return got && got.key === key ? { src: got.src, idx: got.idx, err } : { src: null, idx: null, err };
+}
+
+/**
  * A run's details tabs: what it printed (all of it, stdout, stderr), then
  * one tab per file it wrote (extra, drawn by renderExtra), then the
  * structured log lines and the replay when there is something for them.
  * The tab is the caller's (it stays picked across runs: runtab.ts).
+ *
+ * The text views draw the recording a screen at a time, read in pages
+ * (OutputPagesCtx), whatever its size; the replay loads all of it, only
+ * when it is opened.
  */
 export function RunOutput(props: {
   id: string; load: (id: string) => Promise<Chunk[]>; hasOutput: boolean;
@@ -55,51 +103,71 @@ export function RunOutput(props: {
   /** What an export says it shows (the run's year, day, part). */
   ctx?: ExportCtx;
 }) {
+  const pages = useContext(OutputPagesCtx);
   const [chunks, setChunks] = useState<Chunk[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [level, setLevel] = useState("");
+  const [logs, setLogs] = useState<LogLine[]>([]);
+  const [buildOpen, setBuildOpen] = useState(false);
   const { id, load, hasOutput } = props;
+  const wantChunks = hasOutput && (!pages || props.tab === "replay");
   useEffect(() => {
     let live = true;
     setChunks(null);
     setErr(null);
-    if (!hasOutput) { setChunks([]); return; }
+    if (!wantChunks) return;
     load(id).then((c) => { if (live) setChunks(c); }, (e) => { if (live) setErr(String(e instanceof Error ? e.message : e)); });
     return () => { live = false; };
-  }, [id, load, hasOutput]);
+  }, [id, load, wantChunks]);
 
-  const build = useMemo(() => (chunks ?? []).filter((c) => c.stream === "build").map((c) => c.data).join(""), [chunks]);
-  const cut = useMemo(() => cutNote(chunks ?? []), [chunks]);
-  // Each text view draws the end of its text (outtail.ts); the replay all of it.
-  const texts = useMemo(() => {
-    const of = (s: "all" | "err" | "out") => tail((chunks ?? []).filter((c) => (s === "all" ? c.stream === "err" || c.stream === "out" : c.stream === s)).map((c) => c.data).join(""));
-    return { output: of("all"), stderr: of("err"), stdout: of("out") };
-  }, [chunks]);
-  const logs = useMemo(() => {
-    const out: LogLine[] = [];
-    for (const l of texts.output.text.split("\n")) {
-      const r = parseLogLine(l);
-      if (r) out.push(r);
+  const textTab = props.tab === "output" || props.tab === "stdout" || props.tab === "stderr" ? props.tab : "output";
+  const all = useViewSource(id, "all", hasOutput, pages, chunks);
+  const shownView = useViewSource(id, VIEW[textTab], hasOutput && textTab !== "output", pages, chunks);
+  const build = useViewSource(id, "build", hasOutput, pages, chunks);
+  const text = textTab === "output" ? all : shownView;
+
+  // The logs tab: structured lines in the output's end (its last pages).
+  useEffect(() => {
+    setLogs([]);
+    const idx = all.idx;
+    if (!hasOutput) return;
+    let live = true;
+    const parse = (t: string) => {
+      const out: LogLine[] = [];
+      for (const l of pageLines(t)) { const r = parseLogLine(l); if (r) out.push(r); }
+      return out;
+    };
+    if (!pages) {
+      if (chunks) setLogs(parse(chunks.filter((c) => c.stream === "out" || c.stream === "err").map((c) => c.data).join("").slice(-logsBytes)));
+      return;
     }
-    return out;
-  }, [texts]);
+    if (!idx || idx.pages.length === 0) return;
+    const n = Math.max(1, Math.min(idx.pages.length, Math.ceil(logsBytes / Math.max(1, idx.bytes / idx.pages.length))));
+    const ks = Array.from({ length: n }, (_, i) => idx.pages.length - n + i);
+    Promise.all(ks.map((k) => pages.page(id, "all", k, idx.v))).then((ts) => { if (live) setLogs(parse(ts.join(""))); }, () => undefined);
+    return () => { live = false; };
+  }, [id, hasOutput, pages, chunks, all.idx]);
+
   const levels = useMemo(() => [...new Set(logs.map((l) => l.level).filter(Boolean))], [logs]);
-  const replay = (chunks ?? []).filter((c) => c.stream === "err" || c.stream === "out").length > 1;
+  const writes = all.idx ? all.idx.writes : (chunks ?? []).filter((c) => c.stream === "err" || c.stream === "out").length;
+  const replay = writes > 1;
+  const notes = all.idx ? indexNotes(all.idx) : chunks ? [cutNote(chunks)].filter(Boolean) : [];
   const leads = props.extra.filter((e) => e.lead), files = props.extra.filter((e) => !e.lead);
-  const available = [...leads.map((e) => e.tab), ...STREAM_TABS, ...files.map((e) => e.tab), ...(logs.length ? ["logs"] : []), ...(replay ? ["replay"] : [])];
+  const available = [...leads.map((e) => e.tab), ...STREAM_TABS, ...files.map((e) => e.tab), ...(logs.length ? ["logs"] : []), ...(replay || props.tab === "replay" ? ["replay"] : [])];
   // While the output loads, a file tab the run has can already show.
-  const tab = chunks === null && props.extra.some((e) => e.tab === props.tab) ? props.tab : shownTab(props.tab, available);
+  const loading = hasOutput && !all.src && !all.err && !err;
+  const tab = loading && props.extra.some((e) => e.tab === props.tab) ? props.tab : shownTab(props.tab, available);
   const extraTab = props.extra.some((e) => e.tab === tab);
   const btn = (t: Tab, label: string, title?: string) => (
     <button key={t} className={"link-btn" + (tab === t ? " on" : "")} title={title} onClick={() => props.onTab(t)}>{label}</button>
   );
-  const shown = tab === "output" || tab === "stderr" || tab === "stdout" ? texts[tab] : null;
+  const isText = tab === "output" || tab === "stderr" || tab === "stdout";
+  const loadErr = err ?? (all.err || text.err || "");
   let body: ReactNode;
   if (extraTab) body = props.renderExtra(tab);
-  else if (err) body = <div className="bad">output: {err}</div>;
-  else if (!chunks) body = <div className="muted">loading output…</div>;
   else if (!hasOutput) body = <div className="muted">what it printed was not recorded</div>;
-  else if (tab === "replay") body = <Replay chunks={chunks} ctx={props.ctx} />;
+  else if (loadErr) body = <div className="bad">output: {loadErr}</div>;
+  else if (tab === "replay") body = chunks ? <Replay chunks={chunks} ctx={props.ctx} /> : <div className="muted">loading the whole recording for the replay…</div>;
   else if (tab === "logs") {
     body = (
       <div className="logs">
@@ -123,7 +191,10 @@ export function RunOutput(props: {
         </table>
       </div>
     );
-  } else body = <pre className="snippet out-text"><AnsiText text={shown?.text || (chunks.length === 0 ? "(nothing was printed)" : "(empty)")} /></pre>;
+  } else if (isText && text.src) {
+    const nothing = all.src && all.src.count === 0 && (build.src?.count ?? 0) === 0;
+    body = <OutViewer source={text.src} height={420} empty={nothing ? "(nothing was printed)" : "(empty)"} />;
+  } else body = <div className="muted">loading output…</div>;
   const sep = <span className="sep" aria-hidden="true">·</span>;
   return (
     <div className="run-output">
@@ -133,15 +204,17 @@ export function RunOutput(props: {
         {files.length > 0 && <span className="sep bar" aria-hidden="true">│</span>}
         {files.map((e, i) => <span key={e.tab} className="dtab-file">{i > 0 && sep}{btn(e.tab, e.label, e.title)}</span>)}
         {(logs.length > 0 || replay) && <span className="sep bar" aria-hidden="true">│</span>}
-        {logs.length > 0 && btn("logs", `logs ${logs.length}`)}
+        {logs.length > 0 && btn("logs", `logs ${logs.length}`, logs.length && all.idx && all.idx.bytes > logsBytes ? "structured lines in the last 2 MiB of the output" : undefined)}
         {logs.length > 0 && replay && sep}
-        {replay && btn("replay", "replay", "what it printed, played through a terminal")}
-        {cut && <span className="warn">{cut}</span>}
+        {replay && btn("replay", "replay", "what it printed, played through a terminal (loads all of it)")}
+        {notes.map((n) => <span key={n} className="warn">{n}</span>)}
         {props.acts && <span className="acts">{props.acts(tab)}</span>}
       </div>
-      {shown && shown.hidden > 0 && <div className="muted">{hiddenNote(shown.hidden)}</div>}
-      {build && !extraTab && (
-        <details className="build-out"><summary className="muted">build output</summary><pre className="snippet"><AnsiText text={build} /></pre></details>
+      {build.src && build.src.count > 0 && !extraTab && (
+        <details className="build-out" open={buildOpen} onToggle={(e) => setBuildOpen(e.currentTarget.open)}>
+          <summary className="muted">build output</summary>
+          {buildOpen && <OutViewer source={build.src} height={260} />}
+        </details>
       )}
       {body}
     </div>

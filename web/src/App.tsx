@@ -5,7 +5,9 @@ import { YearView } from "./yearview";
 import { stepDay } from "./yearmodel";
 import { parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type Sample, type State, type TeamView, type UpdateInfo } from "./api";
-import { CommandBar } from "./CommandBar";
+import { cmdOutMax, CommandBar, resultOut, type CmdOut } from "./CommandBar";
+import { LiveLog } from "./outview";
+import { OutputPagesCtx, type OutputPages } from "./output";
 import { pad2, unlockText, clock, elapsed } from "./format";
 import { flushPending, handleKey, type KeyState } from "./keys";
 import { RUNS_PAGE, nextAnswer, watchToast } from "./watchfold";
@@ -31,7 +33,7 @@ import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
 import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
 import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
 import { confirmTarget, sampleKey } from "./storysamples";
-import { loadPublic, maskResult, newFaker, OFF_TO, publicApi, savePublic } from "./publicmode";
+import { loadPublic, newFaker, OFF_TO, outputKinds, publicApi, savePublic } from "./publicmode";
 import { PublicCtx } from "./publicview";
 import { ErrorBoundary } from "./crash";
 
@@ -138,7 +140,7 @@ export function App(props: { token: string }) {
   // The input drawer: the entry it shows (null: closed).
   const [drawer, setDrawer] = useState<string | null>(null);
   const [cmd, setCmd] = useState<string | null>(null);
-  const [last, setLast] = useState<CommandResult | null>(null);
+  const [last, setLast] = useState<CmdOut | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   // A confirmation the running command waits on; answer resolves it.
   const [confirm, setConfirm] = useState<{ prompt: string; answer: (yes: boolean) => void } | null>(null);
@@ -619,23 +621,24 @@ export function App(props: { token: string }) {
     const dash = sc.only === "aoc" || prof ? null : runDash(input);
     if (sc.only === "dashboard" && !dash && !prof) {
       const r: CommandResult = { code: 1, stdout: "", stderr: `not a dashboard command: ${input.trim().split(/\s+/)[0] || "(none)"} (see ?)\n`, args: [raw], took_ns: 0, changed: false };
-      setLast(r);
+      setLast(resultOut(r, outputKinds));
       return r;
     }
     if (dash) {
-      setLast(dash);
+      setLast(resultOut(dash, outputKinds));
       if (cmd === null || dash.code !== 0) setToast(toastFor(dash));
       return dash;
     }
     setBusy(true);
     const line = withYear(prof ?? input, year, state?.default_year);
-    setLast(null);
+    // The output goes into a log as it arrives (the bar draws it a frame at
+    // a time); the result keeps only the end of each stream, for the toast.
+    const log = new LiveLog(cmdOutMax, { classify: outputKinds });
+    setLast({ args: [line], log });
     try {
-      const res = await api.command(line, {
-        onOutput: (stdout, stderr) => setLast({ code: 0, stdout, stderr, args: [line], took_ns: 0, changed: false }),
-        onConfirm: ask,
-      });
-      setLast(res);
+      const done = await api.command(line, { onChunk: (o, e) => log.append(o, e), onConfirm: ask });
+      log.append(done.stdout, done.stderr);
+      const res: CommandResult = { ...done, stdout: log.tail(false), stderr: log.tail(true) };
       // Keys and buttons never open the command panel (it takes the focus,
       // so the next hotkeys would be typed into it): a toast says how it
       // went, and : shows the full output.
@@ -647,7 +650,7 @@ export function App(props: { token: string }) {
       if (!detailsOpen.current) setSel(TOP);
       return res;
     } catch (e) {
-      setLast({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e), args: [line], took_ns: 0, changed: false });
+      log.append("", (log.count > 0 ? "\n" : "") + String(e instanceof Error ? e.message : e));
       if (cmd === null) setCmd("");
       return null;
     } finally {
@@ -656,6 +659,15 @@ export function App(props: { token: string }) {
   }, [api, ask, cmd, curPart, curSol, dashCtx, day, loadDay, loadState, runDash, state?.default_year, year]);
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
+  // The run details read recordings in pages (output.tsx).
+  const outPages = useMemo((): OutputPages => {
+    const d = view?.day ?? day ?? 1;
+    return {
+      index: (id, v) => api.runOutputIndex(d, id, v),
+      page: (id, v, k, ver) => api.runOutputPage(d, id, v, k, ver).then((p) => p.text),
+      search: (id, v, q, from, prev, ver) => api.runOutputSearch(d, id, v, q, from, prev, ver),
+    };
+  }, [api, view?.day, day]);
 
   // b: benchmark your own code for this day and part (0: both, the commit
   // dialog's b when neither part has a benchmark; the benchmark worker
@@ -986,7 +998,7 @@ export function App(props: { token: string }) {
   // answers learnt since (the reload after a run) are caught too.
   const shownText = (s: string) => (fk ? fk.scrub(s) : s);
   return (
-    <PublicCtx.Provider value={fk}>
+    <PublicCtx.Provider value={fk}><OutputPagesCtx.Provider value={outPages}>
     <div className="app">
       <div className="wrap">
         <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
@@ -1111,7 +1123,7 @@ export function App(props: { token: string }) {
           </ErrorBoundary>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={fk && last ? maskResult(fk, last) : last} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+          <CommandBar api={api} initial={cmd} last={fk && last ? { ...last, args: last.args.map((a) => fk.scrub(a)) } : last} mask={fk ? (l) => (l.kind === undefined ? fk.text(l.text) : fk.outputLine(l.text, l.kind)) : undefined} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
         )}
       </div>
       {toast && (
@@ -1182,6 +1194,6 @@ export function App(props: { token: string }) {
         </div>
       )}
     </div>
-    </PublicCtx.Provider>
+    </OutputPagesCtx.Provider></PublicCtx.Provider>
   );
 }

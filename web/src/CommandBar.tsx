@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
-import { AnsiText } from "./output";
+import { LiveLog, type ViewLine } from "./outview";
+import { OutViewer } from "./outviewer";
 import { completeDash, dashCommands, profileCommand, scope, scopePrefixes, type DashCtx } from "./dashcmd";
 import { keepSel, sameItems, scrollToShow } from "./cmdlist";
 
@@ -30,7 +31,9 @@ function saveHistory(h: string[]) {
  */
 export function CommandBar(props: {
   api: Api; initial: string; onClose: () => void; onRun: (line: string) => Promise<CommandResult | null>;
-  last: CommandResult | null;
+  last: CmdOut | null;
+  /** The text to draw for a line of output (public mode fakes it). */
+  mask?: (l: ViewLine) => string;
   day?: number; // the day in view: suggested where a command takes a DAY
   dash?: DashCtx; // for the dashboard-only commands (goto, view, ...)
 }) {
@@ -129,15 +132,19 @@ export function CommandBar(props: {
   }
 
   const last = props.last;
+  // The output: drawn a screen at a time, following the end while a command
+  // prints (a run printing hundreds of MiB costs what a screenful does).
   return (
     <section aria-label="Command bar" className="cmdbar">
-      {(busy || (last && (last.stdout || last.stderr))) && (
-        <pre className="output">
-          {last && <span className="muted">:{last.args.join(" ")}{"\n"}</span>}
-          {last?.stdout && <AnsiText text={last.stdout} />}
-          {last?.stderr && <AnsiText text={last.stderr} className="err" />}
+      {(busy || (last && last.log.count > 0)) && (
+        <div className="output">
+          {last && <div className="muted">:{last.args.join(" ")}</div>}
+          {last && last.log.count > 0 && (
+            <OutViewer source={last.log} live height={Math.round(window.innerHeight * 0.36)} mask={props.mask}
+              note={last.log.dropped ? `${last.log.dropped.toLocaleString()} earlier lines dropped here (the run's recording keeps its output)` : undefined} />
+          )}
           {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</span>}
-        </pre>
+        </div>
       )}
       {items.length > 0 && (
         <div role="listbox" className="suggestions" ref={list}>
@@ -162,6 +169,19 @@ export function CommandBar(props: {
       <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>
     </section>
   );
+}
+
+/** A command's output for the bar: its line and what it printed, as lines. */
+export interface CmdOut { args: string[]; log: LiveLog }
+
+/** How much of a command's output the bar keeps (the oldest lines go past it). */
+export const cmdOutMax = 64 << 20;
+
+/** A finished result as bar output (dashboard commands, errors, results that were not streamed). */
+export function resultOut(r: CommandResult, classify?: () => (line: string) => number): CmdOut {
+  const log = new LiveLog(cmdOutMax, { classify });
+  log.append(r.stdout, r.stderr);
+  return { args: r.args, log };
 }
 
 /** Every command, for the ? overlay: the CLI's (also in the : bar) and the

@@ -1,5 +1,6 @@
 // Hand-written mirror of the Go API types (internal/server/views.go).
 import { eventHub, type EventHub } from "./sharedstream";
+import type { PageIndex } from "./outview";
 
 export interface UnlockRef { day: number; at: string }
 /** An on-demand fetch of a day (internal/server/fetchq.go). */
@@ -141,7 +142,9 @@ export interface WatchStatus {
 /** What a watcher compares the code with: the latest run (#run) of the part, or the untouched template. */
 export interface WatchBaseline { code: string; run?: number; template?: boolean }
 /** One piece of a run's recorded output, as it was printed. */
-export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut"; data: string }
+export interface Chunk { at_ns: number; stream: "out" | "err" | "build" | "cut" | "trim"; data: string }
+/** A view of a recording read in pages: stdout and stderr together, either, or the build output. */
+export type OutputView = "all" | "out" | "err" | "build";
 export interface Sample {
   id: string; short: string; index: number; part: number; expected: string;
   provenance: "suggested" | "confirmed"; input: string; last?: Run;
@@ -304,6 +307,9 @@ export interface StreamEvent {
  * confirmations it waits on (answered false when there is no onConfirm). */
 export interface CommandHandlers {
   onOutput?: (stdout: string, stderr: string) => void;
+  /** Each piece as it arrives, instead of onOutput's growing whole: nothing
+   * is kept here, and the result's stdout/stderr are only what was not streamed. */
+  onChunk?: (stdout: string, stderr: string) => void;
   onConfirm?: (prompt: string) => Promise<boolean>;
 }
 
@@ -451,6 +457,23 @@ export class Api {
     const r = await this.call<{ chunks: Chunk[] }>(`/api/day/${day}/runs/${encodeURIComponent(id)}/output${this.q()}`);
     return r.chunks;
   }
+  /** A recording read in pages (outview.ts): one view's index, a page of it, a search in it. */
+  runOutputIndex(day: number, id: string, view: OutputView): Promise<PageIndex> {
+    return this.call(this.outputPath(day, id, { view }));
+  }
+  runOutputPage(day: number, id: string, view: OutputView, page: number, v: string): Promise<{ page: number; first: number; text: string }> {
+    return this.call(this.outputPath(day, id, { view, page: String(page), v }));
+  }
+  async runOutputSearch(day: number, id: string, view: OutputView, q: string, from: number, prev: boolean, v: string): Promise<number> {
+    const p: Record<string, string> = { view, search: q, from: String(from), v };
+    if (prev) p.dir = "prev";
+    return (await this.call<{ line: number }>(this.outputPath(day, id, p))).line;
+  }
+  private outputPath(day: number, id: string, p: Record<string, string>): string {
+    const q = new URLSearchParams(p);
+    if (this.year) q.set("year", String(this.year));
+    return `/api/day/${day}/runs/${encodeURIComponent(id)}/output?${q}`;
+  }
   /** Runs a command line, streaming its output to h as it is written. */
   async command(line: string, h: CommandHandlers = {}): Promise<CommandResult> {
     const res = await fetch("/api/command", {
@@ -471,7 +494,8 @@ export class Api {
       let events: StreamEvent[];
       [events, buf] = splitEvents(buf + dec.decode(value, { stream: true }));
       for (const ev of events) {
-        if (ev.stdout || ev.stderr) {
+        if ((ev.stdout || ev.stderr) && h.onChunk) h.onChunk(ev.stdout ?? "", ev.stderr ?? "");
+        else if (ev.stdout || ev.stderr) {
           out += ev.stdout ?? "";
           err += ev.stderr ?? "";
           h.onOutput?.(out, err);

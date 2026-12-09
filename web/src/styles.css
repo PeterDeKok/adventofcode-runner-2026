@@ -192,7 +192,9 @@ table.runs tr.details td { color: var(--muted); font-size: 13px; border-top: non
   display: flex; flex-direction: column; max-height: 85vh;
   border-top: 1px solid var(--green); background: var(--deep); box-shadow: 0 -4px 16px rgba(0, 204, 0, .2);
 }
-.cmdbar .output { flex: 0 1 auto; min-height: 0; margin: 0; padding: 8px 20px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
+.cmdbar .output { flex: 0 1 auto; min-height: 0; margin: 0; padding: 8px 20px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.cmdbar .output .outview-box { border: none; background: transparent; }
+.cmdbar .output .outview-lines { padding: 0; }
 .cmdbar .output .err { color: var(--red); }
 .cmdbar .suggestions { flex: 0 1 auto; min-height: 0; max-height: min(320px, 30vh); overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
 .cmdbar .item { display: flex; gap: 16px; padding: 4px 20px; font-size: 14px; cursor: pointer; }
@@ -557,3 +559,17 @@ table.yo tbody.agg tr + tr td { border-top: 1px solid var(--line-3); }
 }
 .crash-section { display: flex; flex-direction: column; padding: 12px 14px; border: 1px solid var(--red); background: var(--panel); }
 .crash-section p { margin: 0; }
+
+/* The output viewer (outviewer.tsx): lines of one height, drawn a screen at
+   a time inside a scroll area as tall as all of them (LINE_H is 18px). */
+.outview { display: flex; flex-direction: column; min-height: 0; }
+.outview-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; font-size: 13px; }
+.outview-q { width: 18ch; background: var(--ground); color: var(--text); border: 1px solid var(--line); font: inherit; padding: 0 4px; }
+.outview-pos { margin-left: auto; }
+.outview-box { position: relative; overflow: auto; background: var(--ground); border: 1px solid var(--line); overscroll-behavior: contain; font-size: 13px; color: var(--bright); }
+.outview-box:focus-visible { outline: 1px solid var(--line-2); }
+.outview-lines { position: absolute; left: 0; min-width: 100%; padding: 0 10px; box-sizing: border-box; }
+.outview .ol { height: 18px; line-height: 18px; white-space: pre; }
+.outview .ol.err { color: var(--red); }
+.outview .ol.note { color: var(--muted); font-style: italic; }
+.outview .ol.hit { background: var(--raised); }
