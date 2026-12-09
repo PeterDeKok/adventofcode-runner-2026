@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Calendar, Header, Years } from "./top";
 import { YearView } from "./yearview";
 import { stepDay } from "./yearmodel";
-import { parseDash, scope, type DashCtx } from "./dashcmd";
+import { parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type Sample, type State, type TeamView, type UpdateInfo } from "./api";
 import { CommandBar } from "./CommandBar";
 import { pad2, unlockText, clock, elapsed } from "./format";
@@ -567,7 +567,9 @@ export function App(props: { token: string }) {
   }, [api, loadState]);
 
   // Dashboard-only commands (goto, view, ...): handled here, never sent.
-  const dashCtx = useMemo<DashCtx | undefined>(() => state ? { years: state.years, year: state.year, solutions: view?.solutions ?? ["main"] } : undefined, [state, view?.solutions]);
+  // day: the day view's, for its own commands (profile [part]).
+  const dashDay = tab === "mine" && view ? view.day : undefined;
+  const dashCtx = useMemo<DashCtx | undefined>(() => state ? { years: state.years, year: state.year, solutions: view?.solutions ?? ["main"], day: dashDay } : undefined, [state, view?.solutions, dashDay]);
   const runDash = useCallback((input: string): CommandResult | null => {
     if (!dashCtx) return null;
     const a = parseDash(input, dashCtx);
@@ -612,8 +614,10 @@ export function App(props: { token: string }) {
     // "aoc …" runs only as a CLI command, "dashboard …" only as a dashboard one.
     const sc = scope(raw);
     const input = sc.rest;
-    const dash = sc.only === "aoc" ? null : runDash(input);
-    if (sc.only === "dashboard" && !dash) {
+    // profile [part] in the day view: the CLI's profile for the day, part and solution shown (dashcmd.ts).
+    const prof = sc.only === "aoc" || !dashCtx ? null : profileLine(input, dashCtx, curPart, curSol);
+    const dash = sc.only === "aoc" || prof ? null : runDash(input);
+    if (sc.only === "dashboard" && !dash && !prof) {
       const r: CommandResult = { code: 1, stdout: "", stderr: `not a dashboard command: ${input.trim().split(/\s+/)[0] || "(none)"} (see ?)\n`, args: [raw], took_ns: 0, changed: false };
       setLast(r);
       return r;
@@ -624,7 +628,7 @@ export function App(props: { token: string }) {
       return dash;
     }
     setBusy(true);
-    const line = withYear(input, year, state?.default_year);
+    const line = withYear(prof ?? input, year, state?.default_year);
     setLast(null);
     try {
       const res = await api.command(line, {
@@ -649,7 +653,7 @@ export function App(props: { token: string }) {
     } finally {
       setBusy(false);
     }
-  }, [api, ask, cmd, day, loadDay, loadState, runDash, state?.default_year, year]);
+  }, [api, ask, cmd, curPart, curSol, dashCtx, day, loadDay, loadState, runDash, state?.default_year, year]);
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
 

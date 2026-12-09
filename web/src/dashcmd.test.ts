@@ -1,5 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { completeDash, parseDash, scope, type DashCtx } from "./dashcmd";
+import { completeDash, parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
+
+describe("profile in the day view", () => {
+  const inDay: DashCtx = { ...baseCtx(), day: 5 };
+  it("profiles the day's part shown, or the part given, with the solution", () => {
+    expect(profileLine("profile", inDay, 2, "main")).toBe("profile 5 -p 2");
+    expect(profileLine("profile 1", inDay, 2, "main")).toBe("profile 5 -p 1");
+    expect(profileLine("  profile part 2 ", inDay, 1, "fast")).toBe("profile 5 -p 2 -s fast");
+    expect(profileLine("profile p1", inDay, 2, "main")).toBe("profile 5 -p 1");
+  });
+  it("leaves the CLI's own grammar, and other views, to the CLI", () => {
+    expect(profileLine("profile 3 -p 1", inDay, 1, "main")).toBeNull();
+    expect(profileLine("profile -samples 200 5", inDay, 1, "main")).toBeNull();
+    expect(profileLine("profile 7", inDay, 1, "main")).toBeNull();
+    expect(profileLine("profile", baseCtx(), 1, "main")).toBeNull();
+    expect(profileLine("run", inDay, 1, "main")).toBeNull();
+  });
+  it("is offered in the day view only, then its parts", () => {
+    expect(completeDash("prof", inDay)).toEqual([{ text: "profile ", help: expect.stringContaining("not a benchmark") }]);
+    expect(completeDash("prof", baseCtx())).toEqual([]);
+    expect(completeDash("profile ", inDay).map((c) => c.text)).toEqual(["profile 1 ", "profile 2 "]);
+  });
+});
+
+function baseCtx(): DashCtx {
+  return {
+    years: [{ year: 2015, days: 25, stars: 2, data: true }, { year: 2025, days: 12, stars: 15, data: true }, { year: 2026, days: 12, stars: 0, data: false }],
+    year: 2026, solutions: ["main", "fast"],
+  };
+}
 
 const ctx: DashCtx = {
   years: [{ year: 2015, days: 25, stars: 2, data: true }, { year: 2025, days: 12, stars: 15, data: true }, { year: 2026, days: 12, stars: 0, data: false }],

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { AnsiText } from "./output";
-import { completeDash, dashCommands, scope, scopePrefixes, type DashCtx } from "./dashcmd";
+import { completeDash, dashCommands, profileCommand, scope, scopePrefixes, type DashCtx } from "./dashcmd";
 import { keepSel, sameItems, scrollToShow } from "./cmdlist";
 
 const HISTORY_KEY = "aoc.history";
@@ -70,7 +70,8 @@ export function CommandBar(props: {
       const pre = (c: Completion[]) => c.map((x) => ({ ...x, text: sc.prefix + x.text }));
       const dash = sc.only !== "aoc" && props.dash ? pre(completeDash(sc.rest, props.dash)) : [];
       const prefixes = sc.only === null && !line.includes(" ") ? scopePrefixes.filter((p) => p.text.startsWith(line.trimStart())) : [];
-      const merge = (c: Completion[]) => [...prefixes, ...dash, ...pre(c)].sort((a, b) => a.text.localeCompare(b.text));
+      // A dashboard entry wins over the CLI's of the same text (the day view's profile).
+      const merge = (c: Completion[]) => [...prefixes, ...dash, ...pre(c).filter((x) => !dash.some((d) => d.text === x.text))].sort((a, b) => a.text.localeCompare(b.text));
       const show = (c: Completion[]) => {
         const next = merge(c);
         const same = shownFor.current === line;
@@ -183,6 +184,8 @@ export function CommandRef(props: { api: Api; onPick: (line: string) => void }) 
       <div className="cmd-group">{(cli ?? []).map((c) => row(c, false))}</div>
       <div className="muted" style={{ margin: "12px 0 8px" }}><span className="tag">dashboard</span>only here, never sent to the CLI</div>
       <div className="cmd-group">{dashCommands.map((c) => row(c, true))}</div>
+      <div className="muted" style={{ margin: "12px 0 8px" }}><span className="tag">day view</span>the day, part and solution shown, run as the CLI command (<code>aoc profile DAY …</code> also works as typed)</div>
+      <div className="cmd-group">{row(profileCommand, true)}</div>
     </div>
   );
 }

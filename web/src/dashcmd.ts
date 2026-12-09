@@ -14,6 +14,28 @@ export interface DashCtx {
   years: YearRef[]; // the years the dashboard knows, with their day counts
   year: number;     // the year shown
   solutions: string[];
+  day?: number;     // the day view's day (absent: another view); day commands (profile) need it
+}
+
+/** The day view's command bar entry for profile (the CLI's own `profile DAY …` completes too). */
+export const profileCommand: Completion = {
+  text: "profile ",
+  help: "this day: profile the part shown (profile 1, profile 2: that part): where its time goes, solve in a loop with pprof; not a benchmark",
+};
+
+/**
+ * `profile [part]` in the day view, as the CLI line it stands for: the
+ * day shown, the part given (1, 2, p2, part 2) else the part shown, the
+ * solution selected. null: not that form (the CLI's own `profile DAY
+ * -p P …`, which runs as typed), or not in a day view.
+ */
+export function profileLine(line: string, ctx: Pick<DashCtx, "day">, part: number, solution: string): string | null {
+  const ws = words(line);
+  if (ws[0] !== "profile" || !ctx.day) return null;
+  const rest = ws.slice(1).join(" ");
+  const m = /^(?:(?:part |p)?([12]))?$/.exec(rest);
+  if (!m) return null;
+  return `profile ${ctx.day} -p ${m[1] ?? part}${solution && solution !== "main" ? ` -s ${solution}` : ""}`;
 }
 
 export const dashCommands: Completion[] = [
@@ -106,6 +128,12 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   if (ws.length === 0) {
     for (const c of dashCommands) if (c.text.startsWith(word)) out.push(c);
     if ("go to ".startsWith(word) && word) out.push({ text: "go to ", help: "dashboard: go to year Y day D part P" });
+    if (ctx.day && profileCommand.text.startsWith(word)) out.push(profileCommand);
+    return out;
+  }
+  if (ws[0] === "profile" && ws.length === 1 && ctx.day) {
+    offer("1", `profile day ${ctx.day} part 1`);
+    offer("2", `profile day ${ctx.day} part 2`);
     return out;
   }
   // go to year Y day D part P (also after goto, year, day)
