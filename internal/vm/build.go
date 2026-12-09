@@ -36,10 +36,11 @@ var files embed.FS
 // Manifest is what an executor's VMs may do: the network the build VM may
 // reach and the phase environments, from its recipe (internal/vmimage).
 type Manifest struct {
-	Name     string
-	Allow    []string          // host:port the build VM may reach
-	BuildEnv map[string]string // build phase environment
-	RunEnv   map[string]string // run phase environment
+	Name      string
+	Allow     []string          // host:port the build VM may reach
+	BuildEnv  map[string]string // build phase environment
+	RunEnv    map[string]string // run phase environment
+	Profilers []string          // what aoc profile may use (vmimage.ProfilerPprof)
 }
 
 // Manifests returns the executors built into this binary, by name.
@@ -56,7 +57,7 @@ func builtinManifest(name string) (Manifest, bool) {
 	if !ok {
 		return Manifest{}, false
 	}
-	return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}, true
+	return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv, Profilers: r.Profilers}, true
 }
 
 // Executors lists the executor names, sorted.
@@ -107,7 +108,7 @@ func (a Assets) Manifest(name string) (Manifest, bool) {
 	}
 	if im.Spec != nil {
 		r := im.Spec
-		return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv}, true
+		return Manifest{Name: name, Allow: r.Allow, BuildEnv: r.BuildEnv, RunEnv: r.RunEnv, Profilers: r.Profilers}, true
 	}
 	m, ok := builtinManifest(name)
 	return m, ok

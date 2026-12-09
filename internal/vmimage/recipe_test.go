@@ -113,3 +113,36 @@ func TestRecipeValidation(t *testing.T) {
 		t.Errorf("duplicate: %v", err)
 	}
 }
+
+// profilers says what `aoc profile` may use for an executor. It is a
+// runner capability, not part of the image: the image's hash ignores it,
+// so declaring one never forces an image rebuild.
+func TestRecipeProfilers(t *testing.T) {
+	rs := Builtin()
+	if !rs["go"].HasProfiler(ProfilerPprof) {
+		t.Fatalf("go profilers %v", rs["go"].Profilers)
+	}
+	if rs["node"].HasProfiler(ProfilerPprof) || len(rs["node"].Profilers) != 0 {
+		t.Fatalf("node profilers %v", rs["node"].Profilers)
+	}
+	parsed, err := ParseRecipes([]byte(withProfilers(`["pprof", "future-one"]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := ParseRecipes([]byte(sampleRecipe))
+	r := parsed.Executors[0]
+	if !r.HasProfiler("pprof") || !r.HasProfiler("future-one") || r.HasProfiler("perf") {
+		t.Fatalf("profilers %v", r.Profilers)
+	}
+	if r.Hash() != plain.Executors[0].Hash() {
+		t.Fatal("profilers changed the image hash")
+	}
+	if _, err := ParseRecipes([]byte(withProfilers(`["Bad Name"]`))); err == nil {
+		t.Fatal("a malformed profiler name was accepted")
+	}
+}
+
+// withProfilers is sampleRecipe with a profilers line in the executor's own table.
+func withProfilers(list string) string {
+	return strings.Replace(sampleRecipe, "  [[executor.download]]", "profilers = "+list+"\n  [[executor.download]]", 1)
+}

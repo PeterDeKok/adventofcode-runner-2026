@@ -17,6 +17,9 @@ path = ["/usr/local/go/bin"]
 # Hosts the build VM may reach through the host's allowlisting proxy (HTTPS
 # CONNECT only). The run VM has no network device at all.
 allow = ["proxy.golang.org:443", "sum.golang.org:443"]
+# What aoc profile may use (runtime/pprof through the timing harness);
+# native runs use the same table. Not part of the image.
+profilers = ["pprof"]
 
   # debian:trixie-slim
   [[executor.download]]

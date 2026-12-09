@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,6 +22,10 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/tomlx"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/update"
 )
+
+// ProfilerPprof is the Go profiler: runtime/pprof through the timing
+// harness, read with go tool pprof (aoc profile).
+const ProfilerPprof = "pprof"
 
 // RecipesSchema is the current executor recipes schema.
 const RecipesSchema = 1
@@ -52,6 +57,11 @@ type Recipe struct {
 	Allow    []string          `toml:"allow" json:"allow,omitempty" doc:"host:port the build VM may reach through the host's proxy"`
 	BuildEnv map[string]string `toml:"build_env" json:"build_env,omitempty" doc:"build phase environment"`
 	RunEnv   map[string]string `toml:"run_env" json:"run_env,omitempty" doc:"run phase environment"`
+	// Profilers are what `aoc profile` may use for this executor (native
+	// runs use the same table). A runner capability, not part of the image:
+	// Hash leaves it out. Unknown names are kept (a newer release may list
+	// one this aoc does not know) and simply not used.
+	Profilers []string `toml:"profilers" json:"profilers,omitempty" doc:"profilers aoc profile may use for this executor: pprof (Go, through the timing harness); absent: none, aoc profile refuses"`
 }
 
 // Download is one pinned part of an image.
@@ -172,6 +182,11 @@ func (r *Recipe) validate() error {
 			return fmt.Errorf("path %q: want absolute directories without ':'", p)
 		}
 	}
+	for _, p := range r.Profilers {
+		if !nameRE.MatchString(p) {
+			return fmt.Errorf("profilers: bad name %q (want lowercase letters, digits, -)", p)
+		}
+	}
 	for k := range r.Env {
 		if k == "" || strings.ContainsAny(k, "=\x00") || k == "PATH" {
 			return fmt.Errorf("env %q: bad name (PATH comes from path)", k)
@@ -190,9 +205,13 @@ func (d Download) OCIRef() (host, repo string, err error) {
 	return host, repo, nil
 }
 
+// HasProfiler reports whether the recipe declares the profiler name.
+func (r Recipe) HasProfiler(name string) bool { return slices.Contains(r.Profilers, name) }
+
 // Hash identifies the recipe: sha256 of its canonical JSON (keys sorted, the
 // file schema included), so any change to what it says gives a new hash.
 func (r Recipe) Hash() string {
+	r.Profilers = nil // what aoc may do with the executor, not what its image is
 	b, err := json.Marshal(struct {
 		Schema int    `json:"schema"`
 		Recipe Recipe `json:"recipe"`
