@@ -224,9 +224,14 @@ type Native struct {
 	MaxStdout int
 }
 
-// DefaultMaxStdout is the stdout cap: far more than any answer needs, small
-// enough that a solution printing in a loop cannot exhaust memory.
-const DefaultMaxStdout = 16 << 20
+// DefaultMaxStdout is the stdout cap: far more than any answer needs, and
+// a bound on how long a solution printing in a loop keeps going (memory is
+// bounded anyway: only StdoutTail is kept).
+const DefaultMaxStdout = 256 << 20
+
+// StdoutTail is how much of stdout's end a Result carries: the answer is
+// its last line (a VM's agent carries as much, agent.ResultStdoutMax).
+const StdoutTail = 1 << 20
 
 // ErrStdoutLimit is the "failed" reason for a phase that printed too much.
 var ErrStdoutLimit = errors.New("stdout limit exceeded")
@@ -357,8 +362,8 @@ func (n Native) run(ctx context.Context, s Spec) Result {
 	cmd.Stdin = nil
 	// stdout keeps its tail (the answer is the last line); going over the cap
 	// stops the phase instead of growing memory until the time limit.
-	stdout := &tailBuffer{max: maxOut, onOverflow: func() { stop(ErrStdoutLimit) }}
-	stderr := &tailBuffer{max: stderrTail}
+	stdout := &tailBuffer{keep: StdoutTail, limit: int64(maxOut), onOverflow: func() { stop(ErrStdoutLimit) }}
+	stderr := &tailBuffer{keep: stderrTail}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	start := time.Now()
 	if s.Output != nil {
@@ -436,34 +441,42 @@ func Answer(stdout []byte) string {
 	return ""
 }
 
-// tailBuffer keeps the last max bytes written. The first write past max
-// calls onOverflow (if set).
+// tailBuffer keeps the last keep bytes written and counts all of them;
+// the first write that takes the count past limit (0: none) calls
+// onOverflow.
 type tailBuffer struct {
 	buf        []byte
-	max        int
+	keep       int
+	limit      int64
+	n          int64
 	overflowed bool
 	onOverflow func()
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max && !t.overflowed {
+	t.n += int64(len(p))
+	if t.limit > 0 && t.n > t.limit && !t.overflowed {
 		t.overflowed = true
 		if t.onOverflow != nil {
 			t.onOverflow()
 		}
 	}
-	// Trim lazily, at twice the cap, so a stream of small writes costs
+	if len(p) >= t.keep {
+		t.buf = append(t.buf[:0], p[len(p)-t.keep:]...)
+		return len(p), nil
+	}
+	t.buf = append(t.buf, p...)
+	// Trim lazily, at twice what is kept, so a stream of small writes costs
 	// amortised O(1) per byte instead of a copy of the whole tail each time.
-	if len(t.buf) > 2*t.max {
-		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.max:]...)
+	if len(t.buf) > 2*t.keep {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.keep:]...)
 	}
 	return len(p), nil
 }
 
 func (t *tailBuffer) Bytes() []byte {
-	if len(t.buf) > t.max {
-		return t.buf[len(t.buf)-t.max:]
+	if len(t.buf) > t.keep {
+		return t.buf[len(t.buf)-t.keep:]
 	}
 	return t.buf
 }

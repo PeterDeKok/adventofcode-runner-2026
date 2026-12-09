@@ -149,7 +149,7 @@ func TestStdoutIsCapped(t *testing.T) {
 }
 
 func TestTailBufferKeepsTheTail(t *testing.T) {
-	b := &tailBuffer{max: 10}
+	b := &tailBuffer{keep: 10, limit: 10}
 	for i := range 1000 {
 		b.Write([]byte{byte('0' + i%10)})
 	}
@@ -158,6 +158,38 @@ func TestTailBufferKeepsTheTail(t *testing.T) {
 	}
 	if !b.overflowed || cap(b.buf) > 64 {
 		t.Fatalf("overflowed %v, cap %d", b.overflowed, cap(b.buf))
+	}
+	// A limit far above what is kept: memory follows keep, the count all.
+	big := &tailBuffer{keep: 1 << 10, limit: 64 << 20}
+	p := make([]byte, 700)
+	for range 100000 {
+		big.Write(p)
+	}
+	if !big.overflowed || len(big.Bytes()) != 1<<10 || cap(big.buf) > 8<<10 {
+		t.Fatalf("overflowed %v, kept %d, cap %d", big.overflowed, len(big.Bytes()), cap(big.buf))
+	}
+	one := &tailBuffer{keep: 4}
+	one.Write([]byte("0123456789"))
+	one.Write([]byte("ab"))
+	if string(one.Bytes()) != "89ab" || one.overflowed {
+		t.Fatalf("large write: %q", one.Bytes())
+	}
+}
+
+// The default stdout limit is 256 MiB: a run printing past the old 16 MiB
+// is not stopped, and its answer (stdout's last line) survives.
+func TestStdoutPastOldLimit(t *testing.T) {
+	if DefaultMaxStdout != 256<<20 {
+		t.Fatalf("DefaultMaxStdout %d", DefaultMaxStdout)
+	}
+	var streamed int
+	r := Native{}.Run(context.Background(), Spec{
+		Executor: "go", Dir: t.TempDir(), Timeout: 30 * time.Second,
+		Command: "head -c 20000000 /dev/zero | tr '\\0' a; echo; echo 42",
+		Output:  func(_ Stream, _ time.Duration, p []byte) { streamed += len(p) },
+	})
+	if r.Err != nil || Answer(r.Stdout) != "42" || len(r.Stdout) > StdoutTail || streamed != 20000004 {
+		t.Fatalf("err %v, answer %q, kept %d, streamed %d", r.Err, Answer(r.Stdout), len(r.Stdout), streamed)
 	}
 }
 

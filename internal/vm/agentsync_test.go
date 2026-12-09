@@ -2,6 +2,7 @@ package vm
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 )
 
@@ -107,6 +109,18 @@ func TestSyncAgentNoDisk(t *testing.T) {
 // report capability (from before it) says that is why; an agent with it,
 // a solve time that came back (the first report-capable agents predate
 // the capability), or no harness say nothing.
+func TestStdoutLimitOldAgent(t *testing.T) {
+	over := agent.Result{ExitCode: -1, StdoutOverflow: true, Err: "stdout limit exceeded: printed more than 16 MiB; the phase was stopped"}
+	r := toResult(over, 0, agent.Hello{Protocol: agent.Version})
+	if !errors.Is(r.Err, executor.ErrStdoutLimit) || !strings.Contains(r.Err.Error(), "an older aoc, stops at 16 MiB per stream") {
+		t.Fatalf("old agent: %v", r.Err)
+	}
+	r = toResult(over, 0, agent.Hello{Protocol: agent.Version, Caps: agent.Caps})
+	if !errors.Is(r.Err, executor.ErrStdoutLimit) || strings.Contains(r.Err.Error(), "older") {
+		t.Fatalf("current agent: %v", r.Err)
+	}
+}
+
 func TestReportNoteAgentCaps(t *testing.T) {
 	old := agent.Hello{Protocol: agent.Version}
 	if note := reportNote(old, "tok", false); !strings.Contains(note, "an older aoc") || !strings.Contains(note, "does not report solve times") {

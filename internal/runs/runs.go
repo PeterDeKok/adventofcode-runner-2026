@@ -197,9 +197,10 @@ type OutputCost struct {
 	// started; Cap the cap then (it can differ per run).
 	CutAtNS *int64 `json:"cut_at_ns,omitempty" doc:"when the recording reached its cap, ns since its phase started (absent: not cut)"`
 	Cap     int64  `json:"cap,omitempty" doc:"the recording cap in bytes, when it cut"`
-	// More: a VM sends only the first 16 MiB of each stream, so the run
+	// More: a VM sends only the first 256 MiB of each stream (16 MiB from an
+	// older guest agent), so the run
 	// printed more than was counted.
-	More bool `json:"more,omitempty" doc:"a VM sent only the first 16 MiB of a stream: the run printed more than counted"`
+	More bool `json:"more,omitempty" doc:"a VM sent only the first 256 MiB (an older guest agent: 16 MiB) of a stream: the run printed more than counted"`
 }
 
 // Total is every byte counted.

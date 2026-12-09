@@ -41,8 +41,14 @@ const (
 )
 
 // StreamMax bounds how much of each stream a streaming exec sends; the
-// rest is only counted (Result.OutputCut).
-const StreamMax = 16 << 20
+// rest is only counted (Result.OutputCut). It is also the default stdout
+// limit (Exec.StdoutMax 0). Agents without CapStream256 stop at 16 MiB
+// (StreamMaxOld) for both.
+const StreamMax = 256 << 20
+
+// StreamMaxOld is what agents from before CapStream256 send per stream
+// and allow on stdout.
+const StreamMaxOld = 16 << 20
 
 // ResultStdoutMax is how much of stdout's end a Result carries: the result
 // must fit one frame (base64 in JSON), and only the last line matters.
@@ -88,10 +94,23 @@ const (
 	// CapReport: the agent honours Exec.Report (the timing harness's
 	// report channel) and returns Result.Report.
 	CapReport = "report"
+	// CapStream256: the agent sends up to StreamMax (256 MiB) of each
+	// stream and allows as much stdout by default, keeping only stdout's
+	// end in memory; agents without it stop at StreamMaxOld.
+	CapStream256 = "stream256"
 )
 
 // Caps are this agent's capabilities.
-var Caps = []string{CapReport}
+var Caps = []string{CapReport, CapStream256}
+
+// StreamLimit is how much of each stream the agent sends, and its default
+// stdout limit.
+func (h Hello) StreamLimit() int {
+	if h.Has(CapStream256) {
+		return StreamMax
+	}
+	return StreamMaxOld
+}
 
 // Has reports whether the agent said it has capability c.
 func (h Hello) Has(c string) bool {

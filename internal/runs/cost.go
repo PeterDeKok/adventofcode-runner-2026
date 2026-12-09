@@ -51,7 +51,7 @@ func (r Record) OutputNote() string {
 	}
 	total := HumanBytes(p.Total()) + " printed"
 	if p.More {
-		total = "more than " + total + " (a VM sends 16 MiB per stream)"
+		total = "more than " + total + " (a VM sends at most 256 MiB per stream; 16 MiB with an older guest agent)"
 	}
 	if p.CutAtNS == nil {
 		return total

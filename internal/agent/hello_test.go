@@ -24,4 +24,7 @@ func TestHelloCapsCompat(t *testing.T) {
 	if !cur.Hello.Has(CapReport) || cur.Hello.Has("nope") || cur.Hello.BuildName() != "aoc v9.9.9" {
 		t.Fatalf("hello: %+v", cur.Hello)
 	}
+	if old.Hello.StreamLimit() != 16<<20 || cur.Hello.StreamLimit() != 256<<20 {
+		t.Fatalf("stream limits: old %d, current %d", old.Hello.StreamLimit(), cur.Hello.StreamLimit())
+	}
 }

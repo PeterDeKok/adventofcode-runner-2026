@@ -451,7 +451,7 @@ func (d *Dev) run(ctx context.Context, s executor.Spec) (executor.Result, error)
 	if err != nil {
 		return r, err
 	}
-	r = toResult(res, wall)
+	r = toResult(res, wall, v.sess.Hello)
 	r.Solve, r.HasSolve = report.Parse(res.Report, s.Report)
 	r.SolveNote = reportNote(v.sess.Hello, s.Report, r.HasSolve)
 	if x.OutDir != "" {

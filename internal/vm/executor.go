@@ -176,7 +176,7 @@ func (e *Executor) build(ctx context.Context, s executor.Spec) (executor.Result,
 	if err != nil {
 		return r, err
 	}
-	r = toResult(res, wall)
+	r = toResult(res, wall, sess.Hello)
 	if r.Err != nil {
 		if refused := refusals(px.Log()); refused != "" {
 			r.Stderr = append(r.Stderr, []byte("\naoc: the build VM's proxy refused: "+refused)...)
@@ -329,7 +329,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 	if err != nil {
 		return r, err
 	}
-	r = toResult(res, wall)
+	r = toResult(res, wall, v.sess.Hello)
 	r.Solve, r.HasSolve = report.Parse(res.Report, o.Report)
 	r.SolveNote = reportNote(v.sess.Hello, o.Report, r.HasSolve)
 	if x.OutDir != "" {
@@ -347,7 +347,7 @@ func (v *RunVM) Run(ctx context.Context, o RunOptions) (executor.Result, error) 
 // Close shuts the VM down.
 func (v *RunVM) Close() error { return v.sess.Close() }
 
-func toResult(a agent.Result, wall time.Duration) executor.Result {
+func toResult(a agent.Result, wall time.Duration, h agent.Hello) executor.Result {
 	r := executor.Result{Stdout: a.Stdout, Stderr: a.Stderr, ExitCode: a.ExitCode, TimedOut: a.TimedOut, Wall: wall, Instructions: a.Instructions, MetricsNote: a.MetricsErr,
 		OutputCut: a.OutputCut}
 	if a.WallNS != nil {
@@ -365,7 +365,7 @@ func toResult(a agent.Result, wall time.Duration) executor.Result {
 	if a.Err != "" {
 		if a.StdoutOverflow {
 			// The agent's text already starts with the same words.
-			r.Err = fmt.Errorf("%w%s", executor.ErrStdoutLimit, strings.TrimPrefix(a.Err, executor.ErrStdoutLimit.Error()))
+			r.Err = fmt.Errorf("%w%s%s", executor.ErrStdoutLimit, strings.TrimPrefix(a.Err, executor.ErrStdoutLimit.Error()), oldAgentLimit(h))
 		} else {
 			r.Err = errors.New(a.Err)
 		}
@@ -386,6 +386,16 @@ func reportNote(h agent.Hello, token string, got bool) string {
 		return ""
 	}
 	return "timing harness: the VM's guest agent (from " + h.BuildName() + ") does not report solve times; timed as a process. aoc refreshes the agent from the aoc-agent next to it (make install) before the next VM boots"
+}
+
+// oldAgentLimit is what a stdout overflow adds when the guest agent is from
+// before CapStream256: its limits are the old 16 MiB, not 256, and the
+// fix is a newer agent, not a quieter solution.
+func oldAgentLimit(h agent.Hello) string {
+	if h.Has(agent.CapStream256) {
+		return ""
+	}
+	return " (the VM's guest agent, from " + h.BuildName() + ", stops at 16 MiB per stream; aoc refreshes the agent from the aoc-agent next to it (make install) before the next VM boots)"
 }
 
 // putAux adds a build's aux files (executor.Spec.Aux) to the VM's /work.

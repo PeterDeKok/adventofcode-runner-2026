@@ -5,6 +5,7 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -212,6 +213,50 @@ func TestStreamingExec(t *testing.T) {
 	// Without Stream: no output frames (Recv would fail on one).
 	if r := execute(t, c, Exec{Command: "echo quiet >&2", Dir: t.TempDir()}); string(r.Stderr) != "quiet\n" {
 		t.Fatalf("plain: %+v", r)
+	}
+}
+
+// Past the old 16 MiB, a streaming exec still sends everything and stdout
+// is not over its (default) limit; the result carries only stdout's end.
+func TestStreamingPastOldLimit(t *testing.T) {
+	c, _ := serveRig(t)
+	const n = 20 << 20
+	cmd := fmt.Sprintf("head -c %d /dev/zero | tr '\\0' a; echo; echo 42; head -c %d /dev/zero | tr '\\0' b >&2", n, n)
+	if err := c.Send(Msg{Kind: "exec", Exec: &Exec{Command: cmd, Dir: t.TempDir(), Stream: true}}); err != nil {
+		t.Fatal(err)
+	}
+	var sent [3]int
+	m, err := c.RecvResult(func(s byte, _ time.Duration, p []byte) { sent[s] += len(p) })
+	if err != nil || m.Kind != "result" {
+		t.Fatalf("exec: %+v %v", m, err)
+	}
+	r := m.Result
+	if r.Err != "" || r.StdoutOverflow || r.OutputCut || sent[1] != n+4 || sent[2] != n {
+		t.Fatalf("err %q overflow %v cut %v sent %v", r.Err, r.StdoutOverflow, r.OutputCut, sent)
+	}
+	if len(r.Stdout) > ResultStdoutMax || !strings.HasSuffix(string(r.Stdout), "a\n42\n") {
+		t.Fatalf("stdout: %d bytes, ends %q", len(r.Stdout), r.Stdout[max(0, len(r.Stdout)-8):])
+	}
+}
+
+// The stdout buffer keeps only its end however much is written and
+// however high the limit, and the limit counts everything.
+func TestTailBufferBounded(t *testing.T) {
+	over := 0
+	b := &tailBuffer{keep: 1 << 10, limit: 64 << 20, onOverflow: func() { over++ }}
+	p := make([]byte, 700)
+	for i := range 100000 { // 70 MB
+		p[0] = byte(i)
+		b.Write(p)
+	}
+	if over != 1 || !b.overflowed || len(b.Bytes()) != 1<<10 || cap(b.buf) > 8<<10 {
+		t.Fatalf("over %d, kept %d, cap %d", over, len(b.Bytes()), cap(b.buf))
+	}
+	big := &tailBuffer{keep: 4}
+	big.Write([]byte("0123456789"))
+	big.Write([]byte("ab"))
+	if string(big.Bytes()) != "89ab" || big.overflowed {
+		t.Fatalf("big write: %q", big.Bytes())
 	}
 }
 
