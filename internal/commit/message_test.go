@@ -74,7 +74,7 @@ func TestSolutionTrailers(t *testing.T) {
 
 func TestTrailersPerType(t *testing.T) {
 	p := full()
-	p.Before = dur(4225318 * time.Nanosecond)
+	p.Before, p.BeforeMethod = dur(4225318*time.Nanosecond), MethodBenchmark
 	if got := strings.Join(keys(Trailers(TypeFix, p, "aoc x")), " "); got != "Runtime Runtime-Method Runtime-Samples Runtime-Gate Peak-Memory" {
 		t.Fatalf("fix: %s", got)
 	}
@@ -84,6 +84,17 @@ func TestTrailersPerType(t *testing.T) {
 	}
 	if value(perf, KeyRuntimeBefore) != "4.225318ms" || value(perf, KeySpeedup) != "3.2" {
 		t.Fatalf("perf values: %v", perf)
+	}
+	// A dev run on either side: Runtime-Before, but no Speedup.
+	dev := p
+	dev.BeforeMethod = MethodFastest
+	if got := strings.Join(keys(Trailers(TypePerf, dev, "aoc x")), " "); got != "Runtime Runtime-Method Runtime-Samples Runtime-Gate Peak-Memory Runtime-Before" {
+		t.Fatalf("perf after a dev run: %s", got)
+	}
+	dev = p
+	dev.Runtime = &Runtime{NS: 1320412, Method: MethodFastest, Executor: "vm-dev"}
+	if got := strings.Join(keys(Trailers(TypePerf, dev, "aoc x")), " "); got != "Runtime Runtime-Method Runtime-Executor Runtime-Before" {
+		t.Fatalf("perf of a dev run: %s", got)
 	}
 	for _, typ := range []string{TypeLib, TypeRefactor, TypeDraw} {
 		if ts := Trailers(typ, p, "aoc x"); len(ts) != 0 {

@@ -179,7 +179,7 @@ func (a *App) dayFacts(rs *repoState, year, day int, solution string) commit.Day
 			timing = pf.Runtime.Timing
 		}
 		if before, l, ok := commit.LastRuntime(hist, day, p, solution, timing); ok {
-			pf.Before, pf.BeforeCommit = &before, l.Hash
+			pf.Before, pf.BeforeCommit, pf.BeforeMethod = &before, l.Hash, commit.RuntimeMethod(l, day, p)
 		}
 		if l, ok := commit.Committed(hist, day, p); ok {
 			pf.Committed = l.Hash

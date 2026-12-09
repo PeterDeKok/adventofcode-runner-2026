@@ -48,7 +48,7 @@ type TypeInfo struct {
 var Types = []TypeInfo{
 	{TypeSolution, "a newly solved part: the subject is the puzzle's title, with every trailer"},
 	{TypeFix, "a bug fix in a solution: you write the summary; the runtime trailers"},
-	{TypePerf, "a runtime improvement: Runtime, Runtime-Before (the part's last commit) and Speedup"},
+	{TypePerf, "a runtime improvement: Runtime, Runtime-Before (the part's last commit) and Speedup (benchmark medians on both sides)"},
 	{TypeDraw, "a visualisation added or changed: you write the summary"},
 	{TypeRefactor, "solutions adapted after a shared-code change: every changed day, one commit"},
 	{TypeLib, "shared code alone: always its own commit, before the commit that needs it"},
@@ -219,9 +219,11 @@ type Part struct {
 	Solution string `json:"solution,omitempty"` // "" for main
 	Runtime  *Runtime
 	// Before is the Runtime trailer of the part's latest commit that has
-	// one (same solution), read from git; BeforeCommit is that commit.
+	// one (same solution), read from git; BeforeCommit is that commit and
+	// BeforeMethod its Runtime-Method ("" when it has none).
 	Before       *time.Duration
 	BeforeCommit string
+	BeforeMethod string
 	Official     *time.Duration // unlock to star
 	Yours        *time.Duration // your start to star
 	Wrong        int            // wrong answers submitted
@@ -236,6 +238,15 @@ type Part struct {
 	// Differs is the current code's disagreement on your input for the
 	// part ("" when none was seen): the nondeterministic warning.
 	Differs string
+}
+
+// Comparable reports whether the part's Runtime and its Runtime-Before can
+// be compared: both benchmark medians (LastRuntime already keeps the
+// timing the same). Only then is there a Speedup and a perf suggestion: a
+// dev run is one call in a warm VM, often with turbo on, and a benchmark
+// is a median under the benchmark gate; their ratio says nothing.
+func (p Part) Comparable() bool {
+	return p.Runtime != nil && p.Before != nil && p.Runtime.Method == MethodBenchmark && strings.HasPrefix(p.BeforeMethod, MethodBenchmark)
 }
 
 // Duration is d in Go's duration syntax, exactly (1.320412ms).
@@ -315,7 +326,8 @@ func commonTrailers(language string, p Part, runner string) []Trailer {
 // fixed order, each only when its data exists: solution the full set,
 // measure the part's own (with Solution, which says whose numbers they
 // are), fix the runtime set, perf the runtime set with Runtime-Before and
-// Speedup, the others none. runner is `aoc <version>`.
+// (benchmark medians on both sides only: Part.Comparable) Speedup, the
+// others none. runner is `aoc <version>`.
 func Trailers(t string, p Part, runner string) []Trailer {
 	var ts []Trailer
 	switch t {
@@ -333,7 +345,7 @@ func Trailers(t string, p Part, runner string) []Trailer {
 		if ts = runtimeTrailers(p); ts != nil {
 			if p.Before != nil {
 				ts = append(ts, Trailer{KeyRuntimeBefore, Duration(*p.Before)})
-				if s := Speedup(*p.Before, time.Duration(p.Runtime.NS)); s != "" {
+				if s := Speedup(*p.Before, time.Duration(p.Runtime.NS)); s != "" && p.Comparable() {
 					ts = append(ts, Trailer{KeySpeedup, s})
 				}
 			}

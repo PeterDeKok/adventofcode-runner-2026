@@ -259,6 +259,26 @@ func TestHistoryFromGit(t *testing.T) {
 	}
 }
 
+// RuntimeMethod reads the Runtime-Method that goes with the Runtime
+// LastRuntime took: plain on a part's commit, prefixed on a day commit.
+func TestRuntimeMethod(t *testing.T) {
+	for _, tc := range []struct {
+		l    Logged
+		part int
+		want string
+	}{
+		{Logged{Subject: "perf(d03:p1): x", Trailers: []Trailer{{KeyRuntime, "1ms"}, {KeyRuntimeMethod, MethodBenchmark}}}, 1, MethodBenchmark},
+		{Logged{Subject: "solution(d03): x", Trailers: []Trailer{{"P1-Runtime-Method", MethodBenchmark}, {"P2-Runtime-Method", MethodFastestSolve}}}, 2, MethodFastestSolve},
+		{Logged{Subject: "solution(d03): x", Trailers: []Trailer{{"P1-Runtime-Method", MethodBenchmark}}}, 2, ""},
+		{Logged{Subject: "perf(d03:p1): x"}, 1, ""},
+		{Logged{Subject: "perf(d04:p1): x", Trailers: []Trailer{{KeyRuntimeMethod, MethodBenchmark}}}, 1, ""},
+	} {
+		if got := RuntimeMethod(tc.l, 3, tc.part); got != tc.want {
+			t.Errorf("%s part %d: %q, want %q", tc.l.Subject, tc.part, got, tc.want)
+		}
+	}
+}
+
 // LastRuntime reads a part's newest Runtime from every form git history
 // holds it in: plain Runtime on a commit scoped to the part (solution,
 // perf, an empty measure commit), P1-/P2-Runtime on a day commit; other

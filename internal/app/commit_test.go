@@ -172,7 +172,9 @@ func TestCommitRuntimeAndTrailers(t *testing.T) {
 		t.Fatalf("benchmarked: %+v", p.Warnings)
 	}
 
-	// Made, then edited and faster: perf, Runtime-Before from git.
+	// Made, then edited and faster in a dev run: a benchmark before and a
+	// dev run now do not compare, so no perf suggestion, no Speedup, and
+	// the plan says to bench first.
 	d, _ := c.a.PlanCommit(context.Background(), 2026, commit.Request{Day: 3})
 	if _, err := c.a.MakeCommits(context.Background(), d); err != nil {
 		t.Fatal(err)
@@ -180,6 +182,18 @@ func TestCommitRuntimeAndTrailers(t *testing.T) {
 	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // faster\n"), 0o644)
 	c.hash = repofiles.DayHash(c.repo, 3)
 	c.run(400_000, "speed", c.hash, testAnswer)
+	p = c.plan(t, commit.Request{Day: 3, Part: 1, Note: "a map instead of a slice"})
+	if p.Suggested == commit.TypePerf || !strings.Contains(p.SpeedupHint, "bench first to get a Speedup (aoc bench 3 -p 1)") {
+		t.Fatalf("dev run vs benchmark: %s %q", p.Suggested, p.SpeedupHint)
+	}
+	p = c.plan(t, commit.Request{Day: 3, Part: 1, Type: commit.TypePerf, Note: "a map instead of a slice"})
+	if trailer(p.Commits[0], "Runtime-Before") != "1.320412ms" || trailer(p.Commits[0], "Speedup") != "" || trailer(p.Commits[0], "Runtime") != "400µs" {
+		t.Fatalf("perf of a dev run: %+v", p.Commits[0].Trailers)
+	}
+
+	// Benchmarked: perf, Runtime-Before from git, and the Speedup.
+	b.Code, b.WallNS = c.hash, []int64{390_000, 400_000, 410_000}
+	store.AppendJSON(filepath.Join(c.a.DataDir(), "bench", "mine", "2026", "d03.jsonl"), b)
 	p = c.plan(t, commit.Request{Day: 3, Part: 1, Note: "a map instead of a slice"})
 	if p.Type != commit.TypePerf || p.Commits[0].Subject() != "perf(d03:p1): a map instead of a slice" {
 		t.Fatalf("perf: %s %s", p.Type, p.Commits[0].Subject())

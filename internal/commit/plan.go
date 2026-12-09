@@ -116,6 +116,10 @@ type Plan struct {
 	NoBenchmark bool   `json:"no_benchmark,omitempty"`
 	BenchParts  []int  `json:"bench_parts,omitempty"`
 	Bench       string `json:"bench,omitempty"`
+	// SpeedupHint says why a part whose Runtime is faster than its
+	// Runtime-Before gets no Speedup and no perf suggestion: one side is
+	// a dev run, not a benchmark median (Part.Comparable); "" otherwise.
+	SpeedupHint string `json:"speedup_hint,omitempty"`
 	// Fingerprint names the commits and their files: the dashboard sends
 	// back the one it showed, and a plan that changed since is not made.
 	Fingerprint string `json:"fingerprint"`
@@ -153,7 +157,8 @@ func (p Plan) Unacknowledged(acked []string) []Warning {
 // Suggest is the type that fits what changed (minus the excluded paths),
 // by the first rule that holds; the user can pick another. A part that
 // has no solution commit is a solution; one that has is never suggested
-// one. Faster than the part's last committed Runtime is perf; shared code
+// one. Faster than the part's last committed Runtime is perf, when both
+// are benchmark medians (Part.Comparable); shared code
 // changed with other days is refactor; shared code alone is lib;
 // repo-level files alone are repo. Nothing else suggests anything: "" and
 // why not (measure is never suggested).
@@ -163,7 +168,7 @@ func Suggest(f Facts, day, part int, exclude []string) (string, string) {
 	switch {
 	case p.Committed == "":
 		return TypeSolution, fmt.Sprintf("part %d has no solution commit yet", part)
-	case p.Runtime != nil && p.Before != nil && time.Duration(p.Runtime.NS) < *p.Before:
+	case faster(p) && p.Comparable():
 		return TypePerf, fmt.Sprintf("faster than the last committed Runtime (%s → %s)", Duration(*p.Before), Duration(time.Duration(p.Runtime.NS)))
 	case len(shared) > 0 && len(others) > 0:
 		return TypeRefactor, "shared code changed, and other days with it"
@@ -172,7 +177,27 @@ func Suggest(f Facts, day, part int, exclude []string) (string, string) {
 	case len(mine) == 0 && len(others) == 0 && len(repoLevel(f, exclude)) > 0:
 		return TypeRepo, "only repo-level files changed"
 	}
+	if faster(p) {
+		return "", fmt.Sprintf("part %d is committed (%s); its Runtime is below the last committed one, but only benchmark medians on both sides make a perf (bench first)", part, p.Committed)
+	}
 	return "", fmt.Sprintf("part %d is committed (%s) and nothing tells what this change is", part, p.Committed)
+}
+
+// faster: the part's Runtime is below its last committed Runtime, however
+// either was measured.
+func faster(p Part) bool {
+	return p.Runtime != nil && p.Before != nil && time.Duration(p.Runtime.NS) < *p.Before
+}
+
+// speedupHint is why a faster part gets no Speedup (Plan.SpeedupHint).
+func speedupHint(p Part, day int, solution string) string {
+	switch {
+	case !faster(p) || p.Comparable():
+		return ""
+	case p.Runtime.Method != MethodBenchmark:
+		return fmt.Sprintf("no Speedup and no perf suggestion: the Runtime is a dev run, not a benchmark median; bench first to get a Speedup (%s)", BenchCommand(day, p.Part, solution))
+	}
+	return fmt.Sprintf("no Speedup and no perf suggestion: the last committed Runtime (%s) is a dev run, not a benchmark median", p.BeforeCommit)
 }
 
 // changed splits the changes (minus excluded paths) into shared, the day's
@@ -264,6 +289,9 @@ func Build(f Facts, r Request) Plan {
 		p.Solution = ""
 	}
 	p.Suggested, p.Why = Suggest(f, r.Day, r.Part, r.Exclude)
+	if pf, ok := f.Parts[r.Part]; ok {
+		p.SpeedupHint = speedupHint(pf, r.Day, p.Solution)
+	}
 	p.Type = r.Type
 	if p.Type == "" {
 		p.Type = p.Suggested

@@ -78,6 +78,23 @@ func Committed(hist []Logged, day, part int) (Logged, bool) {
 	return Logged{}, false
 }
 
+// RuntimeMethod is the Runtime-Method a commit holds for a part of day:
+// plain on a commit scoped to the part, P1-/P2- on one scoped to the day
+// ("" when it has none, or another scope).
+func RuntimeMethod(l Logged, day, part int) string {
+	key := ""
+	switch _, s := typeScope(l.Subject); s {
+	case PartScope(day, part):
+		key = KeyRuntimeMethod
+	case DayScope(day):
+		key = PartKey(part, KeyRuntimeMethod)
+	default:
+		return ""
+	}
+	m, _ := l.Trailer(key)
+	return m
+}
+
 // LastRuntime is the newest Runtime git history holds for a part of a
 // solution ("" or main: no Solution trailer): perf's Runtime-Before, and
 // what "faster" is measured against. It is read, newest commit first, from

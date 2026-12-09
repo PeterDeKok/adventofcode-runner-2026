@@ -163,6 +163,7 @@ export interface CommitPlan {
   commits: PlannedCommit[]; others: { path: string; why: string }[];
   warnings: (Warning & { part?: number })[]; refusals: string[]; needs: string[];
   no_benchmark?: boolean; bench_parts?: number[]; bench?: string; fingerprint: string;
+  speedup_hint?: string; // faster than the last committed Runtime, but a dev run on one side: why no Speedup and no perf suggestion
   all?: boolean; days?: number[];
   repo: string; types: { name: string; use: string }[];
 }

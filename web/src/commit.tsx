@@ -157,6 +157,7 @@ function PlanDetails(props: { plan: CommitPlan; onToggle: (path: string) => void
         <div className="hint">not included: {plan.others.map((o) => `${o.path} (${o.why})`).join(" · ")}</div>
       )}
       {plan.no_benchmark && <div className="warn" role="status">{props.noBenchmark}</div>}
+      {plan.speedup_hint && <div className="hint" role="status">{plan.speedup_hint}</div>}
       {plan.warnings.length > 0 && (
         <ul className="submit-warnings" role="status" aria-label="warnings">
           {plan.warnings.map((w, i) => <li key={i} className="warn">⚠ {w.text}</li>)}

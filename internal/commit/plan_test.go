@@ -38,6 +38,59 @@ func codes(ws []Warning) string {
 	return strings.Join(s, ",")
 }
 
+// perf (the suggestion and the Speedup trailer) only compares benchmark
+// medians: a dev run on either side gives neither, Runtime-Before stays
+// (it is what git holds), and the plan says to bench first.
+func TestPerfOnlyBenchmarkVsBenchmark(t *testing.T) {
+	bench := func(ns int64) *Runtime {
+		return &Runtime{NS: ns, Method: MethodBenchmark, Samples: 10, Gate: GateCanonical}
+	}
+	dev := func(ns int64) *Runtime { return &Runtime{NS: ns, Method: MethodFastest, Executor: "vm-dev", Run: 4} }
+	solve := func(rt *Runtime) *Runtime { rt.Timing = TimingHarness; return rt }
+	for _, tc := range []struct {
+		name         string
+		runtime      *Runtime
+		beforeMethod string
+		perf         bool
+		hint         string // part of the plan's SpeedupHint ("" none)
+	}{
+		{"benchmark vs benchmark", bench(1000), MethodBenchmark, true, ""},
+		{"solve-time benchmarks", solve(bench(1000)), MethodBenchmarkSolve, true, ""},
+		{"a dev run now", dev(1000), MethodBenchmark, false, "bench first to get a Speedup"},
+		{"a dev run before", bench(1000), MethodFastest, false, "the last committed Runtime (abc1234) is a dev run"},
+		{"dev runs on both sides", dev(1000), MethodFastestSolve, false, "bench first to get a Speedup"},
+		{"an old commit without a Runtime-Method", bench(1000), "", false, "the last committed Runtime (abc1234) is a dev run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := facts("d03/main.go")
+			f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234", Runtime: tc.runtime, Before: dur(3200), BeforeCommit: "abc1234", BeforeMethod: tc.beforeMethod}
+			typ, why := Suggest(f, 3, 1, nil)
+			if (typ == TypePerf) != tc.perf {
+				t.Fatalf("suggested %q (%s)", typ, why)
+			}
+			if !tc.perf && !strings.Contains(why, "only benchmark medians on both sides make a perf") {
+				t.Fatalf("why: %s", why)
+			}
+			p := Build(f, Request{Day: 3, Part: 1, Type: TypePerf, Note: "a map"})
+			if len(p.Commits) != 1 {
+				t.Fatalf("plan: %+v", p)
+			}
+			ts := p.Commits[0].Trailers
+			if value(ts, KeyRuntimeBefore) != "3.2µs" || (value(ts, KeySpeedup) == "3.2") != tc.perf || (value(ts, KeySpeedup) == "") == tc.perf {
+				t.Fatalf("trailers: %+v", ts)
+			}
+			if (p.SpeedupHint == "") != (tc.hint == "") || !strings.Contains(p.SpeedupHint, tc.hint) {
+				t.Fatalf("hint %q, want %q", p.SpeedupHint, tc.hint)
+			}
+			// Not faster: nothing to hint about, whatever the methods.
+			f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234", Runtime: tc.runtime, Before: dur(500), BeforeCommit: "abc1234", BeforeMethod: tc.beforeMethod}
+			if p := Build(f, Request{Day: 3, Part: 1, Type: TypeFix, Note: "x"}); p.SpeedupHint != "" {
+				t.Fatalf("slower, hint %q", p.SpeedupHint)
+			}
+		})
+	}
+}
+
 func TestSuggestion(t *testing.T) {
 	committed := func(f Facts) Facts {
 		for n, p := range f.Parts {
@@ -52,7 +105,7 @@ func TestSuggestion(t *testing.T) {
 	}
 	f = committed(facts("d03/main.go"))
 	p := f.Parts[1]
-	p.Runtime, p.Before = &Runtime{NS: 1000, Method: MethodBenchmark}, dur(3200)
+	p.Runtime, p.Before, p.BeforeMethod = &Runtime{NS: 1000, Method: MethodBenchmark}, dur(3200), MethodBenchmark
 	f.Parts[1] = p
 	if typ, why := Suggest(f, 3, 1, nil); typ != TypePerf || why != "faster than the last committed Runtime (3.2µs → 1µs)" {
 		t.Fatalf("faster: %s %s", typ, why)
