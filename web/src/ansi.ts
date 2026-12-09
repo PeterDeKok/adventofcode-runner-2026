@@ -100,6 +100,15 @@ export function parseAnsi(text: string, start: Style = {}): { segments: Segment[
   return { segments: out.map((s) => ({ ...s, text: s.text.replace(/\r\n/g, "\n") })), style };
 }
 
+/** The style after text that starts in start: parseAnsi's style without the segments (cheap per line). */
+export function endStyle(text: string, start: Style = {}): Style {
+  let style = start;
+  for (const m of text.matchAll(escRe)) {
+    if (m[2] === "m") style = applySGR(style, (m[1] ?? "").split(";").filter((x) => x !== "").map(Number));
+  }
+  return style;
+}
+
 /** A structured log line: a JSON object with the usual keys. */
 export interface LogLine { level: string; msg: string; time?: string; fields: [string, string][]; raw: string }
 
