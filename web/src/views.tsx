@@ -616,7 +616,7 @@ export const allKeys: [string, string][] = [
   ["j / k", "select run (the runs tab; from another tab, goes there); with details open, the details follow, on the same tab"],
   ["K", "the newest run (k steps up one)"], ["enter", "run details under the row (the runs tab)"],
   ["C", "commit this part in your repo (aoc commit): the plan, its type, files and trailers; asks first, never pushes"],
-  ["x / ctrl-c", "cancel the running command"],
+  ["x / ctrl-c", "cancel the running command (in the command bar's input: ctrl-c only)"],
   ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the solve strip, or the strip at the top)"],
   ["X", "skip the announced code creation (\"creating d02/ in 30 s\"; that day only, n still starts it)"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
@@ -624,8 +624,11 @@ export const allKeys: [string, string][] = [
   [": tab", "complete from the suggestions for what is typed"], [": ↑ / ↓", "move through the suggestions (none is picked until you move); on an empty line ↑ is history"],
   [": enter", "run the picked suggestion when it is a whole command, else what is typed; blocked while a command runs"],
   [": ctrl-p / ctrl-n", "older / newer history at any time; ↓ past the newest comes back to the half-typed line"],
-  [": esc", "hide the suggestions, then close the bar; while a command runs, hide the bar (the run goes on and its toast shows)"],
-  [": g / G, /, n / N", "on an empty line, or with the output focused: output start / end, search, next / previous match (esc in the search: back to the input)"],
+  [": esc", "hide the suggestions, then close the bar; while a command runs, hide the bar (the run goes on and its toast shows); ctrl-c cancels it"],
+  [": pgup / pgdn, ctrl-f", "scroll the output, search it (enter / shift-enter: next / previous match; esc: back to the input)"],
+  [": home / end", "on an empty line: the output's start / end (on a typed line: the caret)"],
+  [": typing", "in the bar every letter, plain or with shift, is text: hotkeys there need ctrl/alt or are keys like enter, esc, tab, arrows"],
+  [": g / G, /, n / N", "with the output itself focused (click it): start / end, search, next / previous match; esc or : back to the input"],
 ];
 
 /** The "about" part of the help overlay: version and self-update. */

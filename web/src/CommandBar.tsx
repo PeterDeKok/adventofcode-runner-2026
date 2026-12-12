@@ -38,7 +38,7 @@ export function CommandBar(props: {
   day?: number; // the day in view: suggested where a command takes a DAY
   dash?: DashCtx; // for the dashboard-only commands (goto, view, ...)
   running?: boolean; // a command started from the bar runs (it may have been closed and opened again meanwhile)
-  onCancel?: () => void; // x while it runs
+  confirming?: boolean; // the page's confirm dialog asks: enter / esc are its answer, not the bar's
 }) {
   const [st, setSt] = useState(() => initBar(props.initial, loadHistory()));
   const input = useRef<HTMLInputElement>(null);
@@ -111,19 +111,26 @@ export function CommandBar(props: {
     switch (a.kind) {
       case "run": void run(a.line); return;
       case "close": props.onClose(); return;
-      case "cancel": props.onCancel?.(); return;
       case "viewer": {
         const v = viewer.current;
         if (!v) return;
-        if (a.op === "start") v.start(); else if (a.op === "end") v.end(); else if (a.op === "search") v.search();
-        else if (a.op === "next") v.next(); else v.prev();
+        switch (a.op) {
+          case "start": v.start(); return;
+          case "end": v.end(); return;
+          case "search": v.search(); return;
+          case "next": v.next(); return;
+          case "prev": v.prev(); return;
+          case "pageUp": v.page(-1); return;
+          case "pageDown": v.page(1); return;
+        }
       }
     }
   }
 
   function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (props.confirming && (e.key === "Enter" || e.key === "Escape")) return; // the page answers the dialog
     const r = barKey({ ...st, busy }, { key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey },
-      { viewer: viewer.current !== null, viewerQuery: viewer.current?.hasQuery() ?? false });
+      { viewer: viewer.current !== null });
     if (!r.handled) return;
     e.preventDefault();
     e.stopPropagation(); // the page's keys never see the bar's (its esc would blur the input)
@@ -155,7 +162,7 @@ export function CommandBar(props: {
             <OutViewer source={last.log} live height={Math.round(window.innerHeight * 0.36)} mask={props.mask} ctl={viewer} onEscape={focusInput}
               note={last.log.dropped ? `${last.log.dropped.toLocaleString()} earlier lines dropped here (the run's recording keeps its output)` : undefined} />
           )}
-          {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels · <kbd>esc</kbd> hides the bar, the run goes on</span>}
+          {busy && <span className="muted">running… <kbd>ctrl-c</kbd> cancels · <kbd>esc</kbd> hides the bar, the run goes on</span>}
         </div>
       )}
       {shown && (
@@ -178,7 +185,7 @@ export function CommandBar(props: {
           autoComplete="off" spellCheck={false} aria-autocomplete="list" aria-busy={busy} />
         <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>↑</kbd><kbd>↓</kbd> pick · <kbd>enter</kbd> run · <kbd>esc</kbd> {shown ? "hide list" : "close"}</span>
       </div>
-      <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI (a unique prefix runs its command) · history <kbd>↑</kbd> on an empty line, <kbd>ctrl-p</kbd> <kbd>ctrl-n</kbd> · output <kbd>g</kbd> <kbd>G</kbd> <kbd>/</kbd> <kbd>n</kbd> <kbd>N</kbd> on an empty line</div>
+      <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI (a unique prefix runs its command) · history <kbd>↑</kbd> on an empty line, <kbd>ctrl-p</kbd> <kbd>ctrl-n</kbd> · output <kbd>pgup</kbd> <kbd>pgdn</kbd> scroll, <kbd>home</kbd> <kbd>end</kbd> on an empty line, <kbd>ctrl-f</kbd> search</div>
     </section>
   );
 }

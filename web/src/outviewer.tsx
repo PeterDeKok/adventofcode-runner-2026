@@ -26,6 +26,8 @@ function Line(props: { line: ViewLine; text: string }) {
 /** The viewer's keys, for the command bar (barkeys.ts ViewerOp). */
 export interface OutViewerCtl {
   start(): void; end(): void; search(): void; next(): void; prev(): void;
+  /** Scrolls a screen up (-1) or down (1). */
+  page(dir: -1 | 1): void;
   hasQuery(): boolean;
 }
 
@@ -133,6 +135,7 @@ export function OutViewer(props: {
     props.ctl.current = {
       start: toStart, end: toEnd, search: () => qBox.current?.focus({ preventScroll: true }),
       next: () => void find(false), prev: () => void find(true), hasQuery: () => q.trim() !== "",
+      page: (dir) => { const el = box.current; if (el) el.scrollTop += dir * Math.max(LINE_H, el.clientHeight - LINE_H); }, // onScroll follows
     };
   });
   useEffect(() => {

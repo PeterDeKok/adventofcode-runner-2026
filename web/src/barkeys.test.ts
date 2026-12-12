@@ -151,10 +151,15 @@ describe("while a command runs", () => {
     expect(r.action).toBeUndefined();
     expect(barType(busy, "run 2").line).toBe("run 2");
   });
-  it("x cancels (ctrl-c is the page's, as before); without a run x types", () => {
-    expect(keys(busy, "x").action).toEqual({ kind: "cancel" });
+  it("a typed x is text: typing \"fix\" does not cancel; ctrl-c is the page's (it cancels)", () => {
+    let st = busy;
+    for (const c of "fix") {
+      const r = barKey(st, k(c));
+      expect(r.handled).toBe(false);
+      expect(r.action).toBeUndefined();
+      st = barType(st, st.line + c);
+    }
     expect(keys(busy, k("c", { ctrl: true })).handled).toBe(false);
-    expect(keys(typed("e"), "x").handled).toBe(false);
   });
   it("when it ends: a success clears the line it ran, unless it was changed meanwhile; a failure keeps it", () => {
     expect(barDone(busy, true)).toMatchObject({ line: "", busy: false });
@@ -163,23 +168,48 @@ describe("while a command runs", () => {
   });
 });
 
-describe("output viewer keys (decision 5)", () => {
-  const view = { viewer: true, viewerQuery: false };
-  it("on an empty line: g / G start / end, / search; n / N only with a query", () => {
-    const st = typed("");
-    expect(barKey(st, k("g"), view).action).toEqual({ kind: "viewer", op: "start" });
-    expect(barKey(st, k("G"), view).action).toEqual({ kind: "viewer", op: "end" });
-    expect(barKey(st, k("/"), view).action).toEqual({ kind: "viewer", op: "search" });
-    expect(barKey(st, k("n"), view).handled).toBe(false);
-    expect(barKey(st, k("n"), { viewer: true, viewerQuery: true }).action).toEqual({ kind: "viewer", op: "next" });
-    expect(barKey(st, k("N"), { viewer: true, viewerQuery: true }).action).toEqual({ kind: "viewer", op: "prev" });
+describe("output viewer keys (decision 5; no printable key is a hotkey in the input)", () => {
+  const view = { viewer: true };
+  it("printable keys are text, plain or with shift, even on an empty line with output shown", () => {
+    for (const key of ["g", "G", "/", "n", "N", "x", "X", "?", ":"]) {
+      expect(barKey(typed(""), k(key, { shift: key !== key.toLowerCase() }), view).handled).toBe(false);
+    }
   });
-  it("on a typed line, or without output, they type", () => {
-    expect(barKey(typed("r"), k("g"), view).handled).toBe(false);
-    expect(barKey(typed(""), k("g")).handled).toBe(false);
+  it("goto typed after output appears goes into the line", () => {
+    let st = typed("");
+    for (const c of "goto") {
+      expect(barKey(st, k(c), view).handled).toBe(false);
+      st = barType(st, st.line + c);
+    }
+    expect(st.line).toBe("goto");
   });
-  it("with the viewer focused: the same keys, never with ctrl", () => {
+  it("ctrl-f opens the viewer's search and PgUp / PgDn scroll it, whatever the line holds", () => {
+    for (const line of ["", "run 1"]) {
+      expect(barKey(typed(line), k("f", { ctrl: true }), view)).toMatchObject({ handled: true, action: { kind: "viewer", op: "search" } });
+      expect(barKey(typed(line), k("PageUp"), view).action).toEqual({ kind: "viewer", op: "pageUp" });
+      expect(barKey(typed(line), k("PageDown"), view).action).toEqual({ kind: "viewer", op: "pageDown" });
+    }
+  });
+  it("Home / End: the viewer's start / end on an empty line, the caret on a typed one", () => {
+    expect(barKey(typed(""), k("Home"), view).action).toEqual({ kind: "viewer", op: "start" });
+    expect(barKey(typed(""), k("End"), view).action).toEqual({ kind: "viewer", op: "end" });
+    expect(barKey(typed("run"), k("Home"), view).handled).toBe(false);
+    expect(barKey(typed("run"), k("End"), view).handled).toBe(false);
+  });
+  it("without output these keys are the input's (ctrl-f too)", () => {
+    expect(barKey(typed(""), k("f", { ctrl: true })).handled).toBe(false);
+    expect(barKey(typed(""), k("Home")).handled).toBe(false);
+  });
+  it("with the viewer itself focused: g / G, /, n / N (with a query), and the same keys as from the input", () => {
+    expect(viewerKey(k("g"), false)).toBe("start");
     expect(viewerKey(k("G"), false)).toBe("end");
+    expect(viewerKey(k("/"), false)).toBe("search");
+    expect(viewerKey(k("n"), false)).toBeUndefined();
+    expect(viewerKey(k("n"), true)).toBe("next");
+    expect(viewerKey(k("N"), true)).toBe("prev");
+    expect(viewerKey(k("f", { ctrl: true }), false)).toBe("search");
+    expect(viewerKey(k("Home"), false)).toBe("start");
+    expect(viewerKey(k("PageDown"), false)).toBe("pageDown");
     expect(viewerKey(k("g", { ctrl: true }), false)).toBeUndefined();
     expect(viewerKey(k("x"), true)).toBeUndefined();
   });

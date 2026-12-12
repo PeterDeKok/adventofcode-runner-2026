@@ -19,7 +19,7 @@ export interface BarState {
   hpos: number | null;
   /** The line as it was before stepping into history (↓ comes back to it). */
   draft: string;
-  /** A command runs: enter is blocked, esc hides the bar, x cancels. */
+  /** A command runs: enter is blocked, esc hides the bar (ctrl-c, the page's, cancels). */
   busy: boolean;
   /** The line a run was started from (cleared after it succeeds, unless the line was changed meanwhile). */
   ranFrom: string | null;
@@ -27,16 +27,14 @@ export interface BarState {
 
 /** What the bar shows besides the input, for the output viewer's keys. */
 export interface BarView {
-  viewer: boolean;      // the output viewer is shown
-  viewerQuery: boolean; // it has a search query (n / N)
+  viewer: boolean; // the output viewer is shown
 }
 
-export type ViewerOp = "start" | "end" | "search" | "next" | "prev";
+export type ViewerOp = "start" | "end" | "search" | "next" | "prev" | "pageUp" | "pageDown";
 
 export type BarAction =
   | { kind: "run"; line: string }
   | { kind: "close" }
-  | { kind: "cancel" }
   | { kind: "viewer"; op: ViewerOp };
 
 export interface BarKey { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean }
@@ -109,12 +107,13 @@ function histForward(st: BarState): BarState {
 }
 
 /**
- * The output viewer's keys: g / G start / end, / search, n / N next /
- * previous match (only with a search query: without one n types). Used
- * on an empty line, and when the viewer itself has the focus.
+ * The output viewer's keys while the viewer itself has the focus (a click
+ * on the output): g / G start / end, / search, n / N next / previous match
+ * (only with a search query), and the input's keys (inputViewerKey). Never
+ * used while the input has the focus: there a printable key is text.
  */
 export function viewerKey(k: BarKey, query: boolean): ViewerOp | undefined {
-  if (k.ctrl || k.alt || k.meta) return undefined;
+  if (k.ctrl || k.alt || k.meta) return inputViewerKey(k, true);
   switch (k.key) {
     case "g": return "start";
     case "G": return "end";
@@ -122,11 +121,35 @@ export function viewerKey(k: BarKey, query: boolean): ViewerOp | undefined {
     case "n": return query ? "next" : undefined;
     case "N": return query ? "prev" : undefined;
   }
+  return inputViewerKey(k, true);
+}
+
+/**
+ * The viewer's keys from the input. The rule: while the input has the
+ * focus no printable key is a hotkey, plain or with shift (that is
+ * capitalisation); only keys with ctrl/alt/meta and non-printable keys
+ * are. ctrl-f opens the viewer's search and PgUp / PgDn scroll it,
+ * whatever the line holds; Home / End go to its start / end on an empty
+ * line (on a typed line they move the caret).
+ */
+function inputViewerKey(k: BarKey, empty: boolean): ViewerOp | undefined {
+  if (k.ctrl && !k.alt && !k.meta && !k.shift && k.key === "f") return "search";
+  if (k.ctrl || k.alt || k.meta) return undefined;
+  switch (k.key) {
+    case "PageUp": return "pageUp";
+    case "PageDown": return "pageDown";
+    case "Home": return empty ? "start" : undefined;
+    case "End": return empty ? "end" : undefined;
+  }
   return undefined;
 }
 
 /** A key in the bar's input. */
-export function barKey(st: BarState, k: BarKey, view: BarView = { viewer: false, viewerQuery: false }): BarResult {
+export function barKey(st: BarState, k: BarKey, view: BarView = { viewer: false }): BarResult {
+  if (view.viewer) {
+    const op = inputViewerKey(k, st.line === "");
+    if (op) return { st, action: { kind: "viewer", op }, handled: true };
+  }
   const plain = !k.ctrl && !k.alt && !k.meta;
   if (k.ctrl && !k.alt && !k.meta) {
     if (k.key === "p") return { st: histBack(st), handled: true };
@@ -159,13 +182,7 @@ export function barKey(st: BarState, k: BarKey, view: BarView = { viewer: false,
       if (st.hpos !== null) return { st: histForward(st), handled: true };
       if (!items.length) return { st, handled: true };
       return { st: { ...st, hidden: false, sel: st.sel === null ? 0 : Math.min(st.sel + 1, items.length - 1) }, handled: true };
-    case "x":
-      if (st.busy) return { st, action: { kind: "cancel" }, handled: true };
-      break;
   }
-  if (st.line === "" && view.viewer) {
-    const op = viewerKey(k, view.viewerQuery);
-    if (op) return { st, action: { kind: "viewer", op }, handled: true };
-  }
+  // Every other key is the input's: a printable one is text, busy or not.
   return { st, handled: false };
 }

@@ -44,8 +44,11 @@ export function StaleDialog(props: {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "Escape" || e.key === "n") { e.preventDefault(); props.onClose(); return; }
-      if (e.key === "y" || (e.key === "Enter" && (e.target as HTMLElement).tagName !== "BUTTON")) { e.preventDefault(); void go(); }
+      // In a text field (the command bar, if open) y and n are text.
+      const t = e.target as HTMLElement;
+      const typing = t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type === "text");
+      if (e.key === "Escape" || (!typing && e.key === "n")) { e.preventDefault(); props.onClose(); return; }
+      if ((!typing && e.key === "y") || (e.key === "Enter" && (e.target as HTMLElement).tagName !== "BUTTON")) { e.preventDefault(); void go(); }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

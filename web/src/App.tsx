@@ -876,8 +876,9 @@ export function App(props: { token: string }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (confirm) {
-        if (e.key === "y" || e.key === "Enter") { e.preventDefault(); confirm.answer(true); }
-        if (e.key === "n" || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
+        // In a text field (the command bar) y and n are text: enter and esc answer.
+        if ((!typing && e.key === "y") || e.key === "Enter") { e.preventDefault(); confirm.answer(true); }
+        if ((!typing && e.key === "n") || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
         return;
       }
       if (committing || catchingUp || staleOpen) return; // the dialog has its own keys
@@ -1163,7 +1164,7 @@ export function App(props: { token: string }) {
           </ErrorBoundary>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={fk && last ? { ...last, args: last.args.map((a) => fk.scrub(a)) } : last} mask={fk ? (l) => (l.kind === undefined ? fk.text(l.text) : fk.outputLine(l.text, l.kind)) : undefined} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} running={busy} onCancel={() => void cancel()} />
+          <CommandBar api={api} initial={cmd} last={fk && last ? { ...last, args: last.args.map((a) => fk.scrub(a)) } : last} mask={fk ? (l) => (l.kind === undefined ? fk.text(l.text) : fk.outputLine(l.text, l.kind)) : undefined} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} running={busy} confirming={confirm !== null} />
         )}
       </div>
       {toast && (
