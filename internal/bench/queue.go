@@ -10,6 +10,7 @@ package bench
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -69,6 +70,7 @@ type Summary struct {
 	Commit   string         `json:"commit,omitempty" doc:"stats repo commit with the results"`
 	Pushed   bool           `json:"pushed,omitempty" doc:"the commit was pushed"`
 	Bench    string         `json:"bench,omitempty" doc:"canonical, or non-canonical: <failed gate checks>"`
+	Broken   []string       `json:"broken,omitempty" doc:"parts a stale re-bench found failing after a shared-code change (\"d04 p2: build failed (exit 1) after a shared-code change\")"`
 }
 
 func init() {
@@ -334,6 +336,9 @@ func (j Job) What() string {
 		if len(j.Mine.Parts) == 1 {
 			s += fmt.Sprintf(" part %d", j.Mine.Parts[0])
 		}
+		if n := len(j.Mine.Only); n > 0 {
+			s += fmt.Sprintf(" · %d stale part%s", n, map[bool]string{true: "", false: "s"}[n == 1])
+		}
 		if len(j.Mine.Solutions) > 0 {
 			s += " · " + strings.Join(j.Mine.Solutions, ",")
 		}
@@ -371,9 +376,18 @@ func (r Requested) Note() string {
 // waits for or is refused by a running job: it queues behind it. Your own
 // code is told apart by the day's code hash at request time (Mine.Code).
 func (q Queue) Request(j Job) (Requested, error) {
-	if m := j.Mine; m != nil && m.Code == "" && len(j.Days) == 1 {
+	if m := j.Mine; m != nil && m.Code == "" && len(j.Days) > 0 {
 		cp := *m
 		cp.Code = repofiles.DayHash(m.Repo, j.Days[0])
+		if len(j.Days) > 1 {
+			// Several days: one hash of every day's code.
+			var hs []string
+			for _, d := range j.Days {
+				hs = append(hs, fmt.Sprintf("%d=%s", d, repofiles.DayHash(m.Repo, d)))
+			}
+			sum := sha256.Sum256([]byte(strings.Join(hs, "\n")))
+			cp.Code = hex.EncodeToString(sum[:8])
+		}
 		j.Mine = &cp
 	}
 	if err := os.MkdirAll(q.Root, 0o755); err != nil {
@@ -448,7 +462,8 @@ func sameScope(a, b Job) bool {
 	if a.Mine == nil {
 		return sameSet(a.Members, b.Members)
 	}
-	return a.Mine.Repo == b.Mine.Repo && a.Mine.Code == b.Mine.Code && a.Mine.NoTeam == b.Mine.NoTeam && sameSet(a.Mine.Solutions, b.Mine.Solutions)
+	return a.Mine.Repo == b.Mine.Repo && a.Mine.Code == b.Mine.Code && a.Mine.NoTeam == b.Mine.NoTeam && sameSet(a.Mine.Solutions, b.Mine.Solutions) &&
+		sameSet(a.Mine.Only, b.Mine.Only) && sameSet(a.Mine.Redo, b.Mine.Redo)
 }
 
 // partSet is the parts a job measures (none listed: both).

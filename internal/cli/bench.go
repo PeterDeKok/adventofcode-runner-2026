@@ -339,6 +339,9 @@ func printJobResult(c *Ctx, j bench.Job) {
 		line += " (" + strings.Join(vs, ", ") + ")"
 	}
 	c.Printf("%s; %s\n", line, s.Bench)
+	for _, b := range s.Broken {
+		c.Printf("    ✗ %s\n", b)
+	}
 	for _, sk := range s.Skipped {
 		c.Printf("    skipped %s\n", sk)
 	}

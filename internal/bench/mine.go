@@ -33,6 +33,68 @@ type Mine struct {
 	// Code tells requests apart (Queue.Request): the job measures the
 	// tree as it is when it starts, whatever this says.
 	Code string `json:"code,omitempty" doc:"hash of the day's code when the benchmark was requested: an equal request for the same code is not queued again (absent: older jobs)"`
+	// Only and Redo come from aoc bench -stale: a job over several days
+	// that measures exactly these parts and solutions per day (every real
+	// input; the cache skips the ones measured for the code already), and
+	// measures these entries again even when they have a result.
+	Only []Target `json:"only,omitempty" doc:"exactly these day, part and solution combinations (aoc bench -stale; absent: Parts × Solutions for every day)"`
+	Redo []Redo   `json:"redo,omitempty" doc:"entries measured again even when a result with their key exists (aoc bench -stale -older: measured by an older method)"`
+}
+
+// Target is one day, part and solution of a stale re-bench (Mine.Only).
+type Target struct {
+	Day      int    `json:"day" doc:"puzzle day"`
+	Part     int    `json:"part" doc:"1 or 2"`
+	Solution string `json:"solution,omitempty" doc:"solution name (absent: main)"`
+	// Shared: stale because shared code changed; a failure now is reported
+	// as one that came with that change.
+	Shared bool `json:"shared,omitempty" doc:"stale because shared code changed since its benchmark: a failure is reported as caused by that change"`
+}
+
+// Redo is one entry a stale re-bench measures again (Mine.Redo).
+type Redo struct {
+	Day      int    `json:"day" doc:"puzzle day"`
+	Part     int    `json:"part" doc:"1 or 2"`
+	Solution string `json:"solution,omitempty" doc:"solution name (absent: main)"`
+	Input    string `json:"input" doc:"input id"`
+}
+
+// pairs are the solutions and parts a job measures for a day: Only's for
+// that day, else every solution in sols with every part.
+func (m *Mine) pairs(day int, sols []string, parts []int) []Target {
+	var out []Target
+	if len(m.Only) > 0 {
+		for _, t := range m.Only {
+			if t.Day == day {
+				t.Solution = normSol(t.Solution)
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	for _, sol := range sols {
+		for _, part := range parts {
+			out = append(out, Target{Day: day, Part: part, Solution: sol})
+		}
+	}
+	return out
+}
+
+// redo reports whether an entry is to be measured again (Redo).
+func (m *Mine) redo(day, part int, sol, input string) bool {
+	for _, r := range m.Redo {
+		if r.Day == day && r.Part == part && normSol(r.Solution) == normSol(sol) && r.Input == input {
+			return true
+		}
+	}
+	return false
+}
+
+func normSol(s string) string {
+	if s == "" {
+		return contract.Main
+	}
+	return s
 }
 
 // MineLimit is the time limit for one run of your own code without a team
@@ -111,6 +173,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 	for _, en := range all {
 		sum.Verdicts[en.verdict]++
 	}
+	sum.Broken = broken(m, all)
 
 	if teamWhy == "" {
 		for _, en := range all {
@@ -189,61 +252,60 @@ func (e *Engine) planMine(j Job, c *contract.Contract, dir, code, commit string,
 			e.logf("inputs %d day %d: %v\n", j.Year, day, errs[0])
 		}
 		byBuild := map[string]*unit{}
-		for _, sol := range sols {
-			for _, part := range parts {
-				// Benchmarks measure the code as it would be submitted: always
-				// speed, whatever mode runs are in, so no debug or drawing
-				// code is timed.
-				plan, perr := c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
-				var hp harness.Applied
-				if perr == nil {
-					hp = e.withHarness(c, plan, day, part, sol)
-					plan = hp.Plan
+		for _, pair := range j.Mine.pairs(day, sols, parts) {
+			sol, part := pair.Solution, pair.Part
+			// Benchmarks measure the code as it would be submitted: always
+			// speed, whatever mode runs are in, so no debug or drawing
+			// code is timed.
+			plan, perr := c.Resolve(day, part, sol, e.Machine.GuestInput(), contract.ModeSpeed)
+			var hp harness.Applied
+			if perr == nil {
+				hp = e.withHarness(c, plan, day, part, sol)
+				plan = hp.Plan
+			}
+			timing := runs.TimingProcess
+			if hp.Active {
+				timing = runs.TimingHarness
+			}
+			exeVer := ""
+			if perr == nil {
+				exeVer = e.Machine.Version(plan.Executor)
+			}
+			for _, in := range ins {
+				if in.Answers.Kind != inputs.KindInput {
+					continue
 				}
-				timing := runs.TimingProcess
-				if hp.Active {
-					timing = runs.TimingHarness
+				sum.Entries++
+				en := &entry{member: me, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan,
+					exeVer: exeVer, recipe: recipeOf(e.Machine, plan.Executor), commit: commit,
+					key:     Key(code, exeVer, in.ID, part, e.Profile, runs.Measurement(timing), sol),
+					harness: hp.Active, timingNote: hp.Note}
+				if at, ok := done[en.key]; ok && !j.Force && !j.Mine.redo(day, part, sol, in.ID) {
+					sum.Cached++
+					if at.After(sum.Reused) {
+						sum.Reused = at
+					}
+					continue
 				}
-				exeVer := ""
-				if perr == nil {
-					exeVer = e.Machine.Version(plan.Executor)
+				switch {
+				case perr != nil:
+					en.verdict, en.reason = runs.Failed, perr.Error()
+				case !e.Machine.Supports(plan.Executor):
+					en.verdict, en.reason = runs.Failed, "no executor for "+safeName(plan.Executor)
+				default:
+					en.live = true
 				}
-				for _, in := range ins {
-					if in.Answers.Kind != inputs.KindInput {
-						continue
-					}
-					sum.Entries++
-					en := &entry{member: me, day: day, part: part, solution: sol, input: in, expected: in.Answers, plan: plan,
-						exeVer: exeVer, recipe: recipeOf(e.Machine, plan.Executor), commit: commit,
-						key:     Key(code, exeVer, in.ID, part, e.Profile, runs.Measurement(timing), sol),
-						harness: hp.Active, timingNote: hp.Note}
-					if at, ok := done[en.key]; ok && !j.Force {
-						sum.Cached++
-						if at.After(sum.Reused) {
-							sum.Reused = at
-						}
-						continue
-					}
-					switch {
-					case perr != nil:
-						en.verdict, en.reason = runs.Failed, perr.Error()
-					case !e.Machine.Supports(plan.Executor):
-						en.verdict, en.reason = runs.Failed, "no executor for "+safeName(plan.Executor)
-					default:
-						en.live = true
-					}
-					bk := "\x00" + plan.BuildKey + "\x00" + plan.Executor
-					if !en.live {
-						bk = fmt.Sprintf("failed-%d-%d-%s", day, part, sol)
-					}
-					u := byBuild[bk]
-					if u == nil {
-						u = &unit{member: me, dir: dir, plan: plan, harness: hp.Active, aux: hp.Aux}
-						byBuild[bk] = u
-						units = append(units, u)
-					}
-					u.entries = append(u.entries, en)
+				bk := "\x00" + plan.BuildKey + "\x00" + plan.Executor
+				if !en.live {
+					bk = fmt.Sprintf("failed-%d-%d-%s", day, part, sol)
 				}
+				u := byBuild[bk]
+				if u == nil {
+					u = &unit{member: me, dir: dir, plan: plan, harness: hp.Active, aux: hp.Aux}
+					byBuild[bk] = u
+					units = append(units, u)
+				}
+				u.entries = append(u.entries, en)
 			}
 		}
 		if len(ins) == 0 {
@@ -409,4 +471,43 @@ func ownCode(c *contract.Contract, day int, files []repofiles.Sum) string {
 		keep = append(keep, byName[n])
 	}
 	return repofiles.HashSums(keep)
+}
+
+// broken lists the entries of a stale re-bench that failed after a
+// shared-code change (Target.Shared), one line per part and solution:
+// "d04 p2: build failed (exit 1) after a shared-code change". The change
+// is what the re-bench is for, so these are not ordinary failures.
+func broken(m *Mine, all []*entry) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, en := range all {
+		shared := false
+		for _, t := range m.Only {
+			if t.Day == en.day && t.Part == en.part && normSol(t.Solution) == en.solution && t.Shared {
+				shared = true
+			}
+		}
+		if !shared || en.verdict == runs.Correct || en.verdict == runs.Unverified {
+			continue
+		}
+		what := en.reason
+		switch {
+		case en.verdict == runs.Wrong:
+			what = "wrong answer"
+		case en.verdict == runs.TimedOut && what == "":
+			what = "timed out"
+		case what == "":
+			what = en.verdict
+		}
+		name := fmt.Sprintf("d%02d p%d", en.day, en.part)
+		if en.solution != contract.Main {
+			name += " (" + en.solution + ")"
+		}
+		line := name + ": " + what + " after a shared-code change"
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, line)
+		}
+	}
+	return out
 }

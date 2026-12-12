@@ -394,3 +394,67 @@ func main() {
 		t.Fatal("harness and process benchmarks share a key")
 	}
 }
+
+// A stale re-bench is one job over several days with exactly the parts it
+// names (Only): inputs measured for the code already are skipped, Redo
+// measures named entries again, and a failure of a part that went stale
+// through shared code is listed apart (Broken).
+func TestMineOnlyAndRedo(t *testing.T) {
+	r := newRig(t)
+	r.e.LocalRoot = t.TempDir()
+	mine := memberRepo(t)
+	personal, _, _ := r.inputs.Personal(2026, 1)
+	only := []Target{{Day: 1, Part: 1, Shared: true}, {Day: 2, Part: 2}}
+	job := func(force bool, redo ...Redo) Summary {
+		t.Helper()
+		sum, err := r.e.Do(context.Background(), Job{ID: "j", Trigger: TriggerManual, Year: 2026, Days: []int{1, 2}, Force: force,
+			Mine: &Mine{Repo: mine, Only: only, Redo: redo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	if sum := job(false); sum.Ran != 4 || sum.Cached != 0 || len(sum.Broken) != 0 {
+		t.Fatalf("first: %+v", sum)
+	}
+	for d, part := range map[int]int{1: 1, 2: 2} {
+		rs, _ := ReadLocal(r.e.LocalRoot, 2026, d)
+		if len(rs) != 2 || rs[0].Part != part || rs[1].Part != part {
+			t.Fatalf("day %d: %+v", d, rs)
+		}
+	}
+	if sum := job(false); sum.Ran != 0 || sum.Cached != 4 {
+		t.Fatalf("again: %+v", sum)
+	}
+	if sum := job(false, Redo{Day: 1, Part: 1, Input: personal.ID}); sum.Ran != 1 || sum.Cached != 3 {
+		t.Fatalf("redo: %+v", sum)
+	}
+	r.m.alter = func(string, []byte) []byte { return []byte("0\n") }
+	sum := job(true)
+	if len(sum.Broken) != 1 || sum.Broken[0] != "d01 p1: wrong answer after a shared-code change" {
+		t.Fatalf("broken: %+v", sum.Broken)
+	}
+}
+
+// A job over several days is told apart by every day's code and by its
+// parts: the same stale re-bench again is a duplicate, another one is not.
+func TestRequestDedupeSeveralDays(t *testing.T) {
+	q := Queue{Root: t.TempDir()}
+	now := time.Date(2026, 12, 12, 6, 0, 0, 0, time.UTC)
+	stale := func(only []Target, redo ...Redo) Job {
+		return Job{Created: now, Trigger: TriggerManual, Year: 2026, Days: []int{2, 4}, Mine: &Mine{Repo: "/repo", Only: only, Redo: redo}}
+	}
+	first, err := q.Request(stale([]Target{{Day: 2, Part: 1}, {Day: 4, Part: 2, Shared: true}}))
+	if err != nil || first.Duplicate || first.Job.Mine.Code == "" {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	if r, _ := q.Request(stale([]Target{{Day: 4, Part: 2, Shared: true}, {Day: 2, Part: 1}})); !r.Duplicate || r.Job.ID != first.Job.ID {
+		t.Fatalf("again: %+v", r)
+	}
+	if r, _ := q.Request(stale([]Target{{Day: 2, Part: 1}})); r.Duplicate {
+		t.Fatalf("other parts: %+v", r)
+	}
+	if r, _ := q.Request(stale([]Target{{Day: 2, Part: 1}, {Day: 4, Part: 2, Shared: true}}, Redo{Day: 2, Part: 1, Input: "x"})); r.Duplicate {
+		t.Fatalf("with redo: %+v", r)
+	}
+}
