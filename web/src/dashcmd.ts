@@ -16,12 +16,14 @@ export interface DashCtx {
   year: number;     // the year shown
   solutions: string[];
   day?: number;     // the day view's day (absent: another view); day commands (profile) need it
+  cli?: string[];   // the CLI's command names (for prefixes; absent: not loaded yet)
 }
 
 /** The day view's command bar entry for profile (the CLI's own `profile DAY …` completes too). */
 export const profileCommand: Completion = {
   text: "profile ",
   help: "this day: profile the part shown (profile 1, profile 2: that part): where its time goes, solve in a loop with pprof; not a benchmark",
+  complete: true,
 };
 
 /**
@@ -46,11 +48,11 @@ export const dashCommands: Completion[] = [
   { text: "part ", help: "dashboard: select part 1 or 2" },
   { text: "view ", help: "dashboard: mine, team or settings" },
   { text: "solution ", help: "dashboard: select one of the day's solutions" },
-  { text: "overview ", help: "dashboard: show or hide the year overview" },
-  { text: "keys ", help: "dashboard: the keyboard shortcuts" },
-  { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)" },
-  { text: "stale ", help: "dashboard: re-bench the parts whose benchmark went stale only because shared code changed (opens the confirm; stale older: benchmarks of an older method too)" },
-  { text: "public ", help: "dashboard: public mode on or off: fakes for answers, input, timings, names (for screenshots; this browser)" },
+  { text: "overview ", help: "dashboard: show or hide the year overview", complete: true },
+  { text: "keys ", help: "dashboard: the keyboard shortcuts", complete: true },
+  { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)", complete: true },
+  { text: "stale ", help: "dashboard: re-bench the parts whose benchmark went stale only because shared code changed (opens the confirm; stale older: benchmarks of an older method too)", complete: true },
+  { text: "public ", help: "dashboard: public mode on or off: fakes for answers, input, timings, names (for screenshots; this browser)", complete: true },
 ];
 
 const words = (line: string) => line.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -133,7 +135,8 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   const head = ws.join(" ");
   const pre = head ? head + " " : "";
   const out: Completion[] = [];
-  const offer = (text: string, help = "") => { if (text.startsWith(word)) out.push({ text: pre + text + " ", help }); };
+  // complete: the line runs as it is (a goto step word still wants its number).
+  const offer = (text: string, help = "", complete = true) => { if (text.startsWith(word)) out.push({ text: pre + text + " ", help, complete }); };
   if (ws.length === 0) {
     for (const c of dashCommands) if (c.text.startsWith(word)) out.push(c);
     if ("go to ".startsWith(word) && word) out.push({ text: "go to ", help: "dashboard: go to year Y day D part P" });
@@ -157,9 +160,9 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
     else if (last === "day") for (let d = 1; d <= days; d++) offer(String(d), `${year} day ${d}`);
     else if (last === "part") { offer("1"); offer("2"); }
     else if (verbose) {
-      if (!has("year")) offer("year", "then the year");
-      if (!has("day")) offer("day", "then the day");
-      if (!has("part")) offer("part", "then 1 or 2");
+      if (!has("year")) offer("year", "then the year", false);
+      if (!has("day")) offer("day", "then the day", false);
+      if (!has("part")) offer("part", "then 1 or 2", false);
     }
     return out;
   }
@@ -183,3 +186,29 @@ export const scopePrefixes: Completion[] = [
   { text: "aoc ", help: "only the aoc CLI's commands (the same as in a terminal)" },
   { text: "dashboard ", help: "only the dashboard's own commands (goto, view, …)" },
 ];
+
+/**
+ * The line with its first word in full when it is a unique prefix and the
+ * command it names is the dashboard's (`ov` is overview, `prof 2` in the
+ * day view is profile 2): the same rule as the CLI's prefixes, over every
+ * first word the bar knows, the dashboard's and the CLI's. An ambiguous
+ * prefix with a dashboard command among its matches is an error listing
+ * them. Everything else is left as typed: the CLI resolves (and refuses)
+ * its own prefixes. only: the line's scope (scope()).
+ */
+export function expandPrefix(line: string, ctx: DashCtx, only: "aoc" | "dashboard" | null = null): string | { error: string } {
+  if (only === "aoc") return line;
+  const m = /^(\s*)(\S+)(.*)$/s.exec(line);
+  if (!m) return line;
+  const w = m[2].toLowerCase();
+  const dash = new Set(dashCommands.map((c) => c.text.trim()));
+  if (ctx.day) dash.add("profile");
+  // Without the CLI's names a dashboard prefix could hide a CLI command: no expansion.
+  if (only === null && !ctx.cli) return line;
+  const cli = only === "dashboard" ? [] : ctx.cli ?? [];
+  if (dash.has(w) || w === "go" || cli.includes(w)) return line;
+  const matches = [...new Set([...dash, ...cli])].filter((n) => n.startsWith(w)).sort();
+  if (!matches.some((n) => dash.has(n))) return line;
+  if (matches.length > 1) return { error: `"${m[2]}" is ambiguous: ${matches.join(", ")}` };
+  return m[1] + matches[0] + m[3];
+}

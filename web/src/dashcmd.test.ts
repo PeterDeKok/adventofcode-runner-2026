@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeDash, parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
+import { completeDash, expandPrefix, parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
 
 describe("profile in the day view", () => {
   const inDay: DashCtx = { ...baseCtx(), day: 5 };
@@ -17,7 +17,7 @@ describe("profile in the day view", () => {
     expect(profileLine("run", inDay, 1, "main")).toBeNull();
   });
   it("is offered in the day view only, then its parts", () => {
-    expect(completeDash("prof", inDay)).toEqual([{ text: "profile ", help: expect.stringContaining("not a benchmark") }]);
+    expect(completeDash("prof", inDay)).toEqual([{ text: "profile ", help: expect.stringContaining("not a benchmark"), complete: true }]);
     expect(completeDash("prof", baseCtx())).toEqual([]);
     expect(completeDash("profile ", inDay).map((c) => c.text)).toEqual(["profile 1 ", "profile 2 "]);
   });
@@ -98,5 +98,36 @@ describe("scope", () => {
     expect(scope("dashboard goto 5")).toEqual({ only: "dashboard", prefix: "dashboard ", rest: "goto 5" });
     expect(scope("goto 5")).toEqual({ only: null, prefix: "", rest: "goto 5" });
     expect(scope("aocx")).toEqual({ only: null, prefix: "", rest: "aocx" });
+  });
+});
+
+describe("expandPrefix", () => {
+  const cli = ["bench", "commit", "fetch", "new", "profile", "run", "runs", "samples", "status", "story", "submit", "version"];
+  const c: DashCtx = { ...ctx, cli };
+  it("writes a unique prefix of a dashboard command in full", () => {
+    expect(expandPrefix("ov", c)).toBe("overview");
+    expect(expandPrefix("vi mine", c)).toBe("view mine");
+    expect(expandPrefix("pub on", c)).toBe("public on");
+  });
+  it("leaves exact names, the CLI's prefixes and unknown words as typed", () => {
+    expect(expandPrefix("year 2015", c)).toBe("year 2015");
+    expect(expandPrefix("go to day 3", c)).toBe("go to day 3");
+    expect(expandPrefix("fet 2", c)).toBe("fet 2");
+    expect(expandPrefix("su 2", c)).toBe("su 2"); // the CLI refuses submit's prefixes itself
+    expect(expandPrefix("ru", c)).toBe("ru");
+    expect(expandPrefix("zzz", c)).toBe("zzz");
+  });
+  it("is ambiguous when a dashboard command is among several matches", () => {
+    expect(expandPrefix("st", c)).toEqual({ error: '"st" is ambiguous: stale, status, story' });
+    expect(expandPrefix("s", c)).toHaveProperty("error");
+  });
+  it("profile in the day view: prof is profile, as the day view's command", () => {
+    expect(expandPrefix("prof 2", { ...c, day: 5 })).toBe("profile 2");
+    expect(expandPrefix("prof 2", c)).toBe("prof 2"); // another view: the CLI's
+  });
+  it("needs the CLI's names before expanding, unless narrowed to the dashboard", () => {
+    expect(expandPrefix("ov", ctx)).toBe("ov");
+    expect(expandPrefix("st", ctx, "dashboard")).toBe("stale");
+    expect(expandPrefix("ov", c, "aoc")).toBe("ov");
   });
 });
