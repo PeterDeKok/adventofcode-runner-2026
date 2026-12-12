@@ -31,6 +31,12 @@ func solve(part int, input string) (int, error) {
 	return 0, fmt.Errorf("no part %d", part)
 }
 
+// main is aoc's plumbing: keep it as the template has it. With
+// timing = "harness" in aoc.toml, speed runs and benchmarks do not use this
+// main at all: aoc builds the package with a main of its own that times
+// only the solve call, exactly as below (the input is read and converted
+// first, outside the timing). Changing what this main times changes
+// nothing aoc records; aoc warns when main differs from the template.
 func main() {
 	if len(os.Args) != 3 {
 		_, _ = fmt.Fprintln(os.Stderr, "usage: {{.LayoutBin}} PART INPUT")
@@ -41,13 +47,14 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "part:", err)
 		os.Exit(2)
 	}
-	input, err := os.ReadFile(os.Args[2])
+	raw, err := os.ReadFile(os.Args[2])
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	input := string(raw)
 	start := time.Now()
-	answer, err := solve(part, string(input))
+	answer, err := solve(part, input)
 	// Optional: lets the runner separate algorithm time from process startup.
 	_, _ = fmt.Fprintf(os.Stderr, "{\"aoc_timing_ns\": %d}\n", time.Since(start).Nanoseconds())
 	if err != nil {
