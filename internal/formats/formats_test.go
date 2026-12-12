@@ -19,6 +19,11 @@ func TestFieldsAndMarkdown(t *testing.T) {
 		t.Fatalf("fields %+v", fs)
 	}
 	Register(Format{Name: "zz-test", Path: "x.toml", Encoding: "TOML", Schema: 1, Doc: "test", Example: sample{}})
+	t.Cleanup(func() { // the registry is global: leave it as found, for -count
+		mu.Lock()
+		defer mu.Unlock()
+		delete(registry, "zz-test")
+	})
 	md := Markdown()
 	if !strings.Contains(md, "## zz-test") || !strings.Contains(md, "`inner.x`") {
 		t.Fatal(md)
