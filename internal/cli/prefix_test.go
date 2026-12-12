@@ -71,3 +71,18 @@ func TestPrefixFromTheCLI(t *testing.T) {
 		t.Fatalf("sub: %d %q", code, e)
 	}
 }
+
+func TestCompletionsSayWhetherTheyRun(t *testing.T) {
+	byText := map[string]bool{}
+	for _, c := range Complete("", CompleteCtx{}) {
+		byText[c.Text] = c.Complete
+	}
+	if !byText["version "] || byText["cookie "] {
+		t.Fatalf("version runs, cookie is a group: %v", byText)
+	}
+	for _, c := range Complete("run -", CompleteCtx{}) {
+		if c.Text == "run -p " && c.Complete {
+			t.Fatal("-p wants its value")
+		}
+	}
+}

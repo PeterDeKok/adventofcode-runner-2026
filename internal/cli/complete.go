@@ -56,6 +56,10 @@ func Split(line string) ([]string, error) {
 type Completion struct {
 	Text string `json:"text"` // the full line after accepting it
 	Help string `json:"help"`
+	// Complete: the line runs as it is (a command that takes flags, a bool
+	// flag, a flag's value), so the bar's enter may run it; not a command
+	// group or a flag that still wants its value.
+	Complete bool `json:"complete,omitempty"`
 }
 
 // CompleteCtx is what the asker knows beyond the line: the dashboard's
@@ -100,14 +104,16 @@ func Complete(line string, cc CompleteCtx) []Completion {
 	}
 	rest := args[n:]
 	var out []Completion
-	add := func(text, help string) { out = append(out, Completion{Text: prefix + text, Help: help}) }
+	add := func(text, help string, complete bool) {
+		out = append(out, Completion{Text: prefix + text, Help: help, Complete: complete})
+	}
 
 	// Commands for the first word; subcommands right after a command that
 	// has them. After a word that is no command: nothing.
 	if (cur == nil && len(args) == 0) || (cur != nil && len(cur.Sub) > 0 && len(rest) == 0) {
 		for _, c := range cmds {
 			if !c.Hidden && strings.HasPrefix(c.Name, word) {
-				add(c.Name+" ", c.Summary)
+				add(c.Name+" ", c.Summary, c.Flags != nil)
 			}
 		}
 	}
@@ -166,7 +172,7 @@ func Complete(line string, cc CompleteCtx) []Completion {
 		}
 		for _, v := range vals {
 			if strings.HasPrefix(v, word) {
-				add(v+" ", "")
+				add(v+" ", "", true)
 			}
 		}
 	case strings.HasPrefix(word, "-"):
@@ -178,10 +184,10 @@ func Complete(line string, cc CompleteCtx) []Completion {
 			if (f.Name == "day" || f.Name == "d") && positional > 0 {
 				return // the day is given already
 			}
-			add(name+" ", f.Usage)
+			add(name+" ", f.Usage, isBool(f.Name))
 		})
 	case positional == 0 && takesDay(cur) && cc.Day > 0 && strings.HasPrefix(strconv.Itoa(cc.Day), word) && !used["day"]:
-		add(strconv.Itoa(cc.Day)+" ", "the day in view")
+		add(strconv.Itoa(cc.Day)+" ", "the day in view", true)
 	}
 	return sorted(out)
 }
