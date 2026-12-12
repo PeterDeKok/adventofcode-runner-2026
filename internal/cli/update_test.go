@@ -163,11 +163,14 @@ func TestSignReleaseThroughSSHAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
-	for i := 0; i < 100; i++ {
+	// ssh-agent is another process: polling for its socket is all there is.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(sock); err == nil {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatal("ssh-agent did not create its socket")
+		}
 	}
 	h := newHarness(t, calendar.Unlock(2026, 1)) // before t.Setenv: the harness points SSH_AUTH_SOCK nowhere
 	t.Setenv("SSH_AUTH_SOCK", sock)
