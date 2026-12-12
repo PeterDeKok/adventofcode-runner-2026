@@ -38,7 +38,9 @@ var errNoInotify = errors.New("inotify is not available here")
 // Notify sends the relative path of each file that may have changed under
 // spec until ctx ends. It uses inotify where it can, else polls every poll;
 // how says which. Paths can repeat and include files that are not code
-// (editor swap files): callers filter.
+// (editor swap files): callers filter. Either way, a change made after
+// Notify returns is reported: the watches are set up, or the first poll
+// snapshot taken, before it returns.
 //
 // A symlinked Root is followed (paths stay relative to it); symlinks below
 // it are not: like the code hash and the VM's repo tar, a link is a file of
@@ -123,15 +125,17 @@ func snapshot(spec Spec) map[string]fileState {
 }
 
 // pollWatch compares modification times, sizes and modes every interval:
-// small, portable, and enough for a few directories of code.
+// small, portable, and enough for a few directories of code. The first
+// snapshot is taken before it returns, like inotify's watches are set up
+// before it returns: a save made once Notify has returned is seen.
 func pollWatch(ctx context.Context, spec Spec, every time.Duration) <-chan string {
 	if every <= 0 {
 		every = 500 * time.Millisecond
 	}
 	ch := make(chan string, 64)
+	prev := snapshot(spec)
 	go func() {
 		defer close(ch)
-		prev := snapshot(spec)
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
