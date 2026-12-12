@@ -25,6 +25,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/readiness"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/secrets"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
@@ -279,6 +280,10 @@ type dayView struct {
 	// Commit is the day's commits in the repo, from git (nil: the day has
 	// no code, or the repo is not a git repository).
 	Commit *commit.DayStatus `json:"commit,omitempty"`
+	// MainNotes warn about each solution's func main that differs from
+	// the Go day template in a timing = "harness" repo (scaffold.MainNote):
+	// aoc replaces main there, so editing it changes no recorded time.
+	MainNotes []string `json:"main_notes,omitempty"`
 }
 
 type autoFetchView struct {
@@ -461,6 +466,11 @@ func (s *Server) handleDay(w http.ResponseWriter, r *http.Request) {
 		timed = repofiles.ContractDayHash(c, day)
 		if v.Code {
 			v.CodeHash = timed
+			for _, sol := range v.Solutions {
+				if n := scaffold.MainNote(c, day, sol); n != "" {
+					v.MainNotes = append(v.MainNotes, n)
+				}
+			}
 			if days, _, err := a.CommitStatus(r.Context(), year); err == nil && day <= len(days) {
 				v.Commit = &days[day-1]
 			}

@@ -24,6 +24,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/scaffold"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/solvetime"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/version"
 )
@@ -124,6 +125,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (Outcome, error) {
 	}
 	out.Contract = c
 	out.Warnings = LintRepo(c.Dir, r.DataDir)
+	if note := scaffold.MainNote(c, req.Day, req.Solution); note != "" {
+		out.Warnings = append(out.Warnings, note) // not a block: main is not what the harness times
+	}
 	// Running the day is starting it (solve times), whatever asked for the
 	// run: a command, the dashboard or the watcher. Not being able to say
 	// so never stops a run.

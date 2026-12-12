@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 )
@@ -145,8 +146,8 @@ func mainOf(name string, src []byte) string {
 }
 
 // templateMains are the normalised mains: the current template's first,
-// then the older ones.
-func templateMains() (current string, older []string) {
+// then the older ones (embedded, so worked out once).
+var templateMains = sync.OnceValues(func() (current string, older []string) {
 	files, err := renderFiles("templates/go/day", data{Year: 2000, Day: 1, DD: "01", Layout: "d01", LayoutBin: "d01"})
 	if err == nil {
 		for _, f := range files {
@@ -161,7 +162,7 @@ func templateMains() (current string, older []string) {
 		}
 	}
 	return current, older
-}
+})
 
 // CompareMain compares one func main's source file with the template
 // versions.

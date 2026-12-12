@@ -252,6 +252,7 @@ export interface DayView {
   early_code?: EarlyCode; fetched: Fetched; code_dir?: string; // code before unlock; fetch times; the day's dir (managed)
   start?: DayStart; // when you started the day (absent: not yet, or before starts were recorded)
   commit?: CommitStatus; // the day's commits, from git (absent: no code, or no git repo)
+  main_notes?: string[]; // timing = "harness": a solution's main differs from the Go day template (aoc replaces it; scaffold.MainNote)
 }
 /** The day's benchmark of your own code: queued (place in line, why it waits), running (phase, rounds), failed, or cached (nothing measured: the same code was, at reused). */
 export interface BenchStatus {

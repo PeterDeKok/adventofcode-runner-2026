@@ -447,6 +447,9 @@ export function DaySummary(props: { view: DayView }) {
           <div><span>samples</span><span>{view.samples.length === 0 ? "none" : `${pass} pass · ${toConfirm} to confirm`}</span></div>
           <div><span>wrong answers</span><span>{wrong.length ? wrong.join(", ") : "0"}</span></div>
           {code && <div><span>code</span><span title={code.title}>{code.text}</span></div>}
+          {view.main_notes?.map((n) => (
+            <div key={n}><span>main</span><span className="warn" title="aoc times speed runs and benchmarks with a main of its own (timing harness); see the day template's main">{n}</span></div>
+          ))}
           {view.commit && <CommitLine s={view.commit} />}
           <div><span>fetched</span><span><span className="nowrap">story {fetchedAt.story}</span> · <span className="nowrap">input <span className={view.input ? undefined : "warn"} title={view.input ? undefined : "not fetched"}>{fetchedAt.input}</span></span></span></div>
         </div>
