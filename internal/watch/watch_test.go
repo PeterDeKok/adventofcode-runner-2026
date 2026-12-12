@@ -243,24 +243,55 @@ func serve(t *testing.T, l *Loop) (stop func() error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
 	go func() { errc <- l.Serve(ctx) }()
-	return func() error { cancel(); return <-errc }
+	return sync.OnceValue(func() error { cancel(); return <-errc }) // may be called again
 }
 
-// A burst of saves within the debounce is one run.
+// A burst of saves within the debounce is one run. The gaps between saves
+// are a fifth of the debounce, which is long here so a loaded machine does
+// not stretch a gap past it; if one still took half the debounce or more,
+// the machine stalled (the loop may have too, longer), and a split burst
+// is tried again.
 func TestLoopDebouncesABurst(t *testing.T) {
-	// A longer debounce than elsewhere: the burst's gaps (a quarter of it)
-	// must stay inside it on a loaded machine.
-	const debounce = 200 * time.Millisecond
+	const debounce = 500 * time.Millisecond
+	for try := 1; ; try++ {
+		if loopBurst(t, debounce) {
+			return
+		}
+		if try == 5 {
+			t.Fatalf("no burst in %d tries: the machine stalled for half the %s debounce each time", try, debounce)
+		}
+		t.Logf("try %d: the machine stalled mid-burst and the burst split; again", try)
+	}
+}
+
+// loopBurst sends five saves a fifth of debounce apart, then one more,
+// and checks they ran twice. It reports false, checking nothing, when the
+// burst split after a gap took half the debounce.
+func loopBurst(t *testing.T, debounce time.Duration) bool {
+	t.Helper()
 	ch := make(chan string)
 	var log runLog
 	tr := newTracer()
 	stop := serve(t, &Loop{Changes: ch, Debounce: debounce, Idle: time.Minute, Run: log.runner(closed()), trace: tr.trace})
-	for i := 0; i < 5; i++ {
+	defer stop()
+	var prev time.Time
+	stalled := false
+	for i := range 5 {
+		if i > 0 {
+			time.Sleep(debounce / 5) // deliberate: the gaps of a burst
+		}
 		ch <- "d03/main.go"
-		time.Sleep(debounce / 4) // deliberate: the gaps of a burst
+		now := time.Now()
+		if i > 0 && now.Sub(prev) >= debounce/2 {
+			stalled = true
+		}
+		prev = now
 	}
 	m := tr.waitSaved(t, 0, "d03/main.go")
 	if b := tr.all()[0]; b.kind != stepBatch || len(b.paths) != 5 || !b.started {
+		if stalled {
+			return false
+		}
 		t.Fatalf("a burst of 5 saves was not one batch that ran: %+v", tr.all())
 	}
 	if s, _, f := log.counts(); s != 1 || f != 1 {
@@ -272,6 +303,7 @@ func TestLoopDebouncesABurst(t *testing.T) {
 	if s, _, _ := log.counts(); s != 2 {
 		t.Fatalf("a later save gave %d runs in all, want 2", s)
 	}
+	return true
 }
 
 // A newer save cancels the run in progress; the next run starts after the
