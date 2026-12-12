@@ -47,6 +47,9 @@ type watchers struct {
 	m  map[watchKey]*watch.Session
 	// opts are the sessions' timings (tests shorten them).
 	opts watch.Options
+	// detached, if set, is told when a follower has let go of its watcher
+	// (tests wait on it instead of sleeping). Nil outside tests.
+	detached func(*watch.Session)
 }
 
 // watchRun is a watch run in progress, which a command can cancel.
@@ -269,7 +272,12 @@ func (s *Server) handleWatchFollow(w http.ResponseWriter, r *http.Request) {
 	events, unsub := sess.Subscribe()
 	defer unsub()
 	detach := sess.Attach()
-	defer detach()
+	defer func() {
+		detach()
+		if s.watches.detached != nil {
+			s.watches.detached(sess)
+		}
+	}()
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
 	rc := http.NewResponseController(w)

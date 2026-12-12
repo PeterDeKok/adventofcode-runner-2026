@@ -192,6 +192,18 @@ func follow(t *testing.T, r *rig, body any) (*bufio.Scanner, func()) {
 // watcher stops when the CLI lets go, unless the dashboard holds it.
 func TestWatchFollow(t *testing.T) {
 	r, _ := watchRig(t)
+	detached := make(chan *watch.Session, 4)
+	r.s.watches.detached = func(w *watch.Session) { detached <- w }
+	letGo := func() *watch.Session {
+		t.Helper()
+		select {
+		case w := <-detached:
+			return w
+		case <-time.After(10 * time.Second):
+			t.Fatal("the follower never let go")
+		}
+		return nil
+	}
 	sc, done := follow(t, r, map[string]any{"year": 2026, "day": 1, "part": 1})
 	if !sc.Scan() {
 		t.Fatal("no first line")
@@ -215,11 +227,14 @@ func TestWatchFollow(t *testing.T) {
 		}
 	}
 	done()
-	for deadline := time.Now().Add(5 * time.Second); r.s.watchFor(2026, 1, r.s.App.Config.Profile.Repo) != nil; {
-		if time.Now().After(deadline) {
-			t.Fatal("the watcher outlived its only client")
-		}
-		time.Sleep(10 * time.Millisecond)
+	w := letGo()
+	select {
+	case <-w.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher outlived its only client")
+	}
+	if why := w.Stopped(); why != "the last client detached" {
+		t.Fatalf("stopped: %q", why)
 	}
 
 	// Held by the dashboard, it survives the client; a second follower
@@ -235,11 +250,13 @@ func TestWatchFollow(t *testing.T) {
 		t.Fatalf("joined: %s", sc.Bytes())
 	}
 	done()
-	time.Sleep(200 * time.Millisecond)
-	if r.s.watchFor(2026, 1, r.s.App.Config.Profile.Repo) == nil {
-		t.Fatal("the dashboard's watcher stopped with a client")
-	}
+	// Let go: had that stopped the watcher, it would say so after the
+	// dashboard turns it off (the first reason given is kept).
+	w = letGo()
 	r.api("POST", "/api/watch", map[string]any{"day": 1, "part": 1, "on": false}, &resp)
+	if why := w.Stopped(); why != "turned off in the dashboard" {
+		t.Fatalf("the dashboard's watcher stopped with a client: %q", why)
+	}
 }
 
 // A watch run's runs reach the dashboard as they are recorded, not when the
