@@ -364,6 +364,11 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, errors.New("empty command"))
 		return
 	}
+	// Command words in full (a unique prefix runs its command); a line that
+	// does not resolve runs as typed, so the CLI says why.
+	if full, err := cli.Resolve(args); err == nil {
+		args = full
+	}
 	if name, why, bad := refused(args); bad {
 		apiError(w, http.StatusBadRequest, fmt.Errorf("`%s` is not available here: %s", name, why))
 		return

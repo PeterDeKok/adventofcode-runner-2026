@@ -156,12 +156,18 @@ func Run(ctx context.Context, env Env, args []string) int {
 		printHelp(env.Stdout, args)
 		return 0
 	}
-	cmd, rest, path := find(commands, args)
+	cmd, rest, path, err := resolve(commands, args)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "aoc: %v\n", err)
+		return 2
+	}
 	c.path = path
 	if cmd == nil {
 		fmt.Fprintf(env.Stderr, "aoc: unknown command %q (see `aoc help`)\n", args[0])
 		return 2
 	}
+	// The full names from here on: forwarded to the daemon, recorded, shown.
+	args = append(strings.Fields(path), rest...)
 	if cmd.Flags == nil {
 		printCommandHelp(env.Stderr, cmd, path)
 		return 2
@@ -192,7 +198,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 		}
 		return 2
 	}
-	err := run(fs.Args())
+	err = run(fs.Args())
 	if c.app != nil && env.App == nil {
 		c.app.Close() // this process's dev VMs
 	}
@@ -211,14 +217,68 @@ func Run(ctx context.Context, env Env, args []string) int {
 }
 
 func find(cmds []*Command, args []string) (*Command, []string, string) {
+	cmd, rest, path, _ := resolve(cmds, args)
+	return cmd, rest, path
+}
+
+// fullNameOnly lists the commands a prefix never runs: they act outside
+// this machine (submit, team poll pushes) or delete (samples delete and
+// reject, runs prune, cookie delete). Keyed by path.
+var fullNameOnly = map[string]bool{
+	"submit":         true,
+	"team poll":      true,
+	"samples delete": true,
+	"samples reject": true,
+	"runs prune":     true,
+	"cookie delete":  true,
+}
+
+// FullNameOnly returns the paths that need their full name, sorted.
+func FullNameOnly() []string {
+	out := make([]string, 0, len(fullNameOnly))
+	for p := range fullNameOnly {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// resolve walks args down the command tree. A word names a command by its
+// full name, or by a prefix that only one visible command at that level
+// starts with ("ver" is version); an exact name wins over longer ones (run,
+// not runs). An ambiguous prefix is an error listing the matches, and so is
+// a prefix of a full-name-only command. Flags are never prefix-matched. A
+// word that matches nothing ends the walk (a positional argument).
+func resolve(cmds []*Command, args []string) (*Command, []string, string, error) {
 	var cur *Command
 	path := []string{}
 	for len(args) > 0 {
+		w := args[0]
 		var next *Command
+		var matches []*Command
 		for _, c := range cmds {
-			if c.Name == args[0] {
+			if c.Name == w {
 				next = c
+				break
 			}
+			if !c.Hidden && w != "" && !strings.HasPrefix(w, "-") && strings.HasPrefix(c.Name, w) {
+				matches = append(matches, c)
+			}
+		}
+		if next == nil && len(matches) > 1 {
+			names := make([]string, len(matches))
+			for i, m := range matches {
+				names[i] = m.Name
+			}
+			sort.Strings(names)
+			return nil, args, strings.Join(path, " "), fmt.Errorf("%q is ambiguous: %s", strings.Join(append(path, w), " "), strings.Join(names, ", "))
+		}
+		if next == nil && len(matches) == 1 {
+			full := strings.Join(append(append([]string{}, path...), matches[0].Name), " ")
+			if fullNameOnly[full] {
+				return nil, args, strings.Join(path, " "), fmt.Errorf("%q could be %s, which needs its full name: type the full name", strings.Join(append(path, w), " "), full)
+			}
+			next = matches[0]
 		}
 		if next == nil {
 			break
@@ -226,7 +286,18 @@ func find(cmds []*Command, args []string) (*Command, []string, string) {
 		cur, cmds, args = next, next.Sub, args[1:]
 		path = append(path, next.Name)
 	}
-	return cur, args, strings.Join(path, " ")
+	return cur, args, strings.Join(path, " "), nil
+}
+
+// Resolve returns args with each command word written in full ("ver" is
+// "version"), for callers that look at the command name before running it
+// (the dashboard's refusals). The error is the one Run would print.
+func Resolve(args []string) ([]string, error) {
+	_, rest, path, err := resolve(commands, args)
+	if err != nil {
+		return args, err
+	}
+	return append(strings.Fields(path), rest...), nil
 }
 
 // interleave lets flags follow positional arguments ("aoc fetch 5 -year 2025").
