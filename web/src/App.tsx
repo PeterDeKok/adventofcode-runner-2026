@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Calendar, Header, Years } from "./top";
 import { YearView } from "./yearview";
 import { stepDay } from "./yearmodel";
-import { parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
+import { expandPrefix, parseDash, profileLine, scope, type DashCtx } from "./dashcmd";
 import { Api, type YearOverview, type BenchView, type CommandResult, type DayView, type Preview, type Problem, type Sample, type State, type TeamView, type UpdateInfo } from "./api";
 import { cmdOutMax, CommandBar, resultOut, type CmdOut } from "./CommandBar";
 import { LiveLog } from "./outview";
@@ -141,6 +141,9 @@ export function App(props: { token: string }) {
   // The input drawer: the entry it shows (null: closed).
   const [drawer, setDrawer] = useState<string | null>(null);
   const [cmd, setCmd] = useState<string | null>(null);
+  // Whether the bar is open now, for a command that ends after esc hid it (its toast).
+  const cmdOpen = useRef(false);
+  cmdOpen.current = cmd !== null;
   const [last, setLast] = useState<CmdOut | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   // A confirmation the running command waits on; answer resolves it.
@@ -574,7 +577,14 @@ export function App(props: { token: string }) {
   // Dashboard-only commands (goto, view, ...): handled here, never sent.
   // day: the day view's, for its own commands (profile [part]).
   const dashDay = tab === "mine" && view ? view.day : undefined;
-  const dashCtx = useMemo<DashCtx | undefined>(() => state ? { years: state.years, year: state.year, solutions: view?.solutions ?? ["main"], day: dashDay } : undefined, [state, view?.solutions, dashDay]);
+  // The CLI's command names, for the bar's prefixes over both kinds (dashcmd.ts expandPrefix).
+  const [cliNames, setCliNames] = useState<string[] | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    api.complete("").then((c) => { if (live) setCliNames(c.map((x) => x.text.trim())); }, () => undefined);
+    return () => { live = false; };
+  }, [api]);
+  const dashCtx = useMemo<DashCtx | undefined>(() => state ? { years: state.years, year: state.year, solutions: view?.solutions ?? ["main"], day: dashDay, cli: cliNames } : undefined, [state, view?.solutions, dashDay, cliNames]);
   const runDash = useCallback((input: string): CommandResult | null => {
     if (!dashCtx) return null;
     const a = parseDash(input, dashCtx);
@@ -619,7 +629,14 @@ export function App(props: { token: string }) {
   const runCommand = useCallback(async (raw: string): Promise<CommandResult | null> => {
     // "aoc …" runs only as a CLI command, "dashboard …" only as a dashboard one.
     const sc = scope(raw);
-    const input = sc.rest;
+    // A unique prefix of a dashboard command is that command (the CLI resolves its own).
+    const ex = dashCtx ? expandPrefix(sc.rest, dashCtx, sc.only) : sc.rest;
+    if (typeof ex !== "string") {
+      const r: CommandResult = { code: 2, stdout: "", stderr: ex.error + "\n", args: [raw], took_ns: 0, changed: false };
+      setLast(resultOut(r, outputKinds));
+      return r;
+    }
+    const input = ex;
     // profile [part] in the day view: the CLI's profile for the day, part and solution shown (dashcmd.ts).
     const prof = sc.only === "aoc" || !dashCtx ? null : profileLine(input, dashCtx, curPart, curSol);
     const dash = sc.only === "aoc" || prof ? null : runDash(input);
@@ -630,7 +647,7 @@ export function App(props: { token: string }) {
     }
     if (dash) {
       setLast(resultOut(dash, outputKinds));
-      if (cmd === null || dash.code !== 0) setToast(toastFor(dash));
+      if (!cmdOpen.current || dash.code !== 0) setToast(toastFor(dash));
       return dash;
     }
     setBusy(true);
@@ -646,7 +663,7 @@ export function App(props: { token: string }) {
       // Keys and buttons never open the command panel (it takes the focus,
       // so the next hotkeys would be typed into it): a toast says how it
       // went, and : shows the full output.
-      if (cmd === null) setToast(toastFor(res));
+      if (!cmdOpen.current) setToast(toastFor(res));
       await loadState();
       if (day !== null) await loadDay(day);
       // Back to the newest run, unless a run is open: new runs never move
@@ -655,12 +672,12 @@ export function App(props: { token: string }) {
       return res;
     } catch (e) {
       log.append("", (log.count > 0 ? "\n" : "") + String(e instanceof Error ? e.message : e));
-      if (cmd === null) setCmd("");
+      if (!cmdOpen.current) setCmd("");
       return null;
     } finally {
       setBusy(false);
     }
-  }, [api, ask, cmd, curPart, curSol, dashCtx, day, loadDay, loadState, runDash, state?.default_year, year]);
+  }, [api, ask, curPart, curSol, dashCtx, day, loadDay, loadState, runDash, state?.default_year, year]);
 
   const loadOutput = useCallback((id: string) => api.runOutput(view?.day ?? day ?? 1, id), [api, view?.day, day]);
   // The run details read recordings in pages (output.tsx).
@@ -869,9 +886,13 @@ export function App(props: { token: string }) {
         return;
       }
       if (help && e.key !== "?") { if (e.key === "Escape") setHelp(false); return; }
-      // The command bar's input handles its own esc; this one is for when it
-      // lost focus (alt-tab back, a click on the page).
-      if (cmd !== null) { if (e.key === "Escape") { e.preventDefault(); setCmd(null); } return; }
+      // The command bar's input handles its own keys; these are for when it
+      // lost focus (alt-tab back, a click on the page): esc closes it, : goes back to it.
+      if (cmd !== null) {
+        if (e.key === "Escape") { e.preventDefault(); setCmd(null); }
+        if (e.key === ":") { e.preventDefault(); document.getElementById("cmd")?.focus({ preventScroll: true }); }
+        return;
+      }
       const { st, action, wait } = handleKey(keyState.current, e.key, days);
       keyState.current = st;
       setJump(st.pending);
@@ -1142,7 +1163,7 @@ export function App(props: { token: string }) {
           </ErrorBoundary>
         )}
         {cmd !== null && (
-          <CommandBar api={api} initial={cmd} last={fk && last ? { ...last, args: last.args.map((a) => fk.scrub(a)) } : last} mask={fk ? (l) => (l.kind === undefined ? fk.text(l.text) : fk.outputLine(l.text, l.kind)) : undefined} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} />
+          <CommandBar api={api} initial={cmd} last={fk && last ? { ...last, args: last.args.map((a) => fk.scrub(a)) } : last} mask={fk ? (l) => (l.kind === undefined ? fk.text(l.text) : fk.outputLine(l.text, l.kind)) : undefined} day={tab === "mine" ? day ?? undefined : undefined} dash={dashCtx} onClose={() => setCmd(null)} onRun={(l) => runCommand(l)} running={busy} onCancel={() => void cancel()} />
         )}
       </div>
       {toast && (

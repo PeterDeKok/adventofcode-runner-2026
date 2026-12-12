@@ -1,18 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepSel, sameItems, scrollToShow } from "./cmdlist";
-
-describe("keepSel", () => {
-  it("starts a new line's list at the top", () => {
-    expect(keepSel(false, 7, 20)).toBe(0);
-  });
-  it("keeps the selection when the same line's list is refreshed", () => {
-    expect(keepSel(true, 7, 20)).toBe(7);
-  });
-  it("pulls the selection in when the list got shorter", () => {
-    expect(keepSel(true, 7, 3)).toBe(2);
-    expect(keepSel(true, 7, 0)).toBe(0);
-  });
-});
+import { sameItems, scrollToShow } from "./cmdlist";
 
 describe("sameItems", () => {
   const a = [{ text: "run ", help: "run a day" }, { text: "submit ", help: "submit" }];

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api, CommandResult, Completion } from "./api";
 import { LiveLog, type ViewLine } from "./outview";
-import { OutViewer } from "./outviewer";
+import { OutViewer, type OutViewerCtl } from "./outviewer";
 import { completeDash, dashCommands, profileCommand, scope, scopePrefixes, type DashCtx } from "./dashcmd";
-import { keepSel, sameItems, scrollToShow } from "./cmdlist";
+import { sameItems, scrollToShow } from "./cmdlist";
+import { barDone, barItems, barKey, barType, current, initBar, listShown, viewerKey, type BarAction } from "./barkeys";
 
 const HISTORY_KEY = "aoc.history";
 
@@ -36,18 +37,21 @@ export function CommandBar(props: {
   mask?: (l: ViewLine) => string;
   day?: number; // the day in view: suggested where a command takes a DAY
   dash?: DashCtx; // for the dashboard-only commands (goto, view, ...)
+  running?: boolean; // a command started from the bar runs (it may have been closed and opened again meanwhile)
+  onCancel?: () => void; // x while it runs
 }) {
-  const [line, setLine] = useState(props.initial);
-  const [items, setItems] = useState<Completion[]>([]);
-  const [sel, setSel] = useState(0);
-  const [hist] = useState(loadHistory);
-  const [hpos, setHpos] = useState(-1);
-  const [busy, setBusy] = useState(false);
+  const [st, setSt] = useState(() => initBar(props.initial, loadHistory()));
   const input = useRef<HTMLInputElement>(null);
+  const viewer = useRef<OutViewerCtl | null>(null);
+  const focusInput = () => input.current?.focus({ preventScroll: true });
+  const line = st.line;
+  const busy = st.busy || !!props.running;
+  const items = current(st);
+  const shown = listShown(st);
 
   useEffect(() => {
     const before = document.activeElement;
-    input.current?.focus({ preventScroll: true });
+    focusInput();
     return () => {
       if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus({ preventScroll: true });
     };
@@ -56,13 +60,13 @@ export function CommandBar(props: {
   // which refreshes this list. Only a new line, or moving the selection,
   // scrolls the list: a refresh leaves where the user scrolled it alone.
   const list = useRef<HTMLDivElement>(null);
-  const shownFor = useRef<string | null>(null);
-  const [shown, setShown] = useState(0); // bumped when a new line's list is shown
   useEffect(() => {
     const l = list.current;
-    const it = l?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (l && it) l.scrollTop = scrollToShow(it.offsetTop, it.offsetHeight, l.scrollTop, l.clientHeight);
-  }, [sel, shown]);
+    if (!l) return;
+    const it = l.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (it) l.scrollTop = scrollToShow(it.offsetTop, it.offsetHeight, l.scrollTop, l.clientHeight);
+    else if (st.sel === null) l.scrollTop = 0;
+  }, [st.sel, st.itemsFor]);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
@@ -77,11 +81,10 @@ export function CommandBar(props: {
       const merge = (c: Completion[]) => [...prefixes, ...dash, ...pre(c).filter((x) => !dash.some((d) => d.text === x.text))].sort((a, b) => a.text.localeCompare(b.text));
       const show = (c: Completion[]) => {
         const next = merge(c);
-        const same = shownFor.current === line;
-        shownFor.current = line;
-        setItems((prev) => sameItems(prev, next) ? prev : next);
-        setSel((s) => keepSel(same, s, next.length));
-        if (!same) setShown((n) => n + 1);
+        setSt((s) => {
+          const n = barItems(s, next, line);
+          return n.itemsFor === s.itemsFor && sameItems(s.items, next) && n.sel === s.sel ? s : n;
+        });
       };
       if (sc.only === "dashboard") { show([]); return; }
       props.api.complete(sc.rest, props.day)
@@ -91,44 +94,53 @@ export function CommandBar(props: {
     return () => { live = false; clearTimeout(t); };
   }, [line, props.api, props.day, props.dash]);
 
-  async function run() {
-    const l = line.trim();
-    if (!l || busy) return;
-    if (hist[hist.length - 1] !== l) { hist.push(l); saveHistory(hist); }
-    setHpos(-1);
-    setBusy(true);
+  async function run(l: string) {
+    let ok = false;
     try {
       const res = await props.onRun(l);
-      if (res && res.code === 0) setLine("");
+      ok = !!res && res.code === 0;
     } finally {
-      setBusy(false);
-      input.current?.focus({ preventScroll: true });
+      setSt((s) => barDone(s, ok));
+      // The input is never disabled, so the focus can come back here.
+      focusInput();
+    }
+  }
+
+  function act(a: BarAction | undefined) {
+    if (!a) return;
+    switch (a.kind) {
+      case "run": void run(a.line); return;
+      case "close": props.onClose(); return;
+      case "cancel": props.onCancel?.(); return;
+      case "viewer": {
+        const v = viewer.current;
+        if (!v) return;
+        if (a.op === "start") v.start(); else if (a.op === "end") v.end(); else if (a.op === "search") v.search();
+        else if (a.op === "next") v.next(); else v.prev();
+      }
     }
   }
 
   function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    switch (e.key) {
-      case "Escape": e.preventDefault(); props.onClose(); return;
-      case "Enter": e.preventDefault(); void run(); return;
-      case "Tab":
-        e.preventDefault();
-        if (items.length) setLine(items[sel].text);
-        return;
-      case "ArrowDown":
-        e.preventDefault();
-        if (items.length) setSel(Math.min(sel + 1, items.length - 1));
-        return;
-      case "ArrowUp": {
-        e.preventDefault();
-        // Up walks the suggestions back to the first; from there, history.
-        if (items.length && sel > 0) { setSel(sel - 1); return; }
-        if (!hist.length) return;
-        const p = hpos === -1 ? hist.length - 1 : Math.max(0, hpos - 1);
-        setHpos(p);
-        setLine(hist[p]);
-        return;
-      }
-    }
+    const r = barKey({ ...st, busy }, { key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey },
+      { viewer: viewer.current !== null, viewerQuery: viewer.current?.hasQuery() ?? false });
+    if (!r.handled) return;
+    e.preventDefault();
+    e.stopPropagation(); // the page's keys never see the bar's (its esc would blur the input)
+    if (r.st.hist !== st.hist) saveHistory(r.st.hist);
+    // busy is the bar's own; a run started elsewhere (props.running) is not.
+    setSt({ ...r.st, busy: r.action?.kind === "run" ? true : st.busy });
+    act(r.action);
+  }
+
+  // Keys while the viewer has the focus (a click on the output): its own,
+  // and esc or : back to the input. Its search box handles its own keys.
+  function onOutputKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).tagName === "INPUT") return;
+    const k = { key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey };
+    if (e.key === "Escape" || e.key === ":") { e.preventDefault(); e.stopPropagation(); focusInput(); return; }
+    const op = viewerKey(k, viewer.current?.hasQuery() ?? false);
+    if (op) { e.preventDefault(); e.stopPropagation(); act({ kind: "viewer", op }); }
   }
 
   const last = props.last;
@@ -137,22 +149,22 @@ export function CommandBar(props: {
   return (
     <section aria-label="Command bar" className="cmdbar">
       {(busy || (last && last.log.count > 0)) && (
-        <div className="output">
+        <div className="output" onKeyDown={onOutputKey}>
           {last && <div className="muted">:{last.args.join(" ")}</div>}
           {last && last.log.count > 0 && (
-            <OutViewer source={last.log} live height={Math.round(window.innerHeight * 0.36)} mask={props.mask}
+            <OutViewer source={last.log} live height={Math.round(window.innerHeight * 0.36)} mask={props.mask} ctl={viewer} onEscape={focusInput}
               note={last.log.dropped ? `${last.log.dropped.toLocaleString()} earlier lines dropped here (the run's recording keeps its output)` : undefined} />
           )}
-          {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels</span>}
+          {busy && <span className="muted">running… <kbd>x</kbd> or <kbd>ctrl-c</kbd> cancels · <kbd>esc</kbd> hides the bar, the run goes on</span>}
         </div>
       )}
-      {items.length > 0 && (
+      {shown && (
         <div role="listbox" className="suggestions" ref={list}>
           {items.map((c, i) => {
             const dashOnly = c.help.startsWith("dashboard: ");
             return (
-              <div key={c.text} role="option" aria-selected={i === sel} className={"item" + (i === sel ? " sel" : "")}
-                onMouseDown={(e) => { e.preventDefault(); setLine(c.text); input.current?.focus({ preventScroll: true }); }}>
+              <div key={c.text} role="option" aria-selected={i === st.sel} className={"item" + (i === st.sel ? " sel" : "")}
+                onMouseDown={(e) => { e.preventDefault(); setSt((s) => barType(s, c.text)); focusInput(); }}>
                 <span className="t">{c.text}</span>
                 <span className="muted">{dashOnly && <span className="tag">dashboard</span>}{dashOnly ? c.help.slice(11) : c.help}</span>
               </div>
@@ -162,11 +174,11 @@ export function CommandBar(props: {
       )}
       <div className="input-row">
         <label htmlFor="cmd">:</label>
-        <input id="cmd" ref={input} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey}
-          autoComplete="off" spellCheck={false} aria-autocomplete="list" disabled={busy} />
-        <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>enter</kbd> run · <kbd>esc</kbd> close</span>
+        <input id="cmd" ref={input} value={line} onChange={(e) => setSt((s) => barType(s, e.target.value))} onKeyDown={onKey}
+          autoComplete="off" spellCheck={false} aria-autocomplete="list" aria-busy={busy} />
+        <span className="muted" style={{ fontSize: 13 }}><kbd>tab</kbd> complete · <kbd>↑</kbd><kbd>↓</kbd> pick · <kbd>enter</kbd> run · <kbd>esc</kbd> {shown ? "hide list" : "close"}</span>
       </div>
-      <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI · results land in the runs list and submit card · history <kbd>↑</kbd></div>
+      <div className="foot">Same grammar as the <span style={{ color: "var(--text)" }}>aoc</span> CLI (a unique prefix runs its command) · history <kbd>↑</kbd> on an empty line, <kbd>ctrl-p</kbd> <kbd>ctrl-n</kbd> · output <kbd>g</kbd> <kbd>G</kbd> <kbd>/</kbd> <kbd>n</kbd> <kbd>N</kbd> on an empty line</div>
     </section>
   );
 }
@@ -200,7 +212,7 @@ export function CommandRef(props: { api: Api; onPick: (line: string) => void }) 
   );
   return (
     <div className="cmd-ref">
-      <div className="muted" style={{ margin: "16px 0 8px" }}>-- commands -- <span>(<kbd>:</kbd> opens the command bar; <kbd>tab</kbd> completes; start with <code>aoc</code> or <code>dashboard</code> to narrow to one kind)</span></div>
+      <div className="muted" style={{ margin: "16px 0 8px" }}>-- commands -- <span>(<kbd>:</kbd> opens the command bar; <kbd>tab</kbd> completes; a unique prefix runs its command (submit and deleting commands need their full name); start with <code>aoc</code> or <code>dashboard</code> to narrow to one kind)</span></div>
       <div className="cmd-group">{(cli ?? []).map((c) => row(c, false))}</div>
       <div className="muted" style={{ margin: "12px 0 8px" }}><span className="tag">dashboard</span>only here, never sent to the CLI</div>
       <div className="cmd-group">{dashCommands.map((c) => row(c, true))}</div>

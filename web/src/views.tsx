@@ -620,7 +620,12 @@ export const allKeys: [string, string][] = [
   ["G", "go to the day that unlocks next (from 10 minutes before, until you have been there; the solve strip, or the strip at the top)"],
   ["X", "skip the announced code creation (\"creating d02/ in 30 s\"; that day only, n still starts it)"],
   ["v", "next view: Mine, Team, Settings"], ["[ / ]", "older / newer event year"], ["r (Team)", "sync the stats repo"],
-  [":", "command bar (the aoc CLI grammar)"], ["?", "the keys tab (the day view), this help elsewhere"], ["esc", "close"],
+  [":", "command bar (the aoc CLI grammar; a unique prefix runs its command, but submit and deleting commands need their full name); with the bar open but not focused, back to its input"], ["?", "the keys tab (the day view), this help elsewhere"], ["esc", "close"],
+  [": tab", "complete from the suggestions for what is typed"], [": ↑ / ↓", "move through the suggestions (none is picked until you move); on an empty line ↑ is history"],
+  [": enter", "run the picked suggestion when it is a whole command, else what is typed; blocked while a command runs"],
+  [": ctrl-p / ctrl-n", "older / newer history at any time; ↓ past the newest comes back to the half-typed line"],
+  [": esc", "hide the suggestions, then close the bar; while a command runs, hide the bar (the run goes on and its toast shows)"],
+  [": g / G, /, n / N", "on an empty line, or with the output focused: output start / end, search, next / previous match (esc in the search: back to the input)"],
 ];
 
 /** The "about" part of the help overlay: version and self-update. */

@@ -2,7 +2,7 @@
 // a time, so a 256 MiB recording or a command printing for minutes costs
 // what a screenful does. Jump to start or end, search with next/previous,
 // and (live) follow the end while you are at it.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { parseAnsi, type Style } from "./ansi";
 import { atEnd, scrollTopFor, windowAt, type LineSource, type ViewLine } from "./outview";
 
@@ -23,15 +23,24 @@ function Line(props: { line: ViewLine; text: string }) {
   return <>{segs.map((s, i) => <span key={i} style={css(s.style)}>{s.text}</span>)}</>;
 }
 
+/** The viewer's keys, for the command bar (barkeys.ts ViewerOp). */
+export interface OutViewerCtl {
+  start(): void; end(): void; search(): void; next(): void; prev(): void;
+  hasQuery(): boolean;
+}
+
 /**
  * Draws source in a box at most height px tall (shorter when the lines are
  * fewer). live: follows the end while scrolled to it (scrolling up stops
  * that; [end] or scrolling back down resumes it). mask: the text to draw
  * for a line (public mode). note: said after the line count.
+ * ctl: set to the viewer's keys while it is shown. onEscape: esc in the
+ * search box (default: leave the box).
  */
 export function OutViewer(props: {
   source: LineSource; height: number; live?: boolean;
   mask?: (l: ViewLine) => string; note?: string; empty?: string; tools?: ReactNode;
+  ctl?: MutableRefObject<OutViewerCtl | null>; onEscape?: () => void;
 }) {
   const { source } = props;
   const [, setTick] = useState(0);
@@ -117,6 +126,20 @@ export function OutViewer(props: {
     }
   };
 
+  const qBox = useRef<HTMLInputElement>(null);
+  // Fresh closures every render (find reads q and hit).
+  useEffect(() => {
+    if (!props.ctl) return;
+    props.ctl.current = {
+      start: toStart, end: toEnd, search: () => qBox.current?.focus({ preventScroll: true }),
+      next: () => void find(false), prev: () => void find(true), hasQuery: () => q.trim() !== "",
+    };
+  });
+  useEffect(() => {
+    const ctl = props.ctl;
+    return () => { if (ctl) ctl.current = null; };
+  }, [props.ctl]);
+
   const rows: ReactNode[] = [];
   for (let i = win.first; i < win.first + win.n; i++) {
     const l = source.line(i);
@@ -130,11 +153,11 @@ export function OutViewer(props: {
         {props.tools}
         <button className="link-btn" onClick={toStart} title="the first line">[start]</button>
         <button className="link-btn" onClick={toEnd} title={props.live ? "the last line, and follow it" : "the last line"}>[end]</button>
-        <input className="outview-q" value={q} placeholder="search" aria-label="search the output" spellCheck={false}
+        <input ref={qBox} className="outview-q" value={q} placeholder="search" aria-label="search the output" spellCheck={false}
           onChange={(e) => { setQ(e.target.value); setHit(null); setSearchNote(""); }}
           onKeyDown={(e) => {
             if (e.key === "Enter") { e.preventDefault(); void find(e.shiftKey); }
-            else if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur(); }
+            else if (e.key === "Escape") { e.preventDefault(); if (props.onEscape) props.onEscape(); else e.currentTarget.blur(); }
             e.stopPropagation();
           }} />
         <button className="link-btn" onClick={() => void find(true)} title="previous match (shift-enter)" disabled={!q}>[prev]</button>
