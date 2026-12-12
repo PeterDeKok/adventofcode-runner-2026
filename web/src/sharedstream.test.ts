@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PERF_TIMEOUT_MS } from "./expectfast";
 import { STALE_STREAM_MS, type Source } from "./eventstream";
 import { LEADER_SILENT_MS, REJOIN_MS, LINGER_MS, TAKEOVER_JITTER_MS, eventHub, type Locks, type EventHub } from "./sharedstream";
 
@@ -189,7 +190,7 @@ describe("eventHub", () => {
     await b.beat(10 * 60_000);
     expect(b.tabs.reduce((n, tb) => n + tb.sources.length, 0)).toBe(1);
     for (const tb of b.tabs) expect(tb.changes).toEqual(["watch:4"]);
-  });
+  }, PERF_TIMEOUT_MS); // no timed bound, but ten simulated minutes of eight tabs is heavy
 
   it("hands the stream on when the leader tab closes, and every tab reloads", async () => {
     const b = await started(4);

@@ -1,6 +1,7 @@
 // The output viewer, rendered without a DOM (node environment): a screen
 // of lines, never all of them.
 import { describe, expect, it } from "vitest";
+import { PERF_TIMEOUT_MS } from "./expectfast";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LiveLog } from "./outview";
 import { LINE_H, OutViewer } from "./outviewer";
@@ -21,7 +22,7 @@ describe("OutViewer", () => {
     expect(html).toContain("1–21 of 1,000,000 lines");
     expect(html).toContain("[start]");
     expect(html).toContain('aria-label="search the output"');
-  });
+  }, PERF_TIMEOUT_MS); // no timed bound, but building a million lines is heavy
 
   it("is as short as its lines, marks stderr, fakes what it draws when asked", () => {
     const log = new LiveLog(Infinity, { schedule: () => undefined });

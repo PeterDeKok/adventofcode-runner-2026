@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectFast, PERF_TIMEOUT_MS } from "./expectfast";
 import { endStyle, parseAnsi } from "./ansi";
 import {
   atEnd, frameThrottle, keepPages, lineMax, LiveLog, matcher, maxScrollPx, PagedSource, pageLines, scrollTopFor, styleAfter, trimLine, windowAt,
@@ -106,8 +107,8 @@ describe("LiveLog", () => {
     const took = performance.now() - t0;
     expect(log.count + log.dropped).toBe(Math.round(sent / line.length));
     expect(log.count * line.length).toBeLessThanOrEqual(16 << 20);
-    expect(took).toBeLessThan(8000);
-  });
+    expectFast(took, 8000, "64 MiB into LiveLog");
+  }, PERF_TIMEOUT_MS);
 });
 
 // A recording "of hundreds of MiB" modelled cheaply: its pages are made up
@@ -199,9 +200,9 @@ describe("PagedSource", () => {
     let sum = 0;
     for (let i = 0; i < 1_000_000; i++) sum += src.pageOf((i * 7919) % src.count);
     expect(sum).toBeGreaterThan(0);
-    expect(performance.now() - t1).toBeLessThan(2000);
-    expect(performance.now() - t0).toBeLessThan(10000);
-  });
+    expectFast(performance.now() - t1, 2000, "a million pageOf lookups");
+    expectFast(performance.now() - t0, 10000, "the whole 256 MiB recording walk");
+  }, PERF_TIMEOUT_MS);
 });
 
 describe("window maths", () => {

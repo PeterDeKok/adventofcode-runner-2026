@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectFast, PERF_TIMEOUT_MS } from "./expectfast";
 import { fileNotes, frameCounter, FrameModel, rowText, type Shown } from "./framemodel";
 import { color256 } from "./ansi";
 import { parseData, type Frames } from "./viz";
@@ -244,7 +245,7 @@ describe("frame model", () => {
     expect(texts(new FrameModel(d).frame(1))).toEqual(["..#", "", "ab"]);
   });
 
-  // The timed bounds are the asserts below; the 30 s timeout covers building the fixture.
+  // The timed bounds are the asserts below; the timeout covers them all plus building the fixture.
   it("steps through a 1000x1000 file of a few hundred frames quickly", () => {
     const w = new Writer();
     const r = rng(7);
@@ -263,8 +264,8 @@ describe("frame model", () => {
     const t3 = performance.now();
     expect(rowText(m.frame(299).rows[0])).toBe(g[0].join(""));
     // Generous bounds (slow CI machines); typical numbers are a tenth of these.
-    expect(t1 - t0).toBeLessThan(5000);
-    expect((t2 - t1) / 300).toBeLessThan(50);
-    expect(t3 - t2).toBeLessThan(2000);
-  }, 30_000);
+    expectFast(t1 - t0, 5000, "parsing 300 frames of 1000x1000");
+    expectFast((t2 - t1) / 300, 50, "one frame step (mean of 300)");
+    expectFast(t3 - t2, 2000, "seeking back to frames 250 and 249");
+  }, PERF_TIMEOUT_MS);
 });
