@@ -244,6 +244,7 @@ describe("frame model", () => {
     expect(texts(new FrameModel(d).frame(1))).toEqual(["..#", "", "ab"]);
   });
 
+  // The timed bounds are the asserts below; the 30 s timeout covers building the fixture.
   it("steps through a 1000x1000 file of a few hundred frames quickly", () => {
     const w = new Writer();
     const r = rng(7);
@@ -265,5 +266,5 @@ describe("frame model", () => {
     expect(t1 - t0).toBeLessThan(5000);
     expect((t2 - t1) / 300).toBeLessThan(50);
     expect(t3 - t2).toBeLessThan(2000);
-  });
+  }, 30_000);
 });
