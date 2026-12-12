@@ -65,6 +65,43 @@ type Edits struct {
 
 	Debounce, Rescan, Poll time.Duration
 	ForcePoll              bool
+
+	// trace, if set, is told each step of the loop as it finishes; tests
+	// wait on it instead of sleeping. Nil outside tests.
+	trace func(editStep)
+}
+
+// editStep is one finished step of the loop, for trace.
+type editStep struct {
+	kind editStepKind
+	// dirs are the directories watched from now on (editReady).
+	dirs []string
+	// path is the change received (editChange).
+	path string
+	// day was looked at (editChecked): own is its own files' hash then
+	// ("" when it was not waiting or had no files), started whether the
+	// look recorded its start.
+	day     int
+	own     string
+	started bool
+}
+
+type editStepKind int
+
+const (
+	// editReady: a scan is done, its watch is set up and its appeared days
+	// checked, and the next rescan is set on the clock.
+	editReady editStepKind = iota
+	// editChange: a change from the watch was taken in.
+	editChange
+	// editChecked: a day was looked at.
+	editChecked
+)
+
+func (e *Edits) step(s editStep) {
+	if e.trace != nil {
+		e.trace(s)
+	}
 }
 
 // Run watches until ctx ends, or until every day of the year has a start,
@@ -116,6 +153,9 @@ func (e *Edits) Run(ctx context.Context) {
 			e.check(d, base)
 		}
 		rescan := e.Clock.After(sc.next)
+		if e.trace != nil {
+			e.step(editStep{kind: editReady, dirs: slices.Clone(spec.Dirs)})
+		}
 	wait:
 		for {
 			select {
@@ -136,6 +176,7 @@ func (e *Edits) Run(ctx context.Context) {
 				if len(pending) > 0 {
 					debounce.Reset(e.Debounce)
 				}
+				e.step(editStep{kind: editChange, path: p})
 			case <-debounce.C:
 				started := false
 				for d := range pending {
@@ -268,34 +309,42 @@ func (e *Edits) waiting(now time.Time) []int {
 // is new: different from when last looked at and from the template. It
 // reports whether it recorded a start.
 func (e *Edits) check(day int, base map[int]string) bool {
+	own, wrote := e.look(day, base)
+	e.step(editStep{kind: editChecked, day: day, own: own, started: wrote})
+	return wrote
+}
+
+// look is check without the trace; own is the day's own files' hash it
+// looked at ("" when it did not get that far).
+func (e *Edits) look(day int, base map[int]string) (own string, wrote bool) {
 	now := e.Clock.Now()
 	if !Waiting(e.DataDir, e.Year, day, now) {
 		delete(base, day)
-		return false
+		return "", false
 	}
 	c, err := contract.Find(e.Repo())
 	if err != nil {
-		return false
+		return "", false
 	}
 	own, full, ok := dayHashes(c, day)
 	if own == base[day] {
-		return false // the same bytes as before: no change
+		return own, false // the same bytes as before: no change
 	}
 	base[day] = own
 	if !ok {
-		return false // the day's files went away: nothing written
+		return own, false // the day's files went away: nothing written
 	}
 	if t := e.template(day); t != "" && full == t {
-		return false // the untouched template: written, not worked on
+		return own, false // the untouched template: written, not worked on
 	}
-	_, wrote, err := Start(e.DataDir, e.Year, day, Edit, "", now)
+	_, wrote, err = Start(e.DataDir, e.Year, day, Edit, "", now)
 	if err != nil {
 		e.Log.Warn("recording the day's start", "year", e.Year, "day", day, "err", err)
 	}
 	if wrote && e.Started != nil {
 		e.Started(day)
 	}
-	return wrote
+	return own, wrote
 }
 
 // dayHashes hashes a day's code: own, its own directories' files only (""
