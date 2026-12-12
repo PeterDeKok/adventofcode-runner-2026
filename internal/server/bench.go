@@ -175,10 +175,13 @@ type benchJobRequest struct {
 	Solution string `json:"solution,omitempty"` // with mine: "" main, "all"
 	// Stale (with mine) re-benchmarks the year's stale parts (aoc bench
 	// -stale): Older adds benchmarks of an older method, Commit leaves out
-	// days with uncommitted own code (the commit dialog's offer).
+	// days with uncommitted own code (the commit dialog's offer), All
+	// adds the left-out parts that are solved (aoc bench -stale -all, the
+	// dialog's [a]).
 	Stale  bool `json:"stale,omitempty"`
 	Older  bool `json:"older,omitempty"`
 	Commit bool `json:"commit,omitempty"`
+	All    bool `json:"all,omitempty"`
 }
 
 // handleBenchStale is the stale re-bench the confirm shows (nothing is
@@ -373,13 +376,13 @@ func (s *Server) handleBenchJob(w http.ResponseWriter, r *http.Request) {
 	j := bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: s.year(r),
 		Members: req.Members, Days: req.Days, Force: req.Force}
 	if req.Mine && req.Stale {
-		st, err := a.StaleBench(j.Year, stale.Options{Older: req.Older, Commit: req.Commit})
+		st, err := a.StaleBench(j.Year, stale.Options{Older: req.Older, Commit: req.Commit, All: req.All})
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err)
 			return
 		}
-		if st.Parts == 0 {
-			apiError(w, http.StatusBadRequest, errors.New("nothing is stale"))
+		if st.Count() == 0 {
+			apiError(w, http.StatusBadRequest, errors.New(st.What()))
 			return
 		}
 		if j, err = a.StaleJob(st); err != nil {

@@ -48,12 +48,28 @@ func TestStaleBench(t *testing.T) {
 		}
 		return s
 	}
+	// Solved, never benchmarked: not current, benchmarked only with -all.
+	// Part 2 is not solved: listed (second) as such, never counted.
+	s := plan(stale.Options{})
+	if s.Parts != 0 || s.NotCurrent != 1 || s.AllParts != 1 || len(s.Excluded) != 2 || s.Excluded[0].Code != stale.NeverBenched || s.Excluded[1].Code != stale.NotSolved ||
+		s.AllSummary != "1 part over 1 day (all benched anyway), 1 measurement" || s.AllEstimate <= 0 {
+		t.Fatalf("never benched: %+v", s)
+	}
+	if j, err := c.a.StaleJob(s); err != nil || len(j.Mine.Only) != 0 {
+		t.Fatalf("job without -all: %+v %v", j.Mine, err)
+	}
+	s = plan(stale.Options{All: true})
+	if j, err := c.a.StaleJob(s); err != nil || !reflect.DeepEqual(j.Days, []int{3}) || !reflect.DeepEqual(j.Mine.Only, []bench.Target{{Day: 3, Part: 1, Anyway: true}}) ||
+		!strings.HasPrefix(s.Confirm(), "Benchmark 1 part over 1 day (all benched anyway), 1 measurement, ~") {
+		t.Fatalf("-all job: %+v %v %q", j.Mine, err, s.Confirm())
+	}
+
 	add(repofiles.ContractOwnHash(ct, 3), false)
-	if s := plan(stale.Options{}); s.Parts != 0 || s.Summary != "nothing is stale" {
+	if s := plan(stale.Options{}); s.Parts != 0 || s.Summary != "nothing is stale" || s.NotCurrent != 0 {
 		t.Fatalf("current: %+v", s)
 	}
 	os.WriteFile(filepath.Join(c.repo, "lib", "grid.go"), []byte("package lib // faster\n"), 0o644)
-	s := plan(stale.Options{})
+	s = plan(stale.Options{})
 	if s.Parts != 1 || s.Word != "lib" || s.Summary != "1 part over 1 day, 1 measurement" || !strings.HasPrefix(s.Units[0].Why, "lib changed") || s.Estimate <= 0 {
 		t.Fatalf("lib: %+v", s)
 	}
@@ -77,7 +93,7 @@ func TestStaleBench(t *testing.T) {
 	if s := plan(stale.Options{}); s.Parts != 1 {
 		t.Fatalf("dirty own code: %+v", s)
 	}
-	if s := plan(stale.Options{Commit: true}); s.Parts != 0 || len(s.Excluded) != 1 || s.Excluded[0].Code != stale.Uncommitted {
+	if s := plan(stale.Options{Commit: true}); s.Parts != 0 || len(s.Excluded) != 2 || s.Excluded[0].Code != stale.Uncommitted {
 		t.Fatalf("commit time: %+v", s)
 	}
 
@@ -88,7 +104,7 @@ func TestStaleBench(t *testing.T) {
 		t.Fatalf("old result, own code as committed: %+v", s)
 	}
 	os.WriteFile(filepath.Join(c.repo, "d03", "main.go"), []byte("package main // edited again\n"), 0o644)
-	if s := plan(stale.Options{}); s.Parts != 0 || len(s.Excluded) != 1 || s.Excluded[0].Code != stale.OwnChanged {
+	if s := plan(stale.Options{}); s.Parts != 0 || len(s.Excluded) != 2 || s.Excluded[0].Code != stale.OwnChanged {
 		t.Fatalf("old result, own code changed: %+v", s)
 	}
 }

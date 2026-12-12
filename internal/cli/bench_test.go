@@ -86,22 +86,39 @@ func TestMetricsLineTimingFallback(t *testing.T) {
 	}
 }
 
-// aoc bench -stale lists each stale part with its reasons and each part
-// left out with its reason.
+// aoc bench -stale lists each stale part with its reasons, then the parts
+// not current but left out with why (+: -all benchmarks it anyway), then
+// the parts not solved; -all (dry run) says what its job is.
 func TestPrintStale(t *testing.T) {
-	var out strings.Builder
-	c := &Ctx{Env: Env{Stdout: &out}}
-	printStale(c, app.Stale{Year: 2026, Parts: 1, Summary: "1 part over 1 day, 2 measurements", Estimate: 30,
+	s := app.Stale{Year: 2026, Parts: 1, Summary: "1 part over 1 day, 2 measurements", Estimate: 30,
+		AllParts: 2, AllSummary: "2 parts over 2 days (1 stale, 1 benched anyway), 4 measurements", AllEstimate: 60,
 		Report: stale.Report{
-			Units:    []stale.Unit{{Day: 4, Part: 2, Reasons: []string{stale.Shared, stale.Input}, Why: "lib changed since its benchmark; 1 input without a benchmark of this code", Measurements: 2}},
-			Excluded: []stale.Excluded{{Day: 5, Part: 1, Solution: "fast", Code: stale.OwnUnknown, Why: "cannot tell"}},
-			Unknown:  1,
-		}})
+			Units: []stale.Unit{{Day: 4, Part: 2, Reasons: []string{stale.Shared, stale.Input}, Why: "lib changed since its benchmark; 1 input without a benchmark of this code", Measurements: 2}},
+			Excluded: []stale.Excluded{{Day: 5, Part: 1, Solution: "fast", Code: stale.OwnUnknown, Why: "cannot tell"},
+				{Day: 8, Part: 1, Code: stale.NeverBenched, Why: "never benchmarked on your input", Anyway: true, Measurements: 2},
+				{Day: 9, Part: 2, Code: stale.NotSolved, Why: "not solved: no accepted answer for your input"}},
+			Unknown: 1, Anyway: 1, AnywayMeasurements: 2,
+		}}
+	show := func(s app.Stale) string {
+		var out strings.Builder
+		printStale(&Ctx{Env: Env{Stdout: &out}}, s)
+		return out.String()
+	}
+	out := show(s)
 	for _, want := range []string{"stale benchmarks, 2026: 1 part over 1 day, 2 measurements, ~30 s\n",
 		"  d04 p2         lib changed since its benchmark; 1 input without a benchmark of this code (2 measurements)\n",
-		"left out:\n  d05 p1 (fast)  cannot tell\n", "1 part unknown"} {
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("missing %q in:\n%s", want, out.String())
+		"not current, left out: 2 parts; + -all benchmarks it anyway (1 part, 2 measurements)\n    d05 p1 (fast)  cannot tell\n  + d08 p1         never benchmarked on your input\n",
+		"not solved, never benchmarked by -stale:\n    d09 p2         not solved", "1 part unknown",
+		"aoc bench -stale -all: 2 parts over 2 days (1 stale, 1 benched anyway), 4 measurements, ~60 s\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+	s.All = true
+	if out := show(s); !strings.Contains(out, "\n-all: 2 parts over 2 days (1 stale, 1 benched anyway), 4 measurements, ~60 s\n") || strings.Contains(out, "aoc bench -stale -all") {
+		t.Fatalf("-all:\n%s", out)
+	}
+	if s.Confirm() != "Benchmark 2 parts over 2 days (1 stale, 1 benched anyway), 4 measurements, ~60 s?" || s.Count() != 2 {
+		t.Fatalf("confirm %q", s.Confirm())
 	}
 }

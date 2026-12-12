@@ -510,11 +510,12 @@ func TestBenchStale(t *testing.T) {
 		Input: in.ID, Personal: true, Code: "before-a-lib-change", OwnCode: repofiles.ContractOwnHash(c, 1), Verdict: runs.Correct, Bench: "canonical",
 		WallNS: []int64{1, 1, 1}, Protocol: bench.Protocol, Answers: []string{"42"}})
 	var ov struct {
-		Stale int `json:"stale"`
+		Stale      int `json:"stale"`
+		NotCurrent int `json:"not_current"`
 	}
 	r.api("GET", "/api/year", nil, &ov)
-	if ov.Stale != 1 {
-		t.Fatalf("year overview: %d stale", ov.Stale)
+	if ov.Stale != 1 || ov.NotCurrent != 1 {
+		t.Fatalf("year overview: %+v", ov)
 	}
 	var st app.Stale
 	r.api("GET", "/api/bench/stale", nil, &st)

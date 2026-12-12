@@ -16,7 +16,8 @@ import (
 // Stale is a stale re-bench as the CLI, the dashboard's confirm and the
 // commit dialog show it: the report, the word for the shared-code change
 // ("lib" when only files under lib/ changed, else "shared code"), and
-// what it would cost.
+// what it would cost; the same for -all ([a]: the left-out parts that are
+// solved, benchmarked anyway).
 type Stale struct {
 	stale.Report
 	Year     int    `json:"year"`
@@ -24,14 +25,40 @@ type Stale struct {
 	Word     string `json:"word"`
 	Summary  string `json:"summary"`  // "4 parts over 3 days, 9 measurements"
 	Estimate int64  `json:"estimate"` // seconds, roughly
-	Older    bool   `json:"older,omitempty"`
-	Commit   bool   `json:"commit,omitempty"`
+	// AllParts, AllSummary and AllEstimate are the -all job's.
+	AllParts    int    `json:"all_parts"`
+	AllSummary  string `json:"all_summary"`
+	AllEstimate int64  `json:"all_estimate"`
+	Older       bool   `json:"older,omitempty"`
+	Commit      bool   `json:"commit,omitempty"`
+	// All: the job is the -all one (StaleJob).
+	All bool `json:"all,omitempty"`
 }
 
 // Confirm is the question a stale re-bench asks once: "Re-bench 4 parts
-// over 3 days, 9 measurements, ~3 min?".
+// over 3 days, 9 measurements, ~3 min?"; with All, "Benchmark 6 parts over
+// 4 days (2 stale, 4 benched anyway), 14 measurements, ~4 min?".
 func (s Stale) Confirm() string {
+	if s.All {
+		return fmt.Sprintf("Benchmark %s, %s?", s.AllSummary, EstimateText(s.AllEstimate))
+	}
 	return fmt.Sprintf("Re-bench %s, %s?", s.Summary, EstimateText(s.Estimate))
+}
+
+// Count is the number of parts the job measures (All or not).
+func (s Stale) Count() int {
+	if s.All {
+		return s.AllParts
+	}
+	return s.Parts
+}
+
+// What is the job in one line (All or not).
+func (s Stale) What() string {
+	if s.All {
+		return s.AllSummary
+	}
+	return s.Summary
 }
 
 // EstimateText is an estimate in words: "~40 s", "~3 min".
@@ -43,9 +70,10 @@ func EstimateText(secs int64) string {
 }
 
 // StaleBench is the year's stale re-bench (package stale): every day with
-// a benchmark of your own code, against the code in the year's repo now.
+// a benchmark of your own code or code of its own in the repo, against the
+// code in the year's repo now.
 func (a *App) StaleBench(year int, o stale.Options) (Stale, error) {
-	out := Stale{Year: year, Word: "shared code", Older: o.Older, Commit: o.Commit}
+	out := Stale{Year: year, Word: "shared code", Older: o.Older, Commit: o.Commit, All: o.All}
 	c, err := contract.Find(a.Config.RepoFor(year, "", a.home))
 	if err != nil {
 		return out, fmt.Errorf("no solutions repo for %d: %w", year, err)
@@ -57,15 +85,16 @@ func (a *App) StaleBench(year int, o stale.Options) (Stale, error) {
 	var days []stale.Day
 	for d := 1; d <= a.Calendar.DaysIn(year); d++ {
 		benches, _ := bench.ReadLocal(a.DataDir(), year, d)
-		if len(benches) == 0 {
-			continue
+		own := repofiles.OwnScope(c, d, files)
+		if len(benches) == 0 && len(own) == 0 {
+			continue // no code and no benchmark: nothing to tell
 		}
 		ins, _ := a.Inputs.List(year, d)
 		known := map[string]bool{}
 		errs := map[string]error{}
 		day := stale.Day{Day: d, Benches: benches, Inputs: ins,
 			Code: repofiles.Hash(c.Dir, repofiles.DayScope(c, d, files)),
-			Own:  repofiles.Hash(c.Dir, repofiles.OwnScope(c, d, files)),
+			Own:  repofiles.Hash(c.Dir, own),
 			OwnChangedSince: func(commit string) (bool, error) {
 				if _, ok := known[commit]; !ok {
 					known[commit], errs[commit] = repofiles.OwnChangedSince(c, d, commit)
@@ -83,6 +112,8 @@ func (a *App) StaleBench(year int, o stale.Options) (Stale, error) {
 	out.Report.Words(out.Word)
 	out.Parts, out.Summary = out.Report.Parts(), out.Report.Summary()
 	out.Estimate = int64(a.BenchEstimate(out.Measurements) / time.Second)
+	out.AllParts, out.AllSummary = out.Report.AllParts(), out.Report.SummaryAll()
+	out.AllEstimate = int64(a.BenchEstimate(out.Measurements+out.AnywayMeasurements) / time.Second)
 	return out, nil
 }
 
@@ -167,13 +198,14 @@ func (a *App) BenchEstimate(n int) time.Duration {
 }
 
 // StaleJob is the benchmark job that re-measures s (its days, Only and
-// Redo) in the year's repo.
+// Redo) in the year's repo; with s.All, the left-out parts benchmarked
+// anyway too.
 func (a *App) StaleJob(s Stale) (bench.Job, error) {
 	dir, err := filepath.Abs(a.Config.RepoFor(s.Year, "", a.home))
 	if err != nil {
 		return bench.Job{}, err
 	}
-	days, only, redo := s.Report.Job()
+	days, only, redo := s.Report.Job(s.All)
 	return bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: s.Year, Days: days,
 		Mine: &bench.Mine{Repo: dir, Only: only, Redo: redo}}, nil
 }

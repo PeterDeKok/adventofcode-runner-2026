@@ -76,8 +76,11 @@ type yearOverview struct {
 	Langs []string `json:"langs"`
 	Runs  []int    `json:"runs"`
 	// Stale counts the parts a stale re-bench would measure (aoc bench
-	// -stale): the header's "N stale" next to the total.
-	Stale int `json:"stale"`
+	// -stale); NotCurrent the parts without a current benchmark that are
+	// solved (stale, left out, never benchmarked): the header's "N not
+	// current" next to the total.
+	Stale      int `json:"stale"`
+	NotCurrent int `json:"not_current"`
 }
 
 func box(ns []int64) *boxStats {
@@ -167,7 +170,7 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 	}
 	v.Solves, v.RankWhy = s.yearSolves(year, v.Days, subs)
 	if st, err := a.StaleBench(year, stale.Options{}); err == nil {
-		v.Stale = st.Parts
+		v.Stale, v.NotCurrent = st.Parts, st.NotCurrent
 	}
 	return v
 }

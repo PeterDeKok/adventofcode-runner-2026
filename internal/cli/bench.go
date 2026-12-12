@@ -19,7 +19,7 @@ import (
 func init() {
 	register(&Command{
 		Name: "bench", Summary: "benchmark your own code in VMs (aoc bench DAY); maintainers: teammates' code (run)",
-		Usage: "DAY [-p P] [-s NAME|all] [-force] [-no-team] | -stale [-year Y] [-older] [-dry-run] | stats DAY | run | jobs",
+		Usage: "DAY [-p P] [-s NAME|all] [-force] [-no-team] | -stale [-all] [-year Y] [-older] [-dry-run] | stats DAY | run | jobs",
 		Runs:  true,
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			part := fs.Int("p", 0, "part 1 or 2 (default: both)")
@@ -30,15 +30,16 @@ func init() {
 			stl := fs.Bool("stale", false, "every part whose benchmark went stale only because shared code changed (and real inputs without a benchmark of the current code), over all days; asks once")
 			older := fs.Bool("older", false, "with -stale: also benchmarks of an older method (°)")
 			dry := fs.Bool("dry-run", false, "with -stale: list what would be measured and what is left out, and why; measure nothing")
+			all := fs.Bool("all", false, "with -stale: also every part left out that is solved (own code changed, never benchmarked, ...): benchmark it anyway")
 			return func(args []string) error {
 				if *stl {
 					if len(args) > 0 || *part != 0 || *sol != "" || *force || *repo != "" {
 						return usageErr("-stale takes no day, -p, -s, -force or -repo: it covers every day of the year")
 					}
-					return staleBench(c, *older, *dry, *noTeam)
+					return staleBench(c, stale.Options{Older: *older, All: *all}, *dry, *noTeam)
 				}
-				if *older || *dry {
-					return usageErr("-older and -dry-run go with -stale")
+				if *older || *dry || *all {
+					return usageErr("-older, -all and -dry-run go with -stale")
 				}
 				year, day, rest, err := c.dayArg(0, args)
 				if err != nil {
@@ -369,8 +370,8 @@ func printJobResult(c *Ctx, j bench.Job) {
 // staleBench is aoc bench -stale: the year's stale parts with their
 // reasons and what is left out with its reason; then, unless a dry run,
 // one confirmation and one job over every day, waited for like aoc bench
-// DAY.
-func staleBench(c *Ctx, older, dry, noTeam bool) error {
+// DAY. -all (o.All) adds the left-out parts that are solved.
+func staleBench(c *Ctx, o stale.Options, dry, noTeam bool) error {
 	year, err := c.Year()
 	if err != nil {
 		return err
@@ -379,12 +380,12 @@ func staleBench(c *Ctx, older, dry, noTeam bool) error {
 	if err != nil {
 		return err
 	}
-	s, err := a.StaleBench(year, stale.Options{Older: older})
+	s, err := a.StaleBench(year, o)
 	if err != nil {
 		return err
 	}
 	printStale(c, s)
-	if dry || s.Parts == 0 {
+	if dry || s.Count() == 0 {
 		return nil
 	}
 	if c.Confirm == nil {
@@ -410,12 +411,18 @@ func staleBench(c *Ctx, older, dry, noTeam bool) error {
 	if err != nil {
 		return err
 	}
-	c.Printf("re-benchmarking %d, %s: %s\n", year, s.Summary, got.Note())
+	verb := "re-benchmarking"
+	if s.All {
+		verb = "benchmarking"
+	}
+	c.Printf("%s %d, %s: %s\n", verb, year, s.What(), got.Note())
 	return mineWork(c, a, got.Job)
 }
 
-// printStale lists a stale re-bench: each part with its reasons, then each
-// part left out with why.
+// printStale lists a stale re-bench in two groups: the stale parts with
+// their reasons, then the parts that are not current but left out, with
+// why (+: -all benchmarks it anyway); the parts not solved last, never
+// offered. With -all, the job both groups make.
 func printStale(c *Ctx, s app.Stale) {
 	if s.Parts == 0 {
 		c.Printf("stale benchmarks, %d: nothing is stale\n", s.Year)
@@ -425,13 +432,37 @@ func printStale(c *Ctx, s app.Stale) {
 			c.Printf("  %-14s %s (%d measurement%s)\n", stale.Name(u.Day, u.Part, u.Solution), u.Why, u.Measurements, plural(u.Measurements))
 		}
 	}
-	if len(s.Excluded) > 0 {
-		c.Printf("left out:\n")
-		for _, x := range s.Excluded {
-			c.Printf("  %-14s %s\n", stale.Name(x.Day, x.Part, x.Solution), x.Why)
+	var left, unsolved []stale.Excluded
+	for _, x := range s.Excluded {
+		if x.Code == stale.NotSolved {
+			unsolved = append(unsolved, x)
+		} else {
+			left = append(left, x)
+		}
+	}
+	if len(left) > 0 {
+		c.Printf("not current, left out: %d part%s; + -all benchmarks it anyway (%d part%s, %d measurement%s)\n", len(left), plural(len(left)),
+			s.Anyway, plural(s.Anyway), s.AnywayMeasurements, plural(s.AnywayMeasurements))
+		for _, x := range left {
+			mark := " "
+			if x.Anyway {
+				mark = "+"
+			}
+			c.Printf("  %s %-14s %s\n", mark, stale.Name(x.Day, x.Part, x.Solution), x.Why)
+		}
+	}
+	if len(unsolved) > 0 {
+		c.Printf("not solved, never benchmarked by -stale:\n")
+		for _, x := range unsolved {
+			c.Printf("    %-14s %s\n", stale.Name(x.Day, x.Part, x.Solution), x.Why)
 		}
 	}
 	if s.Unknown > 0 {
-		c.Printf("%d part%s unknown: measured from uncommitted code before benchmarks recorded their own code; aoc bench DAY measures them\n", s.Unknown, plural(s.Unknown))
+		c.Printf("%d part%s unknown: measured from uncommitted code before benchmarks recorded their own code; -all (or aoc bench DAY) measures them\n", s.Unknown, plural(s.Unknown))
+	}
+	if s.All {
+		c.Printf("-all: %s, %s\n", s.AllSummary, app.EstimateText(s.AllEstimate))
+	} else if s.AllParts > s.Parts {
+		c.Printf("aoc bench -stale -all: %s, %s\n", s.AllSummary, app.EstimateText(s.AllEstimate))
 	}
 }
