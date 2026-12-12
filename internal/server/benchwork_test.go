@@ -445,11 +445,14 @@ func TestRunNowWhileRunningRunsAgain(t *testing.T) {
 	}
 	close(release)
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return runs == 2 && !s.states()[0].Running })
-	time.Sleep(50 * time.Millisecond)
+	// Not running and not asked again: nothing can start a third run.
+	s.mu.Lock()
+	again := s.again["bench"]
+	s.mu.Unlock()
 	mu.Lock()
 	defer mu.Unlock()
-	if runs != 2 {
-		t.Fatalf("%d runs, want 2 (asking twice meanwhile is one more run)", runs)
+	if runs != 2 || again {
+		t.Fatalf("%d runs, asked again %v; want 2 runs and no more (asking twice meanwhile is one more run)", runs, again)
 	}
 }
 

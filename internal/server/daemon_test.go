@@ -252,16 +252,38 @@ func TestSchedulerCatchesUp(t *testing.T) {
 	clk := clock.NewFake(time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC))
 	var runs atomic.Int32
 	job := Job{Name: "j", Every: func(time.Time) time.Duration { return time.Hour }, Run: func(context.Context) error { runs.Add(1); return nil }}
+	type pass struct {
+		now     time.Time
+		started []string
+	}
+	passes := make(chan pass, 16)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := newScheduler(dir, clk)
+	s.passed = func(now time.Time, started []string) {
+		select {
+		case passes <- pass{now, started}:
+		case <-ctx.Done():
+		}
+	}
 	s.add(job)
 	go s.loop(ctx, time.Minute)
 	waitFor(t, func() bool { return runs.Load() == 1 && !s.states()[0].Running })
 	clk.Advance(30 * time.Minute)
 	s.Now()
-	time.Sleep(50 * time.Millisecond)
-	if runs.Load() != 1 {
-		t.Fatal("ran before it was due")
+	// A pass that looked at the clock after the advance, and started nothing.
+	for due := clk.Now(); ; {
+		select {
+		case p := <-passes:
+			if p.now.Before(due) {
+				continue
+			}
+			if len(p.started) != 0 || runs.Load() != 1 {
+				t.Fatalf("ran before it was due: started %q, %d runs", p.started, runs.Load())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no pass after the clock moved on")
+		}
+		break
 	}
 	cancel()
 	// "Restart" two hours later: it is overdue and runs once.
@@ -282,13 +304,11 @@ func TestSchedulerCatchesUp(t *testing.T) {
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	for i := 0; i < 200; i++ {
-		if ok() {
-			return
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("timed out")
 }
 
 func TestControlSocketIsPrivate(t *testing.T) {

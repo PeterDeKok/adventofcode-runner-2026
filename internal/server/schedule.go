@@ -63,6 +63,11 @@ type scheduler struct {
 	again   map[string]bool // asked to run while running: runs once more after
 	errs    map[string]string
 	kick    chan struct{}
+
+	// passed, if set, is told each pass of loop once its due jobs are
+	// started: the clock's time it looked at and the jobs it started.
+	// Tests wait on it instead of sleeping. Nil outside tests.
+	passed func(now time.Time, started []string)
 }
 
 func newScheduler(dataDir string, clk clock.Clock) *scheduler {
@@ -137,6 +142,13 @@ func (s *scheduler) loop(ctx context.Context, tick time.Duration) {
 		s.mu.Unlock()
 		for _, j := range due {
 			go s.run(ctx, j)
+		}
+		if s.passed != nil {
+			var names []string
+			for _, j := range due {
+				names = append(names, j.Name)
+			}
+			s.passed(now, names)
 		}
 		select {
 		case <-ctx.Done():
