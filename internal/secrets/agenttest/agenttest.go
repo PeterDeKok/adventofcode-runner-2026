@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // Agent is a fake SSH agent listening on Sock.
@@ -24,9 +23,9 @@ type Agent struct {
 	// Hide leaves the key out of the key list, as an agent whose vault is
 	// locked does.
 	Hide atomic.Bool
-	// Delay holds a signature back this long (nanoseconds): someone taking
-	// their time to approve.
-	Delay atomic.Int64
+	// Hold, when set, holds each signature back until the channel is
+	// closed: someone taking their time to approve.
+	Hold atomic.Pointer[chan struct{}]
 }
 
 func sshString(b []byte) []byte {
@@ -101,7 +100,9 @@ func (a *Agent) serve(c net.Conn) {
 		reply(12, p)
 	case 13: // sign
 		a.Signs.Add(1)
-		time.Sleep(time.Duration(a.Delay.Load()))
+		if h := a.Hold.Load(); h != nil {
+			<-*h
+		}
 		if a.Refuse.Load() {
 			reply(5, nil)
 			return

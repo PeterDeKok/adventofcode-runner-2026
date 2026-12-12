@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -370,24 +371,26 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 		if st := s.Unlock(); st != CookieLocked {
 			t.Fatalf("agent not up: %s", st)
 		}
+		tr := newUnlockTrace(&s.keeper)
+		seen := 0
 		signsBefore := ag.Signs.Load()
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
-		go func() { s.unlockWhenAgentUp(ctx, 20*time.Millisecond, 5*time.Second); close(done) }()
-		time.Sleep(100 * time.Millisecond)
-		// The agent comes up: a relay at the profile's socket path.
+		go func() { s.unlockWhenAgentUp(ctx, 20*time.Millisecond, time.Minute); close(done) }()
+		tr.wait(t, &seen, "a look for the agent before it is up", func(st unlockStep) bool { return st.kind == agentNotYet && st.err != nil })
+		// The agent comes up, its vault locked (the key is not listed): a
+		// relay at the profile's socket path.
+		ag.Hide.Store(true)
 		ln, err := net.Listen("unix", late)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var requests atomic.Int32
 		go func() {
 			for {
 				c, err := ln.Accept()
 				if err != nil {
 					return
 				}
-				requests.Add(1)
 				go func() {
 					defer c.Close()
 					up, err := net.Dial("unix", ag.Sock)
@@ -400,9 +403,9 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 				}()
 			}
 		}()
-		// Up, but the vault is locked: the key is not listed; nothing is asked.
-		ag.Hide.Store(true)
-		time.Sleep(200 * time.Millisecond)
+		// Up, but the vault is locked: the loop asked the agent, which did
+		// not list the key, and goes on waiting; nothing was asked to approve.
+		tr.wait(t, &seen, "a look at the agent once it is up", func(st unlockStep) bool { return st.kind == agentNotYet && st.err == nil })
 		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked || ag.Signs.Load() != signsBefore {
 			t.Fatalf("vault locked: %s, %d signature requests", state, ag.Signs.Load()-signsBefore)
 		}
@@ -410,7 +413,7 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 		ag.Hide.Store(false) // the vault is unlocked
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatal("still waiting after the agent came up")
 		}
 		cancel()
@@ -422,7 +425,6 @@ func TestUnlockWhenTheAgentComesUp(t *testing.T) {
 		if n := ag.Signs.Load() - signsBefore; n != 1 {
 			t.Errorf("refuse=%v: %d signature requests (approvals asked), want 1", refuse, n)
 		}
-		_ = requests.Load()
 	}
 }
 
@@ -451,22 +453,76 @@ func TestUnlocksNeverAskTwice(t *testing.T) {
 	}
 	ag.Refuse.Store(false)
 	before := ag.Signs.Load()
-	ag.Delay.Store(int64(400 * time.Millisecond)) // the person takes a moment to approve
+	hold := make(chan struct{}) // the person takes a moment to approve
+	ag.Hold.Store(&hold)
+	tr := newUnlockTrace(&s.keeper)
+	seen := 0
 
 	results := make(chan string, 2)
 	go func() { results <- s.Unlock() }() // [unlock]
-	time.Sleep(50 * time.Millisecond)
+	tr.wait(t, &seen, "the first unlock asking", func(st unlockStep) bool { return st.kind == unlockAsks })
 	loopDone := make(chan struct{})
-	go func() { s.unlockWhenAgentUp(context.Background(), 20*time.Millisecond, 2*time.Second); close(loopDone) }()
-	time.Sleep(50 * time.Millisecond)
+	go func() { s.unlockWhenAgentUp(context.Background(), 20*time.Millisecond, time.Minute); close(loopDone) }()
+	tr.wait(t, &seen, "the daemon's retry skipping", func(st unlockStep) bool { return st.kind == agentBusy })
 	go func() { results <- s.Unlock() }() // [unlock] again, impatient
+	tr.wait(t, &seen, "the second unlock waiting", func(st unlockStep) bool { return st.kind == unlockWaits })
+	close(hold) // approved
 	for i := 0; i < 2; i++ {
 		if st := <-results; st != CookieUnlocked {
 			t.Fatalf("unlock %d: %s", i, st)
 		}
 	}
-	<-loopDone
+	select {
+	case <-loopDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the daemon's retry still runs after the unlock")
+	}
 	if n := ag.Signs.Load() - before; n != 1 {
 		t.Fatalf("%d approvals asked, want 1", n)
+	}
+}
+
+// unlockTrace records the keeper's unlock steps for tests to wait on.
+type unlockTrace struct {
+	mu    sync.Mutex
+	steps []unlockStep
+	more  chan struct{} // closed (and replaced) at each step
+}
+
+func newUnlockTrace(k *keeper) *unlockTrace {
+	tr := &unlockTrace{more: make(chan struct{})}
+	k.trace = tr.add
+	return tr
+}
+
+func (tr *unlockTrace) add(s unlockStep) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.steps = append(tr.steps, s)
+	close(tr.more)
+	tr.more = make(chan struct{})
+}
+
+// wait returns the first step from *from on that ok accepts, at most 10 s
+// from now, and moves *from past it.
+func (tr *unlockTrace) wait(t *testing.T, from *int, what string, ok func(unlockStep) bool) unlockStep {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		tr.mu.Lock()
+		for ; *from < len(tr.steps); *from++ {
+			if st := tr.steps[*from]; ok(st) {
+				*from++
+				tr.mu.Unlock()
+				return st
+			}
+		}
+		more := tr.more
+		tr.mu.Unlock()
+		select {
+		case <-more:
+		case <-deadline:
+			t.Fatalf("no %s", what)
+		}
 	}
 }

@@ -57,6 +57,39 @@ type keeper struct {
 	why       string // last unlock failure
 	store     string
 	at        time.Time
+
+	// trace, if set, is told the unlock steps tests wait on instead of
+	// sleeping. Nil outside tests.
+	trace func(unlockStep)
+}
+
+// unlockStep is a step of Unlock or unlockWhenAgentUp, for keeper.trace.
+type unlockStep struct {
+	kind unlockStepKind
+	// err is why the agent could not be asked (agentNotYet).
+	err error
+}
+
+type unlockStepKind int
+
+const (
+	// unlockAsks: an Unlock has its turn and reads the cookie (from the
+	// agent store: asks for an approval).
+	unlockAsks unlockStepKind = iota
+	// unlockWaits: an Unlock found another in flight and waits for it.
+	unlockWaits
+	// agentBusy: unlockWhenAgentUp skipped a pass, an unlock in flight.
+	agentBusy
+	// agentNotYet: unlockWhenAgentUp asked the agent for its keys and
+	// goes on waiting: the agent is not up (err), or does not offer the
+	// key.
+	agentNotYet
+)
+
+func (k *keeper) step(s unlockStep) {
+	if k.trace != nil {
+		k.trace(s)
+	}
 }
 
 func (k *keeper) Get(name string) (string, error) {
@@ -109,6 +142,7 @@ func (k *keeper) snapshot() (state, why, store string, at time.Time) {
 // when that unlocked the cookie, instead of asking a second time.
 func (s *Server) Unlock() string {
 	if !s.keeper.unlocking.TryLock() {
+		s.keeper.step(unlockStep{kind: unlockWaits})
 		s.keeper.unlocking.Lock()
 		if state, _, _, _ := s.keeper.snapshot(); state == CookieUnlocked {
 			s.keeper.unlocking.Unlock()
@@ -116,6 +150,7 @@ func (s *Server) Unlock() string {
 		}
 	}
 	defer s.keeper.unlocking.Unlock()
+	s.keeper.step(unlockStep{kind: unlockAsks})
 	return s.unlock()
 }
 
@@ -349,6 +384,7 @@ func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Durat
 			return // unlocked by hand meanwhile
 		}
 		if !s.keeper.unlocking.TryLock() {
+			s.keeper.step(unlockStep{kind: agentBusy})
 			continue // an unlock is in flight ([unlock] pressed): never ask twice
 		}
 		if state, _, _, _ := s.keeper.snapshot(); state != CookieLocked {
@@ -357,6 +393,7 @@ func (s *Server) unlockWhenAgentUp(ctx context.Context, every, giveUp time.Durat
 		}
 		if offered, err := st.Offered(); err != nil || !offered {
 			s.keeper.unlocking.Unlock()
+			s.keeper.step(unlockStep{kind: agentNotYet, err: err})
 			continue // the agent is not up, or its vault is still locked
 		}
 		if s.unlock() == CookieUnlocked {
