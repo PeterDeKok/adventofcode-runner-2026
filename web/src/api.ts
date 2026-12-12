@@ -330,7 +330,8 @@ export function splitEvents(buf: string): [StreamEvent[], string] {
   const rest = lines.pop() ?? "";
   return [lines.filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as StreamEvent), rest];
 }
-export interface Completion { text: string; help: string }
+/** A suggestion; complete: its line runs as it is (enter may run it when highlighted). */
+export interface Completion { text: string; help: string; complete?: boolean }
 /** Self-update state (GET /api/update). */
 export interface UpdateInfo {
   version: string; current: string; release: boolean; mode: "auto" | "notify" | "off";
