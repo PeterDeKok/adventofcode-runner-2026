@@ -49,6 +49,9 @@ export function Header(props: {
   const allMark = boxTimingMark(ov?.all); // ⏱ all solve times; ~ solve and process times mixed
   const olderMark = olderTotal(ov?.times ?? []); // ° some parts are benchmarks of an older method
   const stale = props.tab === "mine" ? staleLink(ov) : null; // Mine only, not on the calendar strip
+  // After the runtimes when the year has any, else after the stars: not inside the
+  // times only, or it vanishes exactly when nothing is current (no times left).
+  const staleBtn = stale && <span>{"\u00a0·\u00a0"}<button className="link-btn warn" title={stale.title} onClick={props.onStale}>{stale.label}</button></span>;
   return (
     <header className="header">
       <div className="brand">
@@ -73,9 +76,11 @@ export function Header(props: {
             <span><span className="ys-long">median <b>{duration(ov.all.median)}</b></span><b className="ys-short">{compact(duration(ov.all.median))}</b></span>
             {allMark && <span className={allMark.quiet ? "muted" : "warn"} title={allMark.title}>{" "}{allMark.mark}</span>}
             {olderMark && <span className="muted" title={olderMark.title}>{" "}{olderMark.mark}</span>}
-            {stale && <span>{"\u00a0·\u00a0"}<button className="link-btn warn" title={stale.title} onClick={props.onStale}>{stale.label}</button></span>}
+            {staleBtn}
           </span>
         )}
+        {/* No current time at all (everything not current): the link still shows, after the stars. */}
+        {!ov?.all && staleBtn && <span className="head-times">{staleBtn}</span>}
         {props.tab === "mine" && (
           <span>
             <button className={`link-btn${props.overviewOpen ? " on" : ""}`} aria-pressed={props.overviewOpen} onClick={props.onOverview}>[overview]</button> <kbd>o</kbd>
