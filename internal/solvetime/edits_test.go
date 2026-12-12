@@ -284,24 +284,53 @@ func TestEditStartsTheDay(t *testing.T) {
 
 // A burst of saves within the debounce is one look at the day, after the
 // last of them. The gaps between saves are a fifth of the debounce, which
-// is long here so a loaded machine does not stretch a gap past it.
+// is long here so a loaded machine does not stretch a gap past it; if one
+// still took half the debounce or more, the machine stalled (the watcher
+// may have too, longer), and a split burst is tried again.
 func TestEditDebounce(t *testing.T) {
 	const debounce = 500 * time.Millisecond
+	for try := 1; ; try++ {
+		if burst(t, debounce) {
+			return
+		}
+		if try == 5 {
+			t.Fatalf("no burst in %d tries: the machine stalled for half the %s debounce each time", try, debounce)
+		}
+		t.Logf("try %d: the machine stalled mid-burst and the burst split; again", try)
+	}
+}
+
+// burst saves day 2 five times, a fifth of debounce apart, and checks the
+// watcher looked once, at the last save. It reports false, checking
+// nothing, when the burst split after a gap took half the debounce.
+func burst(t *testing.T, debounce time.Duration) bool {
+	t.Helper()
 	r := newEditRig(t, unlock2.Add(time.Minute), true, false)
 	r.e.Debounce = debounce
 	put(t, r.repo, "d02/main.go", "package main // before the daemon looked\n")
 	_, m := r.run()
+	var prev time.Time
+	stalled := false
 	for i := range 5 {
 		if i > 0 {
 			time.Sleep(debounce / 5) // the burst itself, not a wait for the watcher
 		}
 		put(t, r.repo, "d02/main.go", tmplMain+string(rune('a'+i)))
+		now := time.Now()
+		if i > 0 && now.Sub(prev) >= debounce/2 {
+			stalled = true // the watcher may have stalled as long, with a save pending
+		}
+		prev = now
 	}
 	last := r.ownHash(2)
 	r.waitStep(m, "day 2's start", func(s editStep) bool { return s.kind == editChecked && s.day == 2 && s.started })
 	_, end := r.waitReady(m) // after the start: nothing of day 2 is pending
 	looks := r.looks(m, end, 2)
 	if len(looks) != 1 || looks[0].own != last {
+		if stalled {
+			r.stop()
+			return false
+		}
 		t.Fatalf("%d looks for one burst (the last save's: %v)", len(looks), len(looks) == 1 && looks[0].own == last)
 	}
 	if n := r.templateCalls(2); n != 1 {
@@ -310,6 +339,7 @@ func TestEditDebounce(t *testing.T) {
 	if rec, ok := r.start(2); !ok || rec.Trigger != Edit {
 		t.Fatalf("burst: %+v %v", rec, ok)
 	}
+	return true
 }
 
 // Changes are the day's by path: a file under another waiting day's
