@@ -59,7 +59,7 @@ func checkProfileRun(t *testing.T, f *fixture, res ProfileResult) {
 		t.Fatalf("record %+v", rec)
 	}
 	p := rec.Profile
-	if p.Calls < 2 || p.Repeatable != profile.Consistent || p.MedianNS <= 0 || p.Target != 5 || p.Report != profile.ReportFile {
+	if p.Calls < 2 || p.Repeatable != profile.Consistent || p.MedianNS <= 0 || p.Target != 20 || p.Report != profile.ReportFile {
 		t.Fatalf("profile info %+v", p)
 	}
 	for _, n := range []string{profile.CPUFile, profile.AllocsFile, profile.TraceFile, profile.SummaryFile, profile.ReportFile, profile.BaselineFile, profile.JSONFile, profile.FlameCPUFile} {
@@ -86,7 +86,7 @@ func TestProfileNative(t *testing.T) {
 	f := newFixture(t)
 	dir := heavyRepo(t)
 	before := repoFiles(t, dir)
-	out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 5})
+	out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestProfileNative(t *testing.T) {
 	}
 	first := out.Run.Record.ID
 
-	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 5})
+	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestProfileBaselineIsTheCommittedCode(t *testing.T) {
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "day 4")
 
-	out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 5})
+	out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestProfileBaselineIsTheCommittedCode(t *testing.T) {
 	src := filepath.Join(dir, fmt.Sprintf("d%02d", day), "main.go")
 	b, _ := os.ReadFile(src)
 	os.WriteFile(src, []byte(strings.Replace(string(b), "\tsum := 0\n", "\tsum := 0\n\tfor range 50 {\n\t\t_ = strings.Fields(input)\n\t}\n", 1)), 0o644)
-	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 5})
+	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestProfileBaselineIsTheCommittedCode(t *testing.T) {
 	os.WriteFile(src, []byte(strings.Replace(string(b), "\tsum := 0\n", "\tsum := 0\n\tfor range 20 {\n\t\t_ = strings.Fields(input)\n\t}\n", 1)), 0o644)
 	git(t, dir, "commit", "-q", "-am", "faster")
 	os.WriteFile(src, b, 0o644)
-	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 5})
+	out, err = f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +189,15 @@ func TestProfileBaselineIsTheCommittedCode(t *testing.T) {
 }
 
 // heavyRepo is harnessRepo with a solve that takes long enough for the
-// CPU profiler to see it.
+// CPU profiler to see it, in work that allocates nothing: the samples
+// are solve's, not the garbage collector's (an allocating loop once gave
+// a profile of only "[GC]"). An even number of XOR passes leaves the
+// answer as it is.
 func heavyRepo(t *testing.T) string {
 	dir := harnessRepo(t, "", true)
 	src := filepath.Join(dir, fmt.Sprintf("d%02d", day), "main.go")
 	b, _ := os.ReadFile(src)
-	heavy := strings.Replace(string(b), "\tsum := 0\n", "\tsum := 0\n\tfor range 300 {\n\t\tsum -= len(strings.Fields(input)) - len(strings.Fields(input))\n\t}\n", 1)
+	heavy := strings.Replace(string(b), "\tsum := 0\n", "\tsum := 0\n\tfor range 3000 {\n\t\tfor i := range len(input) {\n\t\t\tsum ^= int(input[i])\n\t\t}\n\t}\n", 1)
 	os.WriteFile(src, []byte(heavy), 0o644)
 	return dir
 }
