@@ -240,6 +240,15 @@ aoc update               # install the latest release now (release binaries)
 aoc version
 ```
 
+A unique prefix of a command or subcommand runs it: `aoc ver` is `aoc
+version`, `aoc sam conf -day 3 ID` is `aoc samples confirm …`. A full name
+wins over a longer one (`aoc run` is run, not runs); an ambiguous prefix
+lists the matches (`aoc ru`: run, runs) and runs nothing. Flags are never
+prefix-matched. Commands that act outside this machine or delete need
+their full name, and a prefix of one says "type the full name": `submit`,
+`team poll`, `samples delete`, `samples reject`, `runs prune`,
+`cookie delete`.
+
 `aoc samples suggest -refresh` treats every sample part that is still only
 *suggested* as if the current parser had just made it, from the newest
 cached page: a different answer for the same text and part replaces the
@@ -324,10 +333,31 @@ The command bar (`:`) also takes dashboard commands, which never reach the
 CLI: `goto y2015d1p2` (or `goto 2015 1 2`, `goto 5`, `go to year 2015 day 1
 part 2`, `year 2015`, `day 5`, `part 2`), `view mine|team|settings`,
 `solution NAME`, `overview`, `keys`, `unlock`, `public on|off`. Completion suggests what comes
-next (the verbose `go to …` step by step); ↑ walks the suggestions back to
-the first, then history. An empty bar lists every command, and `?` lists them all
+next (the verbose `go to …` step by step). An empty bar lists every command, and `?` lists them all
 with what they do (click one to type it). `aoc …` and `dashboard …` narrow a line (and its
-suggestions) to the CLI's or the dashboard's commands.
+suggestions) to the CLI's or the dashboard's commands. Prefixes work as in
+the CLI, over both kinds: `ov` is overview, `prof 2` in the day view is its
+`profile 2`, and `st` is ambiguous (stale, status, story).
+
+Keys in the bar:
+
+- Nothing is picked until you move into the suggestions with `↑`/`↓`;
+  `enter` runs the picked suggestion when it is a whole command (`profile`,
+  not `cookie`, a group), else what is typed. Typing again drops the pick.
+  `tab` completes from the suggestions for what is typed now (the picked
+  one, else the first), never from the previous line's list.
+- History: `↑` on an empty line, then `↑`/`↓`; `ctrl-p`/`ctrl-n` at any
+  time. Stepping past the newest comes back to the half-typed line.
+- `esc` hides the suggestions first, then closes the bar. While a command
+  runs, `esc` hides the bar and the run goes on: its toast shows when it
+  ends (`:` shows its output). `enter` is blocked meanwhile; `x` or
+  `ctrl-c` cancels.
+- The output: on an empty line (or with the output clicked), `g`/`G` go to
+  its start/end, `/` searches, `n`/`N` next/previous match once there is a
+  search. `esc` in the search box comes back to the input; `tab` stays in
+  the input.
+- The input keeps the focus after every command. With the bar open but not
+  focused (a click on the page), `:` goes back to it.
 
 Above the calendar, a line sums the year up: stars, total and median
 runtime, the slowest part, how many parts are benchmarked. `o` opens the
@@ -1381,7 +1411,7 @@ aoc daemon start         # http://127.0.0.1:8026/ (aoc daemon status prints it)
 
 Keyboard first: `h`/`l` days, `g`+number jump, `G` the day that unlocks next, `p` part, `r` run, `t` samples,
 `w` watch (re-run on save), `s` submit, `c` confirm sample, `C` commit the part, `b` benchmark (`B` measures the same code again), `j`/`k` runs, `i` input drawer, `v` next view (Mine, Team,
-Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell).
+Settings), `X` skip an announced code creation, `?` help, `:` command bar (the same grammar as the CLI, no shell; its keys are under [Use](#use)).
 The day view's inputs card has one row for your input (its answers) and
 one per sample (each part's expected answer and last result).
 `[confirm]` (or `c`) confirms a suggestion as scraped; `[+ add a sample]`
