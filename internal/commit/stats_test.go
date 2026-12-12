@@ -69,50 +69,27 @@ func others(p Plan) string {
 	return strings.Join(s, ",")
 }
 
-// A README whose only change is the stats table rides along in a
-// solution commit: after the day's files, ticked, in the fingerprint.
-func TestStatsRideSolution(t *testing.T) {
-	f := statsFacts("d03/main.go", "go.mod")
-	p := Build(f, Request{Day: 3, Part: 1})
-	if !p.Ready() || subjects(p) != "solution(d03:p1): Invented Puzzle 3" || paths(p.Commits[0]) != "d03/main.go README.md" {
-		t.Fatalf("solution: %s %s %v", subjects(p), paths(p.Commits[0]), p.Needs)
+// Build alone no longer lets the working tree's README ride along in a
+// commit that changes code: its table may be of code the commit does not
+// hold. It stays "not included" until AttachStats gives the commit the
+// table of its own tree.
+func TestStatsNoLongerRide(t *testing.T) {
+	f := statsFacts("lib/grid.go", "d03/main.go", "d04/main.go")
+	p := Build(f, Request{Day: 3, Part: 1, Lib: "y"})
+	if subjects(p) != "lib: y | solution(d03:p1): Invented Puzzle 3" || strings.Contains(paths(p.Commits[1]), "README.md") || !strings.Contains(others(p), "README.md repo") {
+		t.Fatalf("solution: %s %s %s", subjects(p), paths(p.Commits[1]), others(p))
 	}
-	if others(p) != "go.mod repo" {
-		t.Fatalf("others: %s", others(p))
-	}
-	var ch *Choice
-	for i := range p.Choices {
-		if p.Choices[i].Path == "README.md" {
-			ch = &p.Choices[i]
+	f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234"}
+	for _, typ := range []string{TypeFix, TypePerf, TypeRefactor, TypeLib, TypeDraw} {
+		p := Build(f, Request{Day: 3, Part: 1, Type: typ, Note: "x", Lib: "y"})
+		for _, c := range p.Commits {
+			if strings.Contains(paths(c), "README.md") {
+				t.Errorf("%s: README taken (%s)", typ, paths(c))
+			}
 		}
 	}
-	if len(p.Choices) != 2 || ch == nil || !ch.Stats || !ch.Repo || ch.Excluded {
-		t.Fatalf("choices: %+v", p.Choices)
-	}
-	// Both parts in one day commit: the README too.
-	if p = Build(f, Request{Day: 3, Part: 2}); subjects(p) != "solution(d03): Invented Puzzle 3" || paths(p.Commits[0]) != "d03/main.go README.md" {
-		t.Fatalf("day commit: %s %s", subjects(p), paths(p.Commits[0]))
-	}
-	// Only the README changed: the solution is not empty, it has the table.
-	if p = Build(statsFacts(), Request{Day: 3, Part: 1}); paths(p.Commits[0]) != "README.md" || p.Commits[0].Empty {
-		t.Fatalf("README alone: %+v", p.Commits[0])
-	}
-
-	// Unticked: it stays out, as excluded, still offered, and the plan is
-	// another plan.
-	q := Build(f, Request{Day: 3, Part: 1, Exclude: []string{"README.md"}})
-	if paths(q.Commits[0]) != "d03/main.go" || others(q) != "README.md excluded,go.mod repo" || q.Fingerprint == p.Fingerprint {
-		t.Fatalf("excluded: %s %s", paths(q.Commits[0]), others(q))
-	}
-	if all := Build(f, Request{Day: 3, Part: 1}); all.Fingerprint == q.Fingerprint {
-		t.Fatal("the fingerprint does not see the README")
-	}
-	found := false
-	for _, c := range q.Choices {
-		found = found || c.Path == "README.md" && c.Excluded && c.Stats
-	}
-	if !found {
-		t.Fatalf("excluded choice: %+v", q.Choices)
+	if p := Build(f, Request{Day: 3, Part: 1, Type: TypeRepo, Note: "z"}); paths(p.Commits[0]) != "README.md" {
+		t.Fatalf("repo: %s", paths(p.Commits[0]))
 	}
 }
 
@@ -129,30 +106,6 @@ func TestStatsRideMeasure(t *testing.T) {
 	p = Build(f, Request{Day: 3, Part: 1, Type: TypeMeasure, Exclude: []string{"README.md"}})
 	if c = p.Commits[0]; len(c.Files) != 0 || !c.Empty || !p.Choices[0].Excluded || others(p) != "README.md excluded,d03/main.go day 3" {
 		t.Fatalf("measure, README unticked: %+v %s", c, others(p))
-	}
-}
-
-// The types that record numbers take it (fix and perf as well); the ones
-// that do not leave it for a repo commit, which takes it as ever.
-func TestStatsRideTypes(t *testing.T) {
-	f := statsFacts("lib/grid.go", "d03/main.go", "d04/main.go")
-	f.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234"}
-	for _, c := range []struct {
-		typ  string
-		want bool
-	}{{TypeFix, true}, {TypePerf, true}, {TypeRefactor, false}, {TypeLib, false}, {TypeDraw, false}} {
-		p := Build(f, Request{Day: 3, Part: 1, Type: c.typ, Note: "x", Lib: "y"})
-		last := p.Commits[len(p.Commits)-1]
-		if got := strings.Contains(paths(last), "README.md"); got != c.want {
-			t.Errorf("%s: README taken %v (%s)", c.typ, got, paths(last))
-		}
-		if !c.want && !strings.Contains(others(p), "README.md repo") {
-			t.Errorf("%s: others %s", c.typ, others(p))
-		}
-	}
-	p := Build(f, Request{Day: 3, Part: 1, Type: TypeRepo, Note: "z"})
-	if paths(p.Commits[0]) != "README.md" {
-		t.Fatalf("repo: %s", paths(p.Commits[0]))
 	}
 }
 
@@ -175,23 +128,101 @@ func TestStatsOwnEditsStayOut(t *testing.T) {
 	}
 }
 
-// The catch-up: the README goes with the newest day's commit, the last
-// one made, and only there; unticked, it stays out.
+// The catch-up's own plan takes no README either (AttachStats does).
 func TestStatsCatchUp(t *testing.T) {
 	f := statsFacts("d01/main.go", "d03/main.go", "go.mod")
 	f.Parts = nil
 	parts := map[int]Part{1: {Part: 1, Accepted: true}, 2: {Part: 2, Accepted: true}}
 	days := []DayFacts{{Day: 3, Title: "Three", Parts: parts}, {Day: 1, Title: "One", Parts: parts}, {Day: 4, Title: "Four", Parts: map[int]Part{}}}
 	p := CatchUp(f, days, Request{})
-	if subjects(p) != "solution(d01): One | solution(d03): Three" || paths(p.Commits[0]) != "d01/main.go" || paths(p.Commits[1]) != "d03/main.go README.md" {
+	if subjects(p) != "solution(d01): One | solution(d03): Three" || paths(p.Commits[0]) != "d01/main.go" || paths(p.Commits[1]) != "d03/main.go" {
 		t.Fatalf("catch-up: %s / %s / %s", subjects(p), paths(p.Commits[0]), paths(p.Commits[1]))
 	}
-	if others(p) != "go.mod repo" || !p.Choices[len(p.Choices)-1].Stats {
-		t.Fatalf("others %s choices %+v", others(p), p.Choices)
+	if others(p) != "README.md repo,go.mod repo" {
+		t.Fatalf("others %s", others(p))
 	}
-	q := CatchUp(f, days, Request{Exclude: []string{"README.md"}})
-	if paths(q.Commits[1]) != "d03/main.go" || others(q) != "README.md excluded,go.mod repo" || q.Fingerprint == p.Fingerprint {
-		t.Fatalf("catch-up, unticked: %s %s", paths(q.Commits[1]), others(q))
+}
+
+// Each commit carries the README with the table of its own tree, when it
+// differs from the README before it: the lib commit's table, then the day
+// commit's; HEAD's README outside the table is kept; the working tree's
+// stats-only README is no longer "not included"; unticked, no commit
+// carries it but the tick stays; a table equal to the one before is not
+// committed again; measure keeps riding the working tree's.
+func TestAttachStats(t *testing.T) {
+	head, _ := SpliceStats("# Mine\n\nMy words.\n", section("| 3 | – |\n"))
+	work, _ := SpliceStats(head, section("| 3 | 1 ms |\n| 4 | 2 ms |\n"))
+	rd := Readme{Path: "README.md", Head: head, HeadOK: true, Work: work, WorkOK: true}
+	libT, dayT := section("| 3 | – |\n| 4 | 2 ms |\n"), section("| 3 | 1 ms |\n| 4 | 2 ms |\n")
+	f := statsFacts("lib/grid.go", "d03/main.go")
+	p := Build(f, Request{Day: 3, Part: 1, Lib: "y"})
+	fp := p.Fingerprint
+	AttachStats(&p, f, rd, []string{libT, dayT}, nil)
+	if !p.Ready() || paths(p.Commits[0]) != "lib/grid.go README.md" || paths(p.Commits[1]) != "d03/main.go README.md" {
+		t.Fatalf("files: %s / %s %v", paths(p.Commits[0]), paths(p.Commits[1]), p.Refusals)
+	}
+	if c := p.Commits[0].Stats; c == nil || c.Content != strings.Replace(head, section("| 3 | – |\n"), libT, 1) || c.Table != libT {
+		t.Fatalf("lib README: %+v", c)
+	}
+	if c := p.Commits[1].Stats; c == nil || c.Content != work || LastTable(p) != dayT {
+		t.Fatalf("day README: %+v", c)
+	}
+	if others(p) != "" || p.Fingerprint == fp {
+		t.Fatalf("others %q, fingerprint %s (was %s)", others(p), p.Fingerprint, fp)
+	}
+	if ch := p.Choices[len(p.Choices)-1]; ch.Path != "README.md" || !ch.Stats || ch.Excluded {
+		t.Fatalf("choices: %+v", p.Choices)
+	}
+
+	// The lib commit leaves the table as HEAD has it: only the day's carries it.
+	p = Build(f, Request{Day: 3, Part: 1, Lib: "y"})
+	AttachStats(&p, f, rd, []string{section("| 3 | – |\n"), dayT}, nil)
+	if paths(p.Commits[0]) != "lib/grid.go" || paths(p.Commits[1]) != "d03/main.go README.md" {
+		t.Fatalf("unchanged lib table: %s / %s", paths(p.Commits[0]), paths(p.Commits[1]))
+	}
+
+	// Unticked.
+	ex := []string{"README.md"}
+	p = Build(f, Request{Day: 3, Part: 1, Lib: "y", Exclude: ex})
+	AttachStats(&p, f, rd, []string{libT, dayT}, ex)
+	if paths(p.Commits[0]) != "lib/grid.go" || paths(p.Commits[1]) != "d03/main.go" || LastTable(p) != "" {
+		t.Fatalf("unticked: %s / %s", paths(p.Commits[0]), paths(p.Commits[1]))
+	}
+	if ch := p.Choices[len(p.Choices)-1]; ch.Path != "README.md" || !ch.Excluded || others(p) != "README.md excluded" {
+		t.Fatalf("unticked choice %+v, others %s", p.Choices, others(p))
+	}
+
+	// The owner's own edits outside the table: they stay uncommitted (and
+	// "not included"), the commits carry HEAD's words with their tables.
+	own := facts("d03/main.go", "README.md")
+	edited := strings.Replace(work, "My words.", "My new words.", 1)
+	p = Build(own, Request{Day: 3, Part: 1})
+	AttachStats(&p, own, Readme{Path: "README.md", Head: head, HeadOK: true, Work: edited, WorkOK: true}, []string{dayT}, nil)
+	if c := p.Commits[0].Stats; c == nil || c.Content != work || others(p) != "README.md repo" {
+		t.Fatalf("own edits: %+v %s", c, others(p))
+	}
+	// ... unless a repo commit takes them: then its README is the working
+	// tree's with its own table.
+	p = Build(own, Request{Type: TypeRepo, Note: "words"})
+	AttachStats(&p, own, Readme{Path: "README.md", Head: head, HeadOK: true, Work: edited, WorkOK: true}, []string{libT}, nil)
+	if c := p.Commits[0].Stats; c == nil || c.Content != strings.Replace(edited, dayT, libT, 1) || paths(p.Commits[0]) != "README.md" {
+		t.Fatalf("repo commit: %+v %s", c, paths(p.Commits[0]))
+	}
+
+	// No README in HEAD: none is created.
+	p = Build(f, Request{Day: 3, Part: 1, Lib: "y"})
+	AttachStats(&p, f, Readme{Path: "README.md", Work: work, WorkOK: true}, []string{libT, dayT}, nil)
+	if LastTable(p) != "" {
+		t.Fatal("a README HEAD does not have was created")
+	}
+
+	// measure rides as before and carries no table of its own.
+	m := statsFacts("d03/main.go")
+	m.Parts[1] = Part{Part: 1, Accepted: true, Committed: "abc1234", Runtime: &Runtime{NS: 5, Method: MethodBenchmark}}
+	p = Build(m, Request{Day: 3, Part: 1, Type: TypeMeasure})
+	AttachStats(&p, m, rd, []string{""}, nil)
+	if paths(p.Commits[0]) != "README.md" || p.Commits[0].Stats != nil {
+		t.Fatalf("measure: %s %+v", paths(p.Commits[0]), p.Commits[0].Stats)
 	}
 }
 

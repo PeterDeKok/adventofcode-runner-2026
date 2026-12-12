@@ -138,6 +138,20 @@ type Commit struct {
 	// Empty: the commit has no files, only its message (a measure commit,
 	// or a solution commit of a part whose code was committed by hand).
 	Empty bool `json:"empty,omitempty"`
+	// Stats is the README this commit carries with the stats table of
+	// its own tree (AttachStats): its path is also in Files.
+	Stats *StatsFile `json:"stats,omitempty"`
+}
+
+// StatsFile is the README a commit carries: its path (relative to the
+// contract's directory) and the whole content committed, which is the
+// README the commit would otherwise have with only the stats section
+// replaced.
+type StatsFile struct {
+	Path    string `json:"path"`
+	Content string `json:"-"`
+	// Table is the stats section it holds (markers included).
+	Table string `json:"-"`
 }
 
 // Subject is the first line: `type(scope): summary`.

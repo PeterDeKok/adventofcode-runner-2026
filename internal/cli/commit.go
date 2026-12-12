@@ -195,7 +195,11 @@ func printCommits(c *Ctx, p commit.Plan) {
 			}
 		}
 		for _, f := range cm.Files {
-			c.Printf("    %s %s\n", statusLetter[f.Status], f.Path)
+			note := ""
+			if cm.Stats != nil && cm.Stats.Path == f.Path {
+				note = " (stats table of this commit's code)"
+			}
+			c.Printf("    %s %s%s\n", statusLetter[f.Status], f.Path, note)
 		}
 		if cm.Empty {
 			c.Printf("    (no files: a commit that only records)\n")
@@ -224,6 +228,9 @@ func printCommits(c *Ctx, p commit.Plan) {
 	}
 	if p.SpeedupHint != "" {
 		c.Printf("%s\n", p.SpeedupHint)
+	}
+	if p.Stale > 0 {
+		c.Printf("%d part%s went stale only through shared code (%s): `aoc bench -stale` first puts their times in these commits' stats tables\n", p.Stale, plural(p.Stale), p.StaleSummary)
 	}
 	for _, r := range p.Refusals {
 		c.Printf("✗ refused: %s\n", r)

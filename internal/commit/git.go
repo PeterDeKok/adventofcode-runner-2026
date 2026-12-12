@@ -3,6 +3,7 @@ package commit
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
 )
 
 // Git runs git in the solutions repo, as the user: their environment and
@@ -178,6 +181,46 @@ func (g Git) HeadFile(ctx context.Context, path string) (string, bool) {
 	return out, true
 }
 
+// HeadTree is every file HEAD has below Dir (relative to Dir,
+// slash-separated) with its git mode ("100644", "100755", "120000"); empty
+// in a repository without commits. Submodules are left out.
+func (g Git) HeadTree(ctx context.Context) (map[string]string, error) {
+	out := map[string]string{}
+	if _, err := g.run(ctx, "", "rev-parse", "--verify", "-q", "HEAD"); err != nil {
+		return out, nil
+	}
+	ls, err := g.run(ctx, "", "ls-tree", "-r", "-z", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range strings.Split(ls, "\x00") {
+		meta, p, ok := strings.Cut(e, "\t")
+		if !ok {
+			continue
+		}
+		if f := strings.Fields(meta); len(f) == 3 && f[1] == "blob" {
+			out[p] = f[0]
+		}
+	}
+	return out, nil
+}
+
+// HeadSum is a file as HEAD has it (path relative to Dir, mode from
+// HeadTree), hashed the way repofiles hashes a working-tree file: content
+// and executable bit, a link's target instead of content.
+func (g Git) HeadSum(ctx context.Context, path, mode string) repofiles.Sum {
+	content, ok := g.HeadFile(ctx, path)
+	switch {
+	case !ok:
+		return repofiles.Sum{Name: path, Sum: sha256.Sum256([]byte("missing"))}
+	case mode == "120000":
+		return repofiles.Sum{Name: path, Sum: sha256.Sum256([]byte("link:" + content))}
+	case mode == "100755":
+		return repofiles.Sum{Name: path, Sum: sha256.Sum256([]byte(content)), Mode: 0o111}
+	}
+	return repofiles.Sum{Name: path, Sum: sha256.Sum256([]byte(content))}
+}
+
 // StatsReadme is readme (relative to Dir) when its only change since HEAD
 // is inside the stats section (StatsOnly), else "": the README the planner
 // lets ride along (Facts.Stats). It compares the working tree's file,
@@ -228,6 +271,15 @@ func (g Git) Make(ctx context.Context, st Status, c Commit) (Made, error) {
 			return Made{}, fmt.Errorf("%w (and putting the index back failed: %v)", err, rerr)
 		}
 		return Made{}, err
+	}
+	// The stats README this commit carries (Commit.Stats): its content goes
+	// into the working tree, where `git commit --only` takes it from; the
+	// caller puts the working tree's own README back afterwards
+	// (app.MakeCommits).
+	if c.Stats != nil {
+		if err := os.WriteFile(filepath.Join(g.Dir, filepath.FromSlash(c.Stats.Path)), []byte(c.Stats.Content), 0o644); err != nil {
+			return fail(err)
+		}
 	}
 	args := []string{"commit", "-F", "-"}
 	if len(paths) > 0 {

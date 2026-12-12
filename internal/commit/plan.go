@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -126,6 +127,28 @@ type Plan struct {
 	// All: a catch-up (aoc commit -all), one commit per day in Days.
 	All  bool  `json:"all,omitempty"`
 	Days []int `json:"days,omitempty"`
+	// Stale: the plan commits shared code and this many parts went stale
+	// only through shared code (aoc bench -stale, leaving out days with
+	// uncommitted code of their own): the dialog offers to re-bench them
+	// first, so the commits' stats tables have their times. StaleSummary
+	// says how much that is ("4 parts over 3 days, 9 measurements, ~3
+	// min").
+	Stale        int    `json:"stale,omitempty"`
+	StaleSummary string `json:"stale_summary,omitempty"`
+}
+
+// SharedCode reports whether a commit of the plan takes shared code: a
+// [shared] path, or a repo-level file that is not Markdown (aoc.toml,
+// go.mod: config changes every day's code too).
+func (p Plan) SharedCode(f Facts) bool {
+	for _, c := range p.Commits {
+		for _, file := range c.Files {
+			if a := f.Areas[file.Path]; a.Shared || a.Day == 0 && !strings.EqualFold(path.Ext(file.Path), ".md") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Choice is a path the dialog can untick.
@@ -233,12 +256,11 @@ func repoLevel(f Facts, exclude []string) []Change {
 	return out
 }
 
-// RidesStats reports whether a commit of type t takes the stats README
-// along: the types whose trailers record the part's numbers (solution,
-// fix, perf, measure), since the table shows those same stars and times.
-// lib, refactor and draw record none, and repo takes it as any
-// repo-level file.
-func RidesStats(t string) bool { return carriesRuntime(t) }
+// RidesStats reports whether a commit of type t takes the working tree's
+// stats README along as it is (Facts.Stats): only measure, which changes
+// no code. Every other commit carries the README with the table of its own
+// tree instead (AttachStats).
+func RidesStats(t string) bool { return t == TypeMeasure }
 
 // statsChange is the stats README's change when a commit of type t takes
 // it: it rides (RidesStats), it is in the changes and not unticked (in
@@ -279,8 +301,9 @@ func files(cs []Change) []File {
 // part (both parts in one day-scoped solution commit when part 2 is asked
 // and neither was ever committed), or one refactor commit for every
 // changed day; measure alone, with no files; repo alone, with the
-// repo-level files. The README rides along in a solution, fix, perf or
-// measure commit when its only change is aoc's stats table (Facts.Stats).
+// repo-level files. The README rides along in a measure commit when its
+// only change is aoc's stats table (Facts.Stats); every other commit gets
+// the table of its own tree afterwards (AttachStats).
 // In a repo without commits, `repo: initial skeleton` goes first, with the
 // repo-level files and the shared code (lib keeps its shared code).
 func Build(f Facts, r Request) Plan {
@@ -408,12 +431,27 @@ func Build(f Facts, r Request) Plan {
 	}
 
 	p.Others = left(f, r.Exclude, p.Commits)
-	if foreign := foreignStaged(f.Changes, p.Commits); len(foreign) > 0 {
-		p.Refusals = append(p.Refusals, "you staged changes that are not part of this commit: "+strings.Join(foreign, ", ")+
-			" (commit them first, or unstage them: git restore --staged <path>)")
-	}
+	refuseStaged(&p, f)
 	p.Fingerprint = fingerprint(p.Commits)
 	return p
+}
+
+// stagedPrefix starts the refusal of staged changes no commit takes.
+const stagedPrefix = "you staged changes that are not part of "
+
+// refuseStaged refuses the plan when something is staged that none of its
+// commits takes (replacing an earlier such refusal: AttachStats calls it
+// again once the README is in).
+func refuseStaged(p *Plan, f Facts) {
+	p.Refusals = slices.DeleteFunc(p.Refusals, func(r string) bool { return strings.HasPrefix(r, stagedPrefix) })
+	if foreign := foreignStaged(f.Changes, p.Commits); len(foreign) > 0 {
+		what := "this commit"
+		if p.All {
+			what = "these commits"
+		}
+		p.Refusals = append(p.Refusals, stagedPrefix+what+": "+strings.Join(foreign, ", ")+
+			" (commit them first, or unstage them: git restore --staged <path>)")
+	}
 }
 
 // partCommits are a part-scoped type's commit, with its warnings: one
@@ -674,6 +712,9 @@ func fingerprint(cs []Commit) string {
 		fmt.Fprintf(h, "%s\x00", c.Message())
 		for _, f := range c.Files {
 			fmt.Fprintf(h, "%s\x00%s\x00", f.Path, f.Status)
+		}
+		if c.Stats != nil {
+			fmt.Fprintf(h, "stats\x00%x\x00", sha256.Sum256([]byte(c.Stats.Content)))
 		}
 		h.Write([]byte{'\n'})
 	}

@@ -21,9 +21,11 @@ import (
 // The README stats table: stars and part times per day (besttime.Part:
 // benchmark medians of the code now, else its fastest dev run), kept between
 // two markers in a year's README.md (commit.StatsStart, commit.StatsEnd).
-// Only that section is rewritten; when nothing else in the README changed,
-// it rides along in the next solution, fix, perf or measure commit
-// (commit.StatsOnly). Days link to their puzzles: no puzzle text in the repo.
+// Only that section is rewritten. Every commit aoc makes that changes code
+// carries the README with the table of that commit's own tree
+// (commit.AttachStats); a measure commit takes the working tree's when
+// nothing else in it changed (commit.StatsOnly). Days link to their
+// puzzles: no puzzle text in the repo.
 const (
 	ReadmeStart = commit.StatsStart
 	ReadmeEnd   = commit.StatsEnd
@@ -39,8 +41,13 @@ func (a *App) Starred(year, day, part int, subs []submissions.Record) bool {
 	return solved
 }
 
-// ReadmeTable is the stats section for a year (markers included).
-func (a *App) ReadmeTable(year int) string {
+// ReadmeTable is the stats section for a year (markers included), for the
+// code in the year's repo now.
+func (a *App) ReadmeTable(year int) string { return a.ReadmeTableFor(year, a.RunCodeHasher(year)) }
+
+// ReadmeTableFor is the stats section for a year with each day's code hash
+// from hashOf: a planned commit's table is that of its own tree.
+func (a *App) ReadmeTableFor(year int, hashOf func(day int) string) string {
 	subs, _, _ := a.Submissions.Read(year)
 	var b strings.Builder
 	b.WriteString(ReadmeStart + "\n")
@@ -55,7 +62,6 @@ func (a *App) ReadmeTable(year int) string {
 		text  string
 		solve bool
 	}
-	hashOf := a.RunCodeHasher(year)
 	var rows []struct {
 		day, stars int
 		cells      [3]*cell

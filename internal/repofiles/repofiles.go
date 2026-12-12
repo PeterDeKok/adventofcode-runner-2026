@@ -276,27 +276,32 @@ func HashOverlay(dir string, files []string, overlay map[string][]byte) string {
 	}
 	sums := make([]Sum, 0, len(all))
 	for f := range all {
-		s := Sum{Name: f}
 		if b, ok := overlay[f]; ok {
-			s.Sum = sha256.Sum256(b)
-			sums = append(sums, s)
+			sums = append(sums, Sum{Name: f, Sum: sha256.Sum256(b)})
 			continue
 		}
-		p := filepath.Join(dir, filepath.FromSlash(f))
-		st, err := os.Lstat(p)
-		switch {
-		case err != nil:
-			s.Sum = sha256.Sum256([]byte("missing"))
-		case st.Mode()&fs.ModeSymlink != 0:
-			l, _ := os.Readlink(p)
-			s.Sum = sha256.Sum256([]byte("link:" + l))
-		default:
-			s.Sum = fileSum(p)
-			s.Mode = st.Mode().Perm() & 0o111
-		}
-		sums = append(sums, s)
+		sums = append(sums, SumOf(dir, f))
 	}
 	return HashSums(sums)
+}
+
+// SumOf is one file under dir as Hash sees it (f slash-separated, relative
+// to dir): its content, a link's target, or "missing".
+func SumOf(dir, f string) Sum {
+	s := Sum{Name: f}
+	p := filepath.Join(dir, filepath.FromSlash(f))
+	st, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		s.Sum = sha256.Sum256([]byte("missing"))
+	case st.Mode()&fs.ModeSymlink != 0:
+		l, _ := os.Readlink(p)
+		s.Sum = sha256.Sum256([]byte("link:" + l))
+	default:
+		s.Sum = fileSum(p)
+		s.Mode = st.Mode().Perm() & 0o111
+	}
+	return s
 }
 
 // Sum is one file as Hash sees it: its name (slash-separated, relative to

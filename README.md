@@ -355,10 +355,9 @@ table says so; in a table with both, process times are marked †. aoc
 rewrites only that section, after an accepted submit and after
 your benchmarks (`aoc bench`, `b`); `aoc readme` does it by hand
 (`-print` shows it). Days link to their puzzles, so no puzzle text lands in
-the repo. aoc commits the table only along with a commit of yours: when the
-README's only change since HEAD is that section, it rides along in the
-next `solution`, `fix`, `perf` or `measure` commit ([Committing a part](#committing-a-part));
-your own edits to the README keep it out of those, for a `repo` commit.
+the repo. aoc commits the table only along with a commit of yours, and
+every such commit's table is that of **its own code** ([Committing a
+part](#committing-a-part)): no time of code the commit does not hold.
 With `github` set in the profile, new repos
 get the Go module path `github.com/<account>/<repo name>`.
 
@@ -985,6 +984,8 @@ uses and where it comes from.
 aoc bench 3                # both parts of main, your working tree as it is now
 aoc bench 3 -p 2 -s fast   # one part, another solution (-s all: every one)
 aoc bench stats 3          # your history: median and spread per code version
+aoc bench -stale -dry-run  # what went stale only through shared code, and what is left out
+aoc bench -stale [-older]  # re-bench all of it in one job (asks once)
 ```
 
 The same protocol as team benchmarks: the working tree is copied once (later
@@ -1012,6 +1013,28 @@ instead of being refused, then goes before the next job, with turbo back on.
 A run made while benchmark mode is on anyway (outside the daemon) is labelled
 `turbo off (bench mode)` (`t` next to its time in the dashboard).
 
+- **Stale benchmarks:** a day's code hash covers shared code too (`lib/`,
+  `go.mod`, `aoc.toml`), so a shared-code change makes every day's benchmark
+  "not current" and its time disappears from every view. Each benchmark
+  also records `own_code`, the hash of the day's own directories only.
+  `aoc bench -stale [-year Y] [-older] [-dry-run]` finds, per day, part and
+  solution with a benchmark: **shared code changed** (the newest benchmark
+  on your input has the day's own code as it is now; an older result
+  without `own_code` counts when it was measured from a clean commit and
+  the day's directories equal that commit's), **an input without a
+  benchmark of this code**, and with `-older` **an older method** (°,
+  measured again). Left out, each with its reason: parts not solved,
+  benchmarks not verified (wrong, failed, timed out, or unverified on an
+  input whose answer is known), the day's own code changed (or unknown),
+  nondeterministic benchmarks. A dry run lists all of it; otherwise it asks
+  once (`Re-bench 4 parts over 3 days, 9 measurements, ~3 min?`, the
+  estimate from your recent jobs) and queues one job over every day, which
+  skips inputs measured already; failures caused by the shared change are
+  listed apart (`d04 p2: build failed (exit 1) after a shared-code
+  change`). It says `lib` instead of shared code only when every changed
+  shared file is under `lib/`. On the dashboard: the command bar's `bench
+  stale`, and `N stale` next to the header's total (Mine), both open the
+  same confirm, with a tick for the older method.
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you
   can compare versions. The same code is not measured twice (`-force` does):
@@ -1206,17 +1229,29 @@ suggested.
   not included (`refactor` takes every changed day; `repo` takes the
   repo-level files, and only them). `-exclude PATH,…` (the dialog's ticks)
   leaves files out.
-- **The stats README rides along:** when the README's only change since
-  HEAD lies between the `aoc:stats` markers (HEAD's and the working copy
-  equal with the section cut out, or the section appended the first time
-  and nothing else touched), `solution`, `fix`, `perf` and `measure`
-  commits take it too: the types whose trailers record the stars and times
-  the table shows. It is a ticked file in the dialog (`· stats table`),
-  `-exclude README.md` leaves it out. Any other change to the README, or
-  a README HEAD does not have, keeps it out as before (`-type repo`).
-  `refactor`, `lib` and `draw` never take it. A token in it that equals an
-  answer is not warned about (the table is times, stars and puzzle
-  links); your input found verbatim still refuses.
+- **A stats README per commit:** with `readme_stats` on, every commit of
+  the plan that changes code (lib, refactor, draw, solution, fix, perf, a
+  repo commit with config files, the skeleton) carries the README whose
+  table is computed from **that commit's tree** (the day hashes of the
+  files as they will be committed), when it differs from the README
+  before it. The README committed is the one the commit would otherwise
+  have (HEAD's, or the working copy's when a `repo` commit takes your own
+  edits) with only the stats section replaced; your own uncommitted edits
+  stay in the working copy, which after the last commit has that commit's
+  table. So in a lib commit, a day committed later in the same plan (and
+  any day with uncommitted edits) shows `–`: that pairing was never
+  benchmarked; it fills in with the day's own commit. `measure` still
+  takes the working copy's README when only its table changed. It is a
+  ticked file in the dialog (`· stats table`), `-exclude README.md` leaves
+  it out of every commit. A README HEAD does not have is never created. A
+  token in it that equals an answer is not warned about (the table is
+  times, stars and puzzle links); your input found verbatim still
+  refuses.
+- **Re-bench stale parts first:** when the plan commits shared code and
+  other days' benchmarks went stale only through it (`aoc bench -stale`,
+  leaving out days with uncommitted code of their own), the plan says so
+  and the dialog offers `[re-bench N stale parts first]`, so the lib
+  commit's table has their times.
 - **A repo without commits:** whatever the type, `repo: initial skeleton`
   goes first, by itself, with the repo-level files and the shared code
   (`lib` keeps its shared code); the day's commit follows.
@@ -1266,9 +1301,9 @@ alone. The trailers are the same (solve times, wrong answers, the Runtime
 of a benchmark or run of the code being committed). In a repo without
 commits the initial skeleton goes first; otherwise changed shared code
 goes first in a `lib` commit (`-lib`, or leave it out). Each day's commit
-takes only that day's files; repo-level files stay out (`-type repo`),
-but the stats README rides along in the newest day's commit, the last one
-made, so the table it commits covers every day of the run.
+takes only that day's files; repo-level files stay out (`-type repo`).
+The stats README follows the per-commit rule: each commit carries the
+table of its own tree.
 Every commit is shown together, warnings name their day and part, and it
 is confirmed once (warnings: once more). On the dashboard, the line above
 the calendar has a `[commit N solved parts]` button while some wait (`+

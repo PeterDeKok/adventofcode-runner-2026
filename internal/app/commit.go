@@ -40,8 +40,10 @@ type repoState struct {
 	hist []commit.Logged
 	subs []submissions.Record
 	// stats is the year's README.md (relative to the contract's directory)
-	// when only its stats section changed, else "" (commit.Facts.Stats).
-	stats string
+	// when only its stats section changed, else "" (commit.Facts.Stats);
+	// readme is its path whatever changed ("" outside the contract's
+	// directory).
+	stats, readme string
 }
 
 func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
@@ -64,7 +66,8 @@ func (a *App) repoState(ctx context.Context, year int) (*repoState, error) {
 	// directory.
 	if readme, err := filepath.Abs(filepath.Join(a.Config.RepoFor(year, "", a.home), "README.md")); err == nil {
 		if rel, err := filepath.Rel(c.Dir, readme); err == nil && filepath.IsLocal(rel) {
-			rs.stats = g.StatsReadme(ctx, st, filepath.ToSlash(rel))
+			rs.readme = filepath.ToSlash(rel)
+			rs.stats = g.StatsReadme(ctx, st, rs.readme)
 		}
 	}
 	return rs, nil
@@ -109,6 +112,8 @@ func (a *App) PlanCommit(ctx context.Context, year int, r commit.Request) (*Draf
 		f.Title, f.Parts = d.Title, d.Parts
 	}
 	plan := commit.Build(f, r)
+	a.statsPerCommit(ctx, rs, year, f, &plan, r.Exclude)
+	a.staleOffer(year, f, &plan)
 	a.scanSecrets(&plan, rs.c.Dir, f)
 	return &Draft{Plan: plan, Repo: rs.c.Dir, git: rs.g, st: rs.st}, nil
 }
@@ -138,6 +143,7 @@ func (a *App) PlanCatchUp(ctx context.Context, year int, r commit.Request) (*Dra
 		}
 	}
 	plan := commit.CatchUp(f, days, r)
+	a.statsPerCommit(ctx, rs, year, f, &plan, r.Exclude)
 	a.scanSecrets(&plan, rs.c.Dir, f)
 	return &Draft{Plan: plan, Repo: rs.c.Dir, git: rs.g, st: rs.st}, nil
 }
@@ -338,7 +344,7 @@ func (a *App) scanSecrets(p *commit.Plan, dir string, f commit.Facts) {
 		// The stats README is HEAD's outside aoc's table, and the table is
 		// times, stars and puzzle links: a token there that equals an
 		// answer is chance. A verbatim input still refuses.
-		if found.File == f.Stats && !found.Verbatim {
+		if (found.File == f.Stats || statsCarried(*p, found.File)) && !found.Verbatim {
 			continue
 		}
 		if found.Verbatim {
@@ -350,14 +356,52 @@ func (a *App) scanSecrets(p *commit.Plan, dir string, f commit.Facts) {
 	}
 }
 
+// statsCarried: a commit of the plan carries file as its stats README.
+func statsCarried(p commit.Plan, file string) bool {
+	for _, c := range p.Commits {
+		if c.Stats != nil && c.Stats.Path == file {
+			return true
+		}
+	}
+	return false
+}
+
 // MakeCommits makes the draft's commits in order. On the first that git
 // refuses it stops: the ones before stay made, that one's staging is
-// undone, and git's error is returned with the commits made so far.
-func (a *App) MakeCommits(ctx context.Context, d *Draft) ([]commit.Made, error) {
+// undone, and git's error is returned with the commits made so far. A
+// commit that carries the stats README writes its README into the working
+// tree to commit it; afterwards the working tree's README is as it was,
+// with the table of the last commit that carried one.
+func (a *App) MakeCommits(ctx context.Context, d *Draft) (made []commit.Made, err error) {
 	if !d.Plan.Ready() {
 		return nil, fmt.Errorf("the plan cannot be committed as it is")
 	}
-	var made []commit.Made
+	readme := ""
+	for _, c := range d.Plan.Commits {
+		if c.Stats != nil {
+			readme = filepath.Join(d.Repo, filepath.FromSlash(c.Stats.Path))
+		}
+	}
+	if readme != "" {
+		orig, rerr := os.ReadFile(readme)
+		table := ""
+		defer func() {
+			if werr := restoreReadme(readme, orig, rerr == nil, table); werr != nil && err == nil {
+				err = fmt.Errorf("putting the README back: %w", werr)
+			}
+		}()
+		for _, c := range d.Plan.Commits {
+			m, err := d.git.Make(ctx, d.st, c)
+			if err != nil {
+				return made, err
+			}
+			made = append(made, m)
+			if c.Stats != nil {
+				table = c.Stats.Table
+			}
+		}
+		return made, nil
+	}
 	for _, c := range d.Plan.Commits {
 		m, err := d.git.Make(ctx, d.st, c)
 		if err != nil {
