@@ -296,7 +296,7 @@ func TestProfileInDevVM(t *testing.T) {
 	before := repoFiles(t, repo)
 	var first string
 	for i := range 2 {
-		out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: repo, Samples: 5})
+		out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: repo, Samples: 20})
 		if err != nil {
 			t.Fatal(err)
 		}
