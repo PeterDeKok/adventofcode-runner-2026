@@ -47,7 +47,7 @@ import (
 
 // version changes whenever the generated code changes, so its hash (the
 // ID, hence the build key) does too.
-const version = "aoc-harness/2"
+const version = "aoc-harness/3"
 
 // Name prefixes: the file is FilePrefix+ID+".go", identifiers IdentPrefix+ID+"_...".
 const (

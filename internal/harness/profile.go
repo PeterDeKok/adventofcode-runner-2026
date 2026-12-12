@@ -17,8 +17,10 @@ import (
 //
 //   - CPU loop: runtime.MemProfileRate = 0 and the CPU profiler on; solve
 //     is called until about SAMPLES CPU samples are collected (100 per
-//     second of CPU: SAMPLES×10 ms of loop), or until the next call would
-//     pass 60% of the budget. At least one call.
+//     second of CPU: SAMPLES×10 ms of the process's CPU time, getrusage,
+//     not of wall time, so a loaded machine gets as many samples as an
+//     idle one), or until the next call would pass 60% of the budget. At
+//     least one call.
 //   - Allocation window: runtime.MemProfileRate = 1 (every allocation
 //     recorded), up to 1 s or 100 calls; skipped when one call, about ten
 //     times slower with every allocation recorded, would not fit.
@@ -162,6 +164,7 @@ import (
 	PFX_trace "runtime/trace"
 	PFX_sort "sort"
 	PFX_strconv "strconv"
+	PFX_syscall "syscall"
 	PFX_time "time"
 )
 
@@ -208,6 +211,16 @@ func (PFX_s *PFX_state) PFX_call() int64 {
 		PFX_fail(4, PFX_fmt.Sprintf("solve is not repeatable: iteration %d gave a different answer (package-level state, or the input changed in place?)", PFX_s.calls))
 	}
 	return PFX_ns
+}
+
+// PFX_cpu is the process's CPU time so far (user and system, every
+// thread): what the CPU profiler samples, 100 times per second of it.
+func PFX_cpu() PFX_time.Duration {
+	var PFX_ru PFX_syscall.Rusage
+	if PFX_err := PFX_syscall.Getrusage(PFX_syscall.RUSAGE_SELF, &PFX_ru); PFX_err != nil {
+		PFX_fail(1, "getrusage: "+PFX_err.Error())
+	}
+	return PFX_time.Duration(PFX_ru.Utime.Nano() + PFX_ru.Stime.Nano())
 }
 
 // PFX_fail stops the profilers (their files stay readable) and exits.
@@ -267,7 +280,11 @@ func main() {
 	}
 	var PFX_times []int64
 	PFX_stride, PFX_skip := 1, 0
-	PFX_loop := PFX_time.Now()
+	// The target is CPU time. It is read (a syscall) only once the wall
+	// clock says the target could have been reached, and after that once
+	// the CPU still missing could have accrued: not on every call.
+	PFX_loop, PFX_cpu0 := PFX_time.Now(), PFX_cpu()
+	PFX_check := PFX_loop.Add(PFX_target)
 	for {
 		PFX_ns := PFX_s.PFX_call()
 		PFX_m.CPUCalls++
@@ -282,8 +299,12 @@ func main() {
 			}
 		}
 		PFX_skip = (PFX_skip + 1) % PFX_stride
-		if PFX_time.Since(PFX_loop) >= PFX_target {
-			break
+		if PFX_now := PFX_time.Now(); !PFX_now.Before(PFX_check) {
+			PFX_left := PFX_target - (PFX_cpu() - PFX_cpu0)
+			if PFX_left <= 0 {
+				break
+			}
+			PFX_check = PFX_now.Add(PFX_left)
 		}
 		if PFX_time.Now().Add(PFX_time.Duration(PFX_ns)).After(PFX_cpuEnd) {
 			PFX_m.Stop = "time limit"

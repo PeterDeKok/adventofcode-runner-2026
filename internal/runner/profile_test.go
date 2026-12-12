@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/profile"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
@@ -196,6 +197,38 @@ func heavyRepo(t *testing.T) string {
 	heavy := strings.Replace(string(b), "\tsum := 0\n", "\tsum := 0\n\tfor range 300 {\n\t\tsum -= len(strings.Fields(input)) - len(strings.Fields(input))\n\t}\n", 1)
 	os.WriteFile(src, []byte(heavy), 0o644)
 	return dir
+}
+
+// The sample target is CPU time, not wall time: a solve that spends most
+// of each call asleep (as a solve on a loaded machine spends most of it
+// waiting for a CPU) loops until it has used the CPU asked for. A loop
+// that stopped after SAMPLES×10 ms of wall time would stop at 200 ms
+// with a quarter of the samples. (The loop's wall time is the assertion:
+// the sample count itself rounds down with sleeps, as the profiler only
+// samples threads running Go code, and getrusage counts all of them.)
+func TestProfileSamplesAreCPUTime(t *testing.T) {
+	needGo(t)
+	f := newFixture(t)
+	dir := harnessRepo(t, "", true)
+	src := filepath.Join(dir, fmt.Sprintf("d%02d", day), "main.go")
+	b, _ := os.ReadFile(src)
+	// At most 1 ms of work, then 3 ms asleep: at most a quarter of the
+	// wall time is CPU. The work is done in pairs of passes, so it leaves
+	// the answer as it is.
+	busy := "\tsum := 0\n\tfor t0 := time.Now(); time.Since(t0) < time.Millisecond; {\n\t\tfor range 2 {\n\t\t\tfor i := range len(input) {\n\t\t\t\tsum ^= int(input[i])\n\t\t\t}\n\t\t}\n\t}\n\ttime.Sleep(3 * time.Millisecond)\n"
+	os.WriteFile(src, []byte(strings.Replace(string(b), "\tsum := 0\n", busy, 1)), 0o644)
+	out, err := f.r.Profile(context.Background(), ProfileRequest{Year: year, Day: day, Part: 2, RepoDir: dir, Samples: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, rep := out.Run.Record, out.Run.Report
+	if rec.Verdict == runs.Failed || rep == nil || rec.Answer != f.puzzle.Answer(f.content, 2) {
+		t.Fatalf("profile run: %s %s %+v", rec.Verdict, rec.Reason, rec.Answer)
+	}
+	// 200 ms of CPU at a quarter of the wall time is about 800 ms.
+	if loop := time.Duration(rep.Meta.LoopNS); loop < 500*time.Millisecond || rep.Meta.Stop != "samples" || rep.Samples < 1 {
+		t.Fatalf("CPU loop of %v wall time for 20 samples (200 ms of CPU): stop %q, %d samples", loop, rep.Meta.Stop, rep.Samples)
+	}
 }
 
 func TestProfileRefusesExecutorsWithoutProfiler(t *testing.T) {
