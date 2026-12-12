@@ -97,7 +97,9 @@ func TestPlan(t *testing.T) {
 		{name: "6 does not apply outside commit time", benches: []bench.LocalResult{ok(1, "mine")}, day: func(d *Day) { d.Uncommitted = true },
 			reasons: []string{Shared, Input}, measure: 2},
 		{name: "the newest bench is the reference", benches: []bench.LocalResult{ok(1, "mine"), b(1, "mine", "old", "own", runs.Failed)}, code: NotVerified},
-		{name: "never benched on your input", benches: []bench.LocalResult{ok(1, "friend")}},
+		{name: "never benched on your input", benches: []bench.LocalResult{ok(1, "friend")}, code: NeverBenched},
+		{name: "never benched at all", code: NeverBenched},
+		{name: "never benched, not solved", day: func(d *Day) { d.Inputs[0].Answers.P1 = nil }, code: NotSolved},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -156,7 +158,7 @@ func TestJob(t *testing.T) {
 		}()}},
 	}
 	r := Plan(days, Options{Older: true})
-	ds, only, redo := r.Job()
+	ds, only, redo := r.Job(false)
 	if !reflect.DeepEqual(ds, []int{2, 5}) {
 		t.Fatalf("days %v", ds)
 	}
@@ -176,5 +178,70 @@ func TestJob(t *testing.T) {
 	}
 	if Plan(nil, Options{}).Summary() != "nothing is stale" {
 		t.Fatal("empty summary")
+	}
+}
+
+// What is not current: the stale units and every left-out part that is
+// solved, never-benchmarked ones included; -all takes the left-out ones
+// that are solved, their real inputs without a current benchmark and the
+// current code's bad benchmarks measured again, and at commit time not
+// the days with uncommitted own code.
+func TestNotCurrentAndAll(t *testing.T) {
+	odd := b(2, "mine", "new", "own", runs.Correct, "22", "23") // the current code's benchmark disagreed between runs
+	days := []Day{
+		// d02: p1 stale (A), p2 nondeterministic on the current code.
+		{Day: 2, Code: "new", Own: "own", Inputs: entries(), Benches: []bench.LocalResult{b(1, "mine", "old", "own", runs.Correct, "11"), odd}},
+		// d03: own code changed (p1), p2 not solved.
+		{Day: 3, Code: "new", Own: "own", Inputs: func() []inputs.Entry { e := entries(); e[0].Answers.P2 = nil; return e }(),
+			Benches: []bench.LocalResult{b(1, "mine", "old", "older-own", runs.Correct, "11"), b(2, "mine", "old", "older-own", runs.Correct, "22")}},
+		// d08: never benchmarked, both parts solved.
+		{Day: 8, Code: "new", Own: "own", Inputs: entries()},
+		// d09: never benchmarked, nothing solved: never counts.
+		{Day: 9, Code: "new", Own: "own", Inputs: entries()[1:]},
+	}
+	r := Plan(days, Options{})
+	if r.Parts() != 1 || r.NotCurrent != 5 || r.Anyway != 4 {
+		t.Fatalf("parts %d, not current %d, anyway %d: %+v", r.Parts(), r.NotCurrent, r.Anyway, r.Excluded)
+	}
+	for _, x := range r.Excluded {
+		if x.Anyway == (x.Code == NotSolved) {
+			t.Fatalf("anyway %v for %s", x.Anyway, x.Code)
+		}
+	}
+	ds, only, redo := r.Job(true)
+	if !reflect.DeepEqual(ds, []int{2, 3, 8}) {
+		t.Fatalf("days %v", ds)
+	}
+	want := []bench.Target{{Day: 2, Part: 1, Shared: true}, {Day: 2, Part: 2, Anyway: true}, {Day: 3, Part: 1, Anyway: true},
+		{Day: 8, Part: 1, Anyway: true}, {Day: 8, Part: 2, Anyway: true}}
+	if !reflect.DeepEqual(only, want) {
+		t.Fatalf("only %+v", only)
+	}
+	if !reflect.DeepEqual(redo, []bench.Redo{{Day: 2, Part: 2, Input: "mine"}}) {
+		t.Fatalf("redo %+v", redo)
+	}
+	// d02 p1: 2; d02 p2: mine again + friend; d03 p1: 2; d08: 2 + 2.
+	if r.AnywayMeasurements != 8 || r.SummaryAll() != "5 parts over 3 days (1 stale, 4 benched anyway), 10 measurements" {
+		t.Fatalf("%d, %q", r.AnywayMeasurements, r.SummaryAll())
+	}
+	if _, only, _ := r.Job(false); len(only) != 1 {
+		t.Fatalf("without all: %+v", only)
+	}
+
+	// Nothing stale: the -all job still has the left-out ones.
+	r = Plan(days[1:], Options{})
+	if r.Parts() != 0 || r.AllParts() != 3 || r.SummaryAll() != "3 parts over 2 days (all benched anyway), 6 measurements" {
+		t.Fatalf("%d, %d, %q", r.Parts(), r.AllParts(), r.SummaryAll())
+	}
+
+	// Commit time: a day with uncommitted own code stays out of -all too.
+	days[1].Uncommitted = true // d03
+	days[2].Uncommitted = true // d08
+	r = Plan(days, Options{Commit: true})
+	if _, only, _ := r.Job(true); !reflect.DeepEqual(only, want[:2]) || r.NotCurrent != 5 {
+		t.Fatalf("commit time: %+v, not current %d", only, r.NotCurrent)
+	}
+	if Plan(nil, Options{}).SummaryAll() != "nothing to benchmark" {
+		t.Fatal("empty")
 	}
 }

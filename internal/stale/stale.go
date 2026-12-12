@@ -3,8 +3,12 @@
 // of the current code only because shared code changed, the real inputs
 // that have no benchmark of the current code, and, asked for, benchmarks
 // of an older method. Everything else is listed with why it is left out,
-// never dropped silently. A pure function of what the caller gathered, so
-// the CLI, the dashboard's header total and the commit dialog agree.
+// never dropped silently; a solved part never benchmarked on your input is
+// left out too ("never benchmarked"), so the count of what is not current
+// covers it. The left-out parts that are solved can be benchmarked anyway
+// (aoc bench -stale -all): the qualifying run checks the answer. A pure
+// function of what the caller gathered, so the CLI, the dashboard's header
+// total and the commit dialog agree.
 package stale
 
 import (
@@ -33,6 +37,7 @@ const (
 	OwnUnknown       = "own_unknown"      // 3: whether it did cannot be told
 	Nondeterministic = "nondeterministic" // 5: the reference benchmark's runs disagreed
 	Uncommitted      = "uncommitted"      // 6 (commit time only): the day's own code differs from HEAD
+	NeverBenched     = "never_benched"    // a solved part of the main solution without a benchmark on your input
 )
 
 // Options are what was asked for.
@@ -42,6 +47,9 @@ type Options struct {
 	// Commit applies exclusion 6: the commit dialog's offer re-benches only
 	// days whose own code is as HEAD has it.
 	Commit bool
+	// All asks for the job that also benchmarks the left-out parts that
+	// are solved (-all, [a]). The plan is the same; Report.Job(true).
+	All bool
 }
 
 // Day is what is known of one day.
@@ -81,6 +89,14 @@ type Excluded struct {
 	Solution string `json:"solution,omitempty"`
 	Code     string `json:"code"`
 	Why      string `json:"why"`
+	// Anyway: benchmarked anyway on request (-all, [a]): solved, and at
+	// commit time not a day with uncommitted own code. Measurements and
+	// Redo are what that runs: every real input without a benchmark of the
+	// current code, and the current code's benchmarks that did not give
+	// the answer or disagreed between runs (measured again).
+	Anyway       bool     `json:"anyway,omitempty"`
+	Measurements int      `json:"measurements,omitempty"`
+	Redo         []string `json:"redo,omitempty"`
 }
 
 // Report is the outcome.
@@ -92,11 +108,25 @@ type Report struct {
 	Unknown      int   `json:"unknown"`
 	Days         []int `json:"days"`
 	Measurements int   `json:"measurements"`
+	// NotCurrent counts the parts without a current benchmark worth
+	// having: the stale units and every left-out one that is solved
+	// (never-benchmarked parts included). The header's "N not current".
+	NotCurrent int `json:"not_current"`
+	// Anyway counts the left-out units benchmarked anyway (-all) and their
+	// measurements; AllDays are the days the -all job covers.
+	Anyway             int   `json:"anyway"`
+	AnywayMeasurements int   `json:"anyway_measurements"`
+	AllDays            []int `json:"all_days"`
 }
 
 // Plan applies the rule to every day.
 func Plan(days []Day, o Options) Report {
-	r := Report{Units: []Unit{}, Excluded: []Excluded{}, Days: []int{}}
+	r := Report{Units: []Unit{}, Excluded: []Excluded{}, Days: []int{}, AllDays: []int{}}
+	addDay := func(ds *[]int, day int) {
+		if n := len(*ds); n == 0 || (*ds)[n-1] != day {
+			*ds = append(*ds, day)
+		}
+	}
 	for _, d := range days {
 		for _, sol := range solutions(d.Benches) {
 			for part := 1; part <= 2; part++ {
@@ -107,12 +137,20 @@ func Plan(days []Day, o Options) Report {
 					if ex.Code == OwnUnknown {
 						r.Unknown++
 					}
+					if ex.Code != NotSolved {
+						r.NotCurrent++
+					}
+					if ex.Anyway {
+						r.Anyway++
+						r.AnywayMeasurements += ex.Measurements
+						addDay(&r.AllDays, d.Day)
+					}
 				case ok:
 					r.Units = append(r.Units, u)
 					r.Measurements += u.Measurements
-					if n := len(r.Days); n == 0 || r.Days[n-1] != d.Day {
-						r.Days = append(r.Days, d.Day)
-					}
+					r.NotCurrent++
+					addDay(&r.Days, d.Day)
+					addDay(&r.AllDays, d.Day)
 				}
 			}
 		}
@@ -120,10 +158,11 @@ func Plan(days []Day, o Options) Report {
 	return r
 }
 
-// solutions are the ones with at least one benchmark, main first.
+// solutions are the ones with at least one benchmark, main first; main
+// always (a solved part of it without a benchmark is not current).
 func solutions(bs []bench.LocalResult) []string {
-	seen := map[string]bool{}
-	var out []string
+	seen := map[string]bool{contract.Main: true}
+	out := []string{contract.Main}
 	for _, b := range bs {
 		if s := norm(b.Solution); !seen[s] {
 			seen[s] = true
@@ -147,14 +186,12 @@ func norm(s string) string {
 }
 
 // unit decides one day, part and solution: stale (ok), excluded (ex), or
-// neither (never benchmarked on your input, or already current).
+// neither (already current; another solution never benchmarked on your
+// input). A part of main not solved is listed as such, benchmarked or not.
 func unit(d Day, part int, sol string, o Options) (Unit, *Excluded, bool) {
 	u := Unit{Day: d.Day, Part: part, Solution: sol}
 	if sol == contract.Main {
 		u.Solution = ""
-	}
-	exclude := func(code, why string) (Unit, *Excluded, bool) {
-		return Unit{}, &Excluded{Day: d.Day, Part: part, Solution: u.Solution, Code: code, Why: why}, false
 	}
 	var personal *inputs.Entry
 	var real []inputs.Entry
@@ -185,13 +222,42 @@ func unit(d Day, part int, sol string, o Options) (Unit, *Excluded, bool) {
 			cur[b.Input] = b
 		}
 	}
-	if ref == nil {
-		return Unit{}, nil, false // never benchmarked on your input: nothing went stale
+	exclude := func(code, why string) (Unit, *Excluded, bool) {
+		x := &Excluded{Day: d.Day, Part: part, Solution: u.Solution, Code: code, Why: why}
+		if code != NotSolved && !(o.Commit && d.Uncommitted) {
+			// Benchmarked anyway: what has no benchmark of the current code,
+			// and what the current code's benchmark got wrong or measured
+			// unreliably (the cache would skip it otherwise).
+			for _, e := range real {
+				b := cur[e.ID]
+				switch {
+				case b == nil:
+					x.Measurements++
+				case b.Nondeterministic() || o.Older && b.OlderMethod():
+					x.Measurements++
+					x.Redo = append(x.Redo, e.ID)
+				default:
+					if ok, _ := verified(*b, answers[e.ID]); !ok {
+						x.Measurements++
+						x.Redo = append(x.Redo, e.ID)
+					}
+				}
+			}
+			x.Anyway = x.Measurements > 0
+		}
+		return Unit{}, x, false
+	}
+	solved := personal != nil && personal.Answers.Part(part).Proven()
+	if ref == nil && sol != contract.Main {
+		return Unit{}, nil, false // another solution never benchmarked on your input: nothing to tell
+	}
+	if ref == nil && solved {
+		return exclude(NeverBenched, "never benchmarked on your input")
 	}
 	if personal == nil {
 		return exclude(NotSolved, "not solved: your input is not stored")
 	}
-	if a := personal.Answers; !a.Part(part).Proven() {
+	if !solved {
 		return exclude(NotSolved, "not solved: no accepted answer for your input")
 	}
 	var missing, older []string
@@ -330,17 +396,35 @@ func (r *Report) Words(word string) {
 func (r Report) Parts() int { return len(r.Units) }
 
 // Job is the benchmark that re-measures the report: its days, the units
-// (Only) and the entries measured again (Redo).
-func (r Report) Job() (days []int, only []bench.Target, redo []bench.Redo) {
+// (Only) and the entries measured again (Redo). all adds the left-out
+// units benchmarked anyway (Target.Anyway), in day order.
+func (r Report) Job(all bool) (days []int, only []bench.Target, redo []bench.Redo) {
 	days = append([]int{}, r.Days...)
-	for _, u := range r.Units {
-		t := bench.Target{Day: u.Day, Part: u.Part, Solution: u.Solution}
-		for _, why := range u.Reasons {
-			t.Shared = t.Shared || why == Shared
+	if all {
+		days = append([]int{}, r.AllDays...)
+	}
+	for _, day := range days {
+		for _, u := range r.Units {
+			if u.Day != day {
+				continue
+			}
+			t := bench.Target{Day: u.Day, Part: u.Part, Solution: u.Solution}
+			for _, why := range u.Reasons {
+				t.Shared = t.Shared || why == Shared
+			}
+			only = append(only, t)
+			for _, in := range u.Redo {
+				redo = append(redo, bench.Redo{Day: u.Day, Part: u.Part, Solution: u.Solution, Input: in})
+			}
 		}
-		only = append(only, t)
-		for _, in := range u.Redo {
-			redo = append(redo, bench.Redo{Day: u.Day, Part: u.Part, Solution: u.Solution, Input: in})
+		for _, x := range r.Excluded {
+			if !all || !x.Anyway || x.Day != day {
+				continue
+			}
+			only = append(only, bench.Target{Day: x.Day, Part: x.Part, Solution: x.Solution, Anyway: true})
+			for _, in := range x.Redo {
+				redo = append(redo, bench.Redo{Day: x.Day, Part: x.Part, Solution: x.Solution, Input: in})
+			}
 		}
 	}
 	return days, only, redo
@@ -353,6 +437,31 @@ func (r Report) Summary() string {
 		return "nothing is stale"
 	}
 	return fmt.Sprintf("%d part%s over %d day%s, %d measurement%s", len(r.Units), plural(len(r.Units)), len(r.Days), plural(len(r.Days)), r.Measurements, plural(r.Measurements))
+}
+
+// AllParts is the number of units the -all job measures: the stale ones
+// and the left-out ones benchmarked anyway.
+func (r Report) AllParts() int { return len(r.Units) + r.Anyway }
+
+// SummaryAll is the -all job in one line, the re-benches told apart from
+// the parts benchmarked anyway: "6 parts over 4 days (2 stale, 4 benched
+// anyway), 14 measurements" ("nothing to benchmark" when empty).
+func (r Report) SummaryAll() string {
+	n := r.AllParts()
+	if n == 0 {
+		return "nothing to benchmark"
+	}
+	m := r.Measurements + r.AnywayMeasurements
+	var split string
+	switch {
+	case len(r.Units) == 0:
+		split = "all benched anyway"
+	case r.Anyway == 0:
+		split = "all stale"
+	default:
+		split = fmt.Sprintf("%d stale, %d benched anyway", len(r.Units), r.Anyway)
+	}
+	return fmt.Sprintf("%d part%s over %d day%s (%s), %d measurement%s", n, plural(n), len(r.AllDays), plural(len(r.AllDays)), split, m, plural(m))
 }
 
 // Name is a unit's or exclusion's day, part and solution: "d04 p2", "d04

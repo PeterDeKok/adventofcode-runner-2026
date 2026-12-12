@@ -673,3 +673,16 @@ func TestProtocolInCacheKey(t *testing.T) {
 		t.Fatal("the measurement is not in the key")
 	}
 }
+
+// A queue tells the stale re-bench's parts from the ones benchmarked
+// anyway (aoc bench -stale -all).
+func TestWhatStaleAndAnyway(t *testing.T) {
+	j := Job{Year: 2026, Days: []int{2, 8}, Mine: &Mine{Only: []Target{{Day: 2, Part: 1, Shared: true}, {Day: 8, Part: 1, Anyway: true}, {Day: 8, Part: 2, Anyway: true}}}}
+	if got := j.What(); got != "2026 days 2,8 · 1 stale part · 2 benched anyway" {
+		t.Fatalf("%q", got)
+	}
+	j.Mine.Only = j.Mine.Only[1:]
+	if got := j.What(); got != "2026 days 2,8 · 2 benched anyway" {
+		t.Fatalf("%q", got)
+	}
+}

@@ -336,8 +336,21 @@ func (j Job) What() string {
 		if len(j.Mine.Parts) == 1 {
 			s += fmt.Sprintf(" part %d", j.Mine.Parts[0])
 		}
-		if n := len(j.Mine.Only); n > 0 {
-			s += fmt.Sprintf(" · %d stale part%s", n, map[bool]string{true: "", false: "s"}[n == 1])
+		if len(j.Mine.Only) > 0 {
+			stale, anyway := 0, 0
+			for _, t := range j.Mine.Only {
+				if t.Anyway {
+					anyway++
+				} else {
+					stale++
+				}
+			}
+			if stale > 0 {
+				s += fmt.Sprintf(" · %d stale part%s", stale, map[bool]string{true: "", false: "s"}[stale == 1])
+			}
+			if anyway > 0 {
+				s += fmt.Sprintf(" · %d benched anyway", anyway)
+			}
 		}
 		if len(j.Mine.Solutions) > 0 {
 			s += " · " + strings.Join(j.Mine.Solutions, ",")

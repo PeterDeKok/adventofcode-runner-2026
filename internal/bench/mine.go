@@ -49,6 +49,9 @@ type Target struct {
 	// Shared: stale because shared code changed; a failure now is reported
 	// as one that came with that change.
 	Shared bool `json:"shared,omitempty" doc:"stale because shared code changed since its benchmark: a failure is reported as caused by that change"`
+	// Anyway: not stale but not current either (aoc bench -stale -all):
+	// benchmarked on request; a failure is an ordinary one.
+	Anyway bool `json:"anyway,omitempty" doc:"not current and left out of the stale re-bench, benchmarked anyway on request (aoc bench -stale -all)"`
 }
 
 // Redo is one entry a stale re-bench measures again (Mine.Redo).
