@@ -197,6 +197,7 @@ export interface CommitFile { path: string; status: "added" | "modified" | "dele
 export interface PlannedCommit {
   type: string; scope?: string; part?: number; summary: string; body?: string;
   trailers?: { key: string; value: string }[] | null; files: CommitFile[]; empty?: boolean;
+  stats?: { path: string }; // carries the README with the stats table of its own tree (that path is among files)
 }
 /** A day's commits, read from git: each part's solution commit (short hash, "" none); changed: the day's code changed since. */
 export interface CommitStatus { day: number; parts: [string, string]; changed?: boolean }
@@ -209,6 +210,7 @@ export interface CommitPlan {
   no_benchmark?: boolean; bench_parts?: number[]; bench?: string; fingerprint: string;
   speedup_hint?: string; // faster than the last committed Runtime, but a dev run on one side: why no Speedup and no perf suggestion
   all?: boolean; days?: number[];
+  stale?: number; stale_summary?: string; // commits shared code: parts a stale re-bench would measure first ("4 parts over 3 days, 9 measurements, ~3 min")
   repo: string; types: { name: string; use: string }[];
 }
 export interface Preview {
@@ -281,6 +283,15 @@ export interface YearOverview {
   commits: CommitStatus[] | null; uncommitted: number; unborn?: boolean;
   // Per day (index day-1): the main solution's executor ("" no code), and its recorded runs.
   langs: string[]; runs: number[];
+  stale?: number; // parts a stale re-bench would measure (aoc bench -stale): the header's "N stale"
+}
+/** GET /api/bench/stale: what a stale re-bench would measure (aoc bench -stale), and what it leaves out and why. */
+export interface StaleUnit { day: number; part: number; solution?: string; reasons: ("shared" | "input" | "older")[]; why: string; measurements: number; redo?: string[] }
+export interface StaleExcluded { day: number; part: number; solution?: string; code: string; why: string }
+export interface StaleView {
+  year: number; units: StaleUnit[]; excluded: StaleExcluded[]; unknown: number; days: number[];
+  measurements: number; parts: number; word: string; summary: string; estimate: number; // seconds
+  older?: boolean; commit?: boolean;
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
 export interface BenchVersion {
@@ -358,6 +369,7 @@ export interface TeamView {
 export interface BenchSummary {
   entries: number; cached: number; ran: number; verdicts?: Record<string, number>;
   skipped?: string[]; commit?: string; pushed?: boolean; bench?: string;
+  broken?: string[]; // a stale re-bench: parts failing after a shared-code change
 }
 export interface BenchJob {
   id: string; created: string; trigger: "manual" | "timer" | "commit"; year: number;
@@ -549,6 +561,16 @@ export class Api {
   /** Benchmarks your own code (the profile's repo) for one day: part 1, 2, or 0 for both (one job). */
   benchMine(day: number, part: number, solution: string, force = false): Promise<BenchRequested> {
     return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, days: [day], part, solution, force }) });
+  }
+  /** What a stale re-bench would measure (nothing is queued); commit: the commit dialog's offer (days with uncommitted own code left out). */
+  staleBench(older: boolean, commit = false): Promise<StaleView> {
+    const q = new URLSearchParams({ older: older ? "1" : "0", commit: commit ? "1" : "0" });
+    if (this.year) q.set("year", String(this.year));
+    return this.call(`/api/bench/stale?${q}`);
+  }
+  /** Queues the stale re-bench: one job over every day (aoc bench -stale). */
+  benchStale(older: boolean, commit = false): Promise<BenchRequested> {
+    return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, stale: true, older, commit }) });
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Api, CommandResult, CommitPlan, DayView } from "./api";
+import type { Api, BenchRequested, CommandResult, CommitPlan, DayView } from "./api";
+import { staleOffer } from "./stalemodel";
 import type { ReactNode } from "react";
 import { OFF_TO } from "./publicmode";
 import { usePublic } from "./publicview";
@@ -18,17 +19,32 @@ export function CommitDialog(props: {
   onClose: () => void;
   onCommand: (line: string) => Promise<CommandResult | null>;
   onBench: (day: number, part: number) => void; // part 0: both
+  // [re-bench N stale parts first]: the stale re-bench (days with uncommitted own code left out); its job.
+  onStaleBench: () => Promise<BenchRequested | null>;
 }) {
   const { api, view, part, solution } = props;
+  // The stale re-bench this dialog queued, until it is done: nothing is
+  // committed meanwhile, and the plan is asked for again after it.
+  const [staleJob, setStaleJob] = useState<string | null>(null);
+  const [staleDone, setStaleDone] = useState(0);
+  useEffect(() => {
+    if (!staleJob) return;
+    const t = setInterval(() => {
+      api.bench().then((b) => {
+        if (b.done.some((j) => j.id === staleJob)) { setStaleJob(null); setStaleDone((n) => n + 1); }
+      }, () => { /* the next tick asks again */ });
+    }, 2000);
+    return () => clearInterval(t);
+  }, [api, staleJob]);
   const [choice, setChoice] = useState<CommitChoice>(emptyChoice);
   const [plan, setPlan] = useState<CommitPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [acked, setAcked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const benching = !!view.bench_job;
+  const benching = !!view.bench_job || !!staleJob;
   // The plan follows the choices, and the day (runs, a finished benchmark).
   const seq = useRef(0);
-  const benchKey = `${view.bench_job ?? ""}/${view.benchmarks.length}/${view.runs.length}/${view.code_hash ?? ""}`;
+  const benchKey = `${view.bench_job ?? ""}/${view.benchmarks.length}/${view.runs.length}/${view.code_hash ?? ""}/${staleDone}`;
   useEffect(() => {
     const n = ++seq.current;
     const t = setTimeout(() => {
@@ -56,6 +72,12 @@ export function CommitDialog(props: {
   }, [busy, choice, plan, props, pub, step]);
   // b benchmarks exactly the parts without one: one part, or both in one job.
   const missing = benchParts(plan);
+  const stale = staleOffer(plan);
+  const rebench = useCallback(async () => {
+    if (benching || !stale) return;
+    const j = await props.onStaleBench();
+    if (j) setStaleJob(j.id);
+  }, [benching, props, stale]);
   const bench = useCallback(() => {
     const parts = benchParts(plan);
     if (parts.length > 0 && !benching) props.onBench(view.day, benchTarget(parts));
@@ -118,6 +140,11 @@ export function CommitDialog(props: {
             )}
             <PlanDetails plan={plan} onToggle={(path) => setChoice((c) => ({ ...c, exclude: toggle(c.exclude, path) }))}
               noBenchmark={benching ? "benchmarking… the trailers follow when it is done" : <>no benchmark of {benchOf(missing)} · <button className="link-btn" onClick={bench}>[benchmark first]</button> <kbd>b</kbd></>} />
+            {stale && (
+              <div className="warn" role="status">
+                {staleJob ? "re-benchmarking the stale parts… the stats tables follow when it is done" : <>{stale.note} · <button className="link-btn" disabled={benching} onClick={() => void rebench()}>{stale.label}</button></>}
+              </div>
+            )}
           </>
         )}
         <div className="actions">

@@ -46,7 +46,7 @@ function jobResult(j: BenchJob): string {
   const s = j.summary;
   if (!s) return "";
   const v = Object.entries(s.verdicts ?? {}).map(([k, n]) => `${n} ${k.replace("_", " ")}`).join(", ");
-  return `${s.ran} ran, ${s.cached} had results${v ? ` (${v})` : ""}${s.pushed ? " · pushed" : s.commit ? " · committed locally" : ""}`;
+  return `${s.ran} ran, ${s.cached} had results${v ? ` (${v})` : ""}${s.pushed ? " · pushed" : s.commit ? " · committed locally" : ""}${s.broken?.length ? ` · ✗ ${s.broken.join(" · ")}` : ""}`;
 }
 
 /** Benchmark jobs: queue one, follow the queue, cancel queued ones. */

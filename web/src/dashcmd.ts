@@ -8,7 +8,8 @@ export type DashAction =
   | { kind: "view"; tab: "mine" | "team" | "settings" }
   | { kind: "solution"; name: string }
   | { kind: "overview" } | { kind: "keys" } | { kind: "unlock" }
-  | { kind: "public"; on?: boolean }; // public mode (13); no on: switch it
+  | { kind: "public"; on?: boolean } // public mode (13); no on: switch it
+  | { kind: "stale"; older?: boolean }; // the stale re-bench's confirm (aoc bench -stale)
 
 export interface DashCtx {
   years: YearRef[]; // the years the dashboard knows, with their day counts
@@ -48,6 +49,7 @@ export const dashCommands: Completion[] = [
   { text: "overview ", help: "dashboard: show or hide the year overview" },
   { text: "keys ", help: "dashboard: the keyboard shortcuts" },
   { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)" },
+  { text: "stale ", help: "dashboard: re-bench the parts whose benchmark went stale only because shared code changed (opens the confirm; stale older: benchmarks of an older method too)" },
   { text: "public ", help: "dashboard: public mode on or off: fakes for answers, input, timings, names (for screenshots; this browser)" },
 ];
 
@@ -108,6 +110,13 @@ export function parseDash(line: string, ctx: DashCtx): DashAction | { error: str
     case "overview": return rest.length ? null : { kind: "overview" };
     case "keys": return rest.length ? null : { kind: "keys" };
     case "unlock": return rest.length ? null : { kind: "unlock" };
+    case "stale":
+      if (rest.length === 0) return { kind: "stale" };
+      if (rest.length === 1 && rest[0] === "older") return { kind: "stale", older: true };
+      return { error: "stale, or stale older" };
+    case "bench": // the CLI's bench -stale, as the dashboard's confirm (a dry run lists it in the CLI's words)
+      if ((rest[0] === "stale" || rest[0] === "-stale") && !rest.includes("-dry-run")) return { kind: "stale", older: rest.slice(1).some((w) => w === "older" || w === "-older") };
+      return null;
     case "public":
       if (rest.length === 0) return { kind: "public" };
       if (rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) return { kind: "public", on: rest[0] === "on" };
@@ -156,6 +165,7 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   }
   if (ws[0] === "view" && ws.length === 1) for (const t of ["mine", "team", "settings"]) offer(t);
   if (ws[0] === "solution" && ws.length === 1) for (const s of ctx.solutions) offer(s);
+  if (ws[0] === "stale" && ws.length === 1) offer("older", "benchmarks of an older method (°) too");
   if (ws[0] === "public" && ws.length === 1) { offer("on", "fakes for private data"); offer("off", "everything as it is"); }
   return out;
 }

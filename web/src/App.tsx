@@ -24,6 +24,7 @@ import {
 } from "./views";
 import { Team } from "./team";
 import { CatchUpDialog, CommitDialog } from "./commit";
+import { StaleDialog } from "./stale";
 import { benchPartsName, canCommit } from "./commitflow";
 import { Settings } from "./settings";
 import { declinePrompt, deletePrompt, dropPrompt, sampleConfirmLine, sampleDeclineLine, sampleDeleteLine, sampleRestoreLine } from "./sampleedit";
@@ -149,6 +150,8 @@ export function App(props: { token: string }) {
   const [committing, setCommitting] = useState(false);
   // The catch-up dialog (the year strip's button): aoc commit -all.
   const [catchingUp, setCatchingUp] = useState(false);
+  // The stale re-bench's confirm (header "N stale", command bar stale): open, with the older tick preset.
+  const [staleOpen, setStaleOpen] = useState<{ older?: boolean } | null>(null);
   const [answer, setAnswer] = useState("");
   // The submit box (the strip's ✎): the answer, editable, with the submit card's details.
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -595,6 +598,7 @@ export function App(props: { token: string }) {
       case "view": setTab(a.tab); setCmd(null); return res(true, `view ${a.tab}`);
       case "solution": setSolution(a.name); return res(true, `solution ${a.name}`);
       case "overview": toggleOverview(); setCmd(null); return res(true, "overview");
+      case "stale": setStaleOpen({ older: a.older }); setCmd(null); return res(true, "stale re-bench: confirm or cancel");
       case "keys": setHelp(true); setCmd(null); return res(true, "keys");
       case "unlock": void api.daemonUnlock().then(loadState, loadState); return res(true, "unlocking: approve the request in your SSH agent");
       case "public": {
@@ -683,6 +687,20 @@ export function App(props: { token: string }) {
       setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
     }
   }, [api, curSol, loadDay]);
+
+  // The commit dialog's [re-bench N stale parts first]: the stale re-bench
+  // straight away (its offer was the question), days with uncommitted own
+  // code left out (commit: true).
+  const benchStale = useCallback(async (commitTime: boolean) => {
+    try {
+      const j = await api.benchStale(false, commitTime);
+      setToast({ ok: true, text: requestText(j, "stale re-bench"), more: false });
+      return j;
+    } catch (e) {
+      setToast({ ok: false, text: String(e instanceof Error ? e.message : e), more: false });
+      return null;
+    }
+  }, [api]);
 
   // The preview of the answer in the submit box, for its warnings: the day
   // view has the default answer's; any other (typed) is asked for shortly
@@ -845,7 +863,7 @@ export function App(props: { token: string }) {
         if (e.key === "n" || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
         return;
       }
-      if (committing || catchingUp) return; // the dialog has its own keys
+      if (committing || catchingUp || staleOpen) return; // the dialog has its own keys
       if (typing) {
         if (e.key === "Escape") (target as HTMLInputElement).blur();
         return;
@@ -950,7 +968,7 @@ export function App(props: { token: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, confirm, curPart, curSol, day, days, drawer, dayTab, storyOrder, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, pub, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
+  }, [benchMine, closeOverview, ovOpen, toggleOverview, toggleWatch, runSel.index, busy, cancel, cmd, committing, catchingUp, staleOpen, confirm, curPart, curSol, day, days, drawer, dayTab, storyOrder, goNext, goUpcoming, help, loadTeam, locked, onUpDay, pickDay, pickYear, pub, running, runCommand, setDayTab, skipCode, solFlag, state, strip?.line, submit, submitOpen, tab, up, view]);
 
   if (!props.token) {
     return <div className="wrap"><p className="bad">No session token. Open the dashboard from the link <code>aoc daemon status</code> prints.</p></div>;
@@ -1001,7 +1019,8 @@ export function App(props: { token: string }) {
     <PublicCtx.Provider value={fk}><OutputPagesCtx.Provider value={outPages}>
     <div className="app">
       <div className="wrap">
-        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview} />
+        <Header state={state} tab={tab} onTab={setTab} onCommand={() => setCmd("")} overview={overview} overviewOpen={ovOpen} onOverview={toggleOverview}
+          onStale={() => setStaleOpen({})} />
         {strip && tab !== "mine" && <ReadyStrip strip={strip} busy={busy || !!running} onGo={goUpcoming} onFix={(p) => void fixProblem(p)} />}
         {tab !== "settings" && <Years years={state.years} current={state.year} def={state.default_year} onPick={pickYear} />}
         {error && <div className="bad">{shownText(error)}</div>}
@@ -1179,7 +1198,11 @@ export function App(props: { token: string }) {
       )}
       {committing && tab === "mine" && view && view.day === day && (
         <CommitDialog api={api} view={view} part={curPart} solution={curSol} onClose={() => setCommitting(false)}
-          onCommand={runCommand} onBench={(d, p) => void benchMine(d, p)} />
+          onCommand={runCommand} onBench={(d, p) => void benchMine(d, p)} onStaleBench={() => benchStale(true)} />
+      )}
+      {staleOpen && (
+        <StaleDialog api={api} older={staleOpen.older} onClose={() => setStaleOpen(null)}
+          onQueued={(j, what) => setToast({ ok: true, text: requestText(j, what), more: false })} />
       )}
       {catchingUp && state && (
         <CatchUpDialog api={api} year={state.year} onClose={() => setCatchingUp(false)} onCommand={runCommand} />

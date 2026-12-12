@@ -60,6 +60,13 @@ describe("parseDash", () => {
     expect(parseDash("view team", ctx)).toEqual({ kind: "view", tab: "team" });
     expect(parseDash("solution fast", ctx)).toEqual({ kind: "solution", name: "fast" });
     expect(parseDash("overview", ctx)).toEqual({ kind: "overview" });
+    expect(parseDash("stale", ctx)).toEqual({ kind: "stale" });
+    expect(parseDash("stale older", ctx)).toEqual({ kind: "stale", older: true });
+    expect(parseDash("bench stale", ctx)).toEqual({ kind: "stale", older: false });
+    expect(parseDash("bench -stale -older", ctx)).toEqual({ kind: "stale", older: true });
+    expect(parseDash("bench 3", ctx)).toBeNull();
+    expect(parseDash("bench -stale -dry-run", ctx)).toBeNull();
+    expect(parseDash("stale now", ctx)).toEqual({ error: "stale, or stale older" });
   });
   it("reads public mode: on, off, or switch it", () => {
     expect(parseDash("public on", ctx)).toEqual({ kind: "public", on: true });

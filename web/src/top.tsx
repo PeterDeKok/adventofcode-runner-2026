@@ -7,6 +7,7 @@ import { duration, pad2 } from "./format";
 import { calendarColumns, starFill, tileSub } from "./yearmodel";
 import { boxTimingMark } from "./timingmark";
 import { olderTotal } from "./oldermethod";
+import { staleLink } from "./stalemodel";
 
 /** "13.11 s" -> "13.11s": the 960 px header's runtimes. */
 const compact = (d: string) => d.replace(" ", "");
@@ -40,12 +41,14 @@ export function Years(props: { years: YearRef[]; current: number; def: number; o
 export function Header(props: {
   state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void;
   overview: YearOverview | null; overviewOpen: boolean; onOverview: () => void;
+  onStale: () => void; // the "N stale" next to the total opens the stale re-bench's confirm
 }) {
   const { state } = props;
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);
   const ov = props.overview && props.overview.year === state.year ? props.overview : null;
   const allMark = boxTimingMark(ov?.all); // ⏱ all solve times; ~ solve and process times mixed
   const olderMark = olderTotal(ov?.times ?? []); // ° some parts are benchmarks of an older method
+  const stale = props.tab === "mine" ? staleLink(ov) : null; // Mine only, not on the calendar strip
   return (
     <header className="header">
       <div className="brand">
@@ -70,6 +73,7 @@ export function Header(props: {
             <span><span className="ys-long">median <b>{duration(ov.all.median)}</b></span><b className="ys-short">{compact(duration(ov.all.median))}</b></span>
             {allMark && <span className={allMark.quiet ? "muted" : "warn"} title={allMark.title}>{" "}{allMark.mark}</span>}
             {olderMark && <span className="muted" title={olderMark.title}>{" "}{olderMark.mark}</span>}
+            {stale && <span>{"\u00a0·\u00a0"}<button className="link-btn warn" title={stale.title} onClick={props.onStale}>{stale.label}</button></span>}
           </span>
         )}
         {props.tab === "mine" && (
