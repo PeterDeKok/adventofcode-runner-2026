@@ -34,7 +34,7 @@ import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
 import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
 import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
 import { confirmTarget, sampleKey } from "./storysamples";
-import { confirmKey, restoreTarget } from "./confirmkeys";
+import { armed, armIn, confirmKey, restoreTarget } from "./confirmkeys";
 import { loadPublic, newFaker, OFF_TO, outputKinds, publicApi, savePublic } from "./publicmode";
 import { PublicCtx } from "./publicview";
 import { ErrorBoundary } from "./crash";
@@ -152,13 +152,26 @@ export function App(props: { token: string }) {
   // The confirm takes the focus when it appears and gives it back when
   // answered (confirmkeys.ts): keys typed in the command bar never answer it.
   const confirmBox = useRef<HTMLDivElement>(null);
-  const confirmOpenedAt = useRef(0);
+  // When the shown confirm appeared: its keys and its buttons' look both
+  // read armed() off this (confirmkeys.ts); the timer re-renders at arm time.
+  const confirmOpened = useRef<{ for: object; at: number } | null>(null);
+  const [, setConfirmArmTick] = useState(0);
+  const confirmArmed = confirm !== null && confirmOpened.current?.for === confirm && armed(performance.now() - confirmOpened.current.at);
   useEffect(() => {
     if (!confirm) return;
     const saved = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    confirmOpenedAt.current = performance.now();
+    const opened = { for: confirm, at: performance.now() };
+    confirmOpened.current = opened;
     confirmBox.current?.focus({ preventScroll: true });
+    let timer = 0;
+    const tick = () => {
+      const left = armIn(performance.now() - opened.at);
+      if (left > 0) timer = window.setTimeout(tick, left);
+      else setConfirmArmTick((n) => n + 1);
+    };
+    tick(); // the first render showed it not armed
     return () => {
+      window.clearTimeout(timer);
       const usable = saved !== null && saved !== document.body && saved.isConnected;
       restoreTarget(saved, usable, document.getElementById("cmd"))?.focus({ preventScroll: true });
     };
@@ -891,7 +904,8 @@ export function App(props: { token: string }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (confirm) {
-        const r = confirmKey(e.key, { typing, sinceOpen: performance.now() - confirmOpenedAt.current });
+        const o = confirmOpened.current;
+        const r = confirmKey(e.key, { typing, sinceOpen: o?.for === confirm ? performance.now() - o.at : 0 });
         if (r) e.preventDefault();
         if (r === "yes") confirm.answer(true);
         if (r === "no") confirm.answer(false);
@@ -1222,9 +1236,10 @@ export function App(props: { token: string }) {
             <p style={{ color: "var(--bright)" }}>{shownText(confirm.prompt)}</p>
             {staleSubmit.current && <p className="warn" style={{ fontSize: 13 }}>This answer is from run #{partView?.from_run}: the code changed since, and the current code has not produced it.</p>}
             {confirm.prompt.startsWith("Submit") && <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>}
-            <div className="actions">
-              <button className="ghost-btn" onClick={() => confirm.answer(false)}>[n] cancel</button>
-              <button className="primary" onClick={() => confirm.answer(true)}>[y] {confirm.prompt.startsWith("Submit") ? "submit" : "yes"}</button>
+            {/* Dimmed and not clickable until armed, like its keys; the focus stays on the box. */}
+            <div className={confirmArmed ? "actions" : "actions arming"}>
+              <button className="ghost-btn" disabled={!confirmArmed} onClick={() => confirm.answer(false)}>[n] cancel</button>
+              <button className="primary" disabled={!confirmArmed} onClick={() => confirm.answer(true)}>[y] {confirm.prompt.startsWith("Submit") ? "submit" : "yes"}</button>
             </div>
           </div>
         </div>

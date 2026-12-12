@@ -8,6 +8,18 @@
  * on its way (enter at the end of the next command) must not answer it. */
 export const CONFIRM_ARM_MS = 500;
 
+/** Whether a confirm open for sinceOpen ms takes its keys. The keys and the
+ * buttons' look (dimmed, not clickable until armed) both ask this, so they
+ * cannot disagree. */
+export function armed(sinceOpen: number): boolean {
+  return sinceOpen >= CONFIRM_ARM_MS;
+}
+
+/** ms until armed(): when to re-render so the buttons switch to normal. */
+export function armIn(sinceOpen: number): number {
+  return Math.max(0, CONFIRM_ARM_MS - sinceOpen);
+}
+
 export interface ConfirmKeyCtx {
   typing: boolean;    // the key is in a text field
   sinceOpen: number;  // ms since the dialog appeared
@@ -23,8 +35,8 @@ export function confirmKey(key: string, c: ConfirmKeyCtx): "yes" | "no" | "ignor
   if (c.typing || c.mods) return undefined;
   const answer = key === "y" || key === "Enter" ? "yes" : key === "n" || key === "Escape" ? "no" : undefined;
   // Space would click a focused button; swallow it with the answers while arming.
-  if (!answer) return key === " " && c.sinceOpen < CONFIRM_ARM_MS ? "ignore" : undefined;
-  return c.sinceOpen < CONFIRM_ARM_MS ? "ignore" : answer;
+  if (!answer) return key === " " && !armed(c.sinceOpen) ? "ignore" : undefined;
+  return armed(c.sinceOpen) ? answer : "ignore";
 }
 
 /** Where the focus goes back after a dialog: where it was, when that is

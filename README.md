@@ -359,7 +359,8 @@ Keys in the bar:
 - A confirm dialog (a running `submit` asking, say) takes the focus when
   it appears, so nothing typed in the bar ever answers it: what you typed
   stays in the line, and keys in the first half second after it appears
-  are ignored (an `enter` already on its way does not say yes). On the
+  are ignored (an `enter` already on its way does not say yes); until
+  then its buttons are dimmed and not clickable. On the
   dialog `y`/`enter` say yes, `n`/`esc` no; then the focus goes back where
   it was (the bar's input). The stale re-bench dialog takes the focus too.
 - The output: `PgUp`/`PgDn` scroll it and `ctrl-f` opens its search,
