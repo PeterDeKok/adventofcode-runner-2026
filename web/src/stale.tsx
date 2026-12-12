@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, BenchRequested, StaleView } from "./api";
 import { staleQuestion, unitName } from "./stalemodel";
+import { restoreTarget } from "./confirmkeys";
 
 /**
  * The stale re-bench's confirm (the header's "N stale", the command bar's
@@ -44,19 +45,30 @@ export function StaleDialog(props: {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      // In a text field (the command bar, if open) y and n are text.
+      // Keys typed in a text field (the command bar, if open) never answer it.
       const t = e.target as HTMLElement;
-      const typing = t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type === "text");
-      if (e.key === "Escape" || (!typing && e.key === "n")) { e.preventDefault(); props.onClose(); return; }
-      if ((!typing && e.key === "y") || (e.key === "Enter" && (e.target as HTMLElement).tagName !== "BUTTON")) { e.preventDefault(); void go(); }
+      if (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type === "text")) return;
+      if (e.key === "Escape" || e.key === "n") { e.preventDefault(); props.onClose(); return; }
+      if (e.key === "y" || (e.key === "Enter" && t.tagName !== "BUTTON")) { e.preventDefault(); void go(); }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [go, props]);
 
+  // It takes the focus while open and gives it back after (confirmkeys.ts restoreTarget).
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const saved = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    box.current?.focus({ preventScroll: true });
+    return () => {
+      const usable = saved !== null && saved !== document.body && saved.isConnected;
+      restoreTarget(saved, usable, document.getElementById("cmd"))?.focus({ preventScroll: true });
+    };
+  }, []);
+
   return (
     <div className="backdrop" role="dialog" aria-modal="true" aria-labelledby="stale-title">
-      <div className="modal commit-modal">
+      <div className="modal commit-modal" ref={box} tabIndex={-1} style={{ outline: "none" }}>
         <div id="stale-title" className="muted">-- re-bench stale benchmarks{view ? ` · ${view.year}` : ""} --</div>
         {!view && !error && <p className="muted">looking…</p>}
         {error && <p className="bad" role="alert">{error}</p>}

@@ -34,6 +34,7 @@ import { nextOpenDay, solveStrip, type StripAction } from "./solvestrip";
 import { DayTabs, HelpBody, SolveStrip, SubmitBox } from "./dayview";
 import { afterUnlock, confirmVisible, stepTab, tabLabels, type DayTab } from "./daytabs";
 import { confirmTarget, sampleKey } from "./storysamples";
+import { confirmKey, restoreTarget } from "./confirmkeys";
 import { loadPublic, newFaker, OFF_TO, outputKinds, publicApi, savePublic } from "./publicmode";
 import { PublicCtx } from "./publicview";
 import { ErrorBoundary } from "./crash";
@@ -148,6 +149,20 @@ export function App(props: { token: string }) {
   const [toast, setToast] = useState<Toast | null>(null);
   // A confirmation the running command waits on; answer resolves it.
   const [confirm, setConfirm] = useState<{ prompt: string; answer: (yes: boolean) => void } | null>(null);
+  // The confirm takes the focus when it appears and gives it back when
+  // answered (confirmkeys.ts): keys typed in the command bar never answer it.
+  const confirmBox = useRef<HTMLDivElement>(null);
+  const confirmOpenedAt = useRef(0);
+  useEffect(() => {
+    if (!confirm) return;
+    const saved = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    confirmOpenedAt.current = performance.now();
+    confirmBox.current?.focus({ preventScroll: true });
+    return () => {
+      const usable = saved !== null && saved !== document.body && saved.isConnected;
+      restoreTarget(saved, usable, document.getElementById("cmd"))?.focus({ preventScroll: true });
+    };
+  }, [confirm]); // each prompt (submit's warnings ask again) arms anew
   const [help, setHelp] = useState(false);
   // The commit dialog (C) for the shown day, part and solution.
   const [committing, setCommitting] = useState(false);
@@ -876,9 +891,10 @@ export function App(props: { token: string }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (confirm) {
-        // In a text field (the command bar) y and n are text: enter and esc answer.
-        if ((!typing && e.key === "y") || e.key === "Enter") { e.preventDefault(); confirm.answer(true); }
-        if ((!typing && e.key === "n") || e.key === "Escape") { e.preventDefault(); confirm.answer(false); }
+        const r = confirmKey(e.key, { typing, sinceOpen: performance.now() - confirmOpenedAt.current });
+        if (r) e.preventDefault();
+        if (r === "yes") confirm.answer(true);
+        if (r === "no") confirm.answer(false);
         return;
       }
       if (committing || catchingUp || staleOpen) return; // the dialog has its own keys
@@ -1201,14 +1217,14 @@ export function App(props: { token: string }) {
 
       {confirm && (
         <div className="backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-          <div className="modal">
+          <div className="modal" ref={confirmBox} tabIndex={-1} style={{ outline: "none" }}>
             <div id="confirm-title" className="muted">-- confirm --</div>
             <p style={{ color: "var(--bright)" }}>{shownText(confirm.prompt)}</p>
             {staleSubmit.current && <p className="warn" style={{ fontSize: 13 }}>This answer is from run #{partView?.from_run}: the code changed since, and the current code has not produced it.</p>}
             {confirm.prompt.startsWith("Submit") && <p className="muted" style={{ fontSize: 13 }}>This sends the answer to adventofcode.com{state.mode === "test" ? " (fake server in test mode)" : ""}.</p>}
             <div className="actions">
               <button className="ghost-btn" onClick={() => confirm.answer(false)}>[n] cancel</button>
-              <button className="primary" autoFocus onClick={() => confirm.answer(true)}>[y] {confirm.prompt.startsWith("Submit") ? "submit" : "yes"}</button>
+              <button className="primary" onClick={() => confirm.answer(true)}>[y] {confirm.prompt.startsWith("Submit") ? "submit" : "yes"}</button>
             </div>
           </div>
         </div>

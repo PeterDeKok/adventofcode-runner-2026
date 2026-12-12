@@ -28,6 +28,7 @@ export interface BarState {
 /** What the bar shows besides the input, for the output viewer's keys. */
 export interface BarView {
   viewer: boolean; // the output viewer is shown
+  confirming?: boolean; // the page's confirm dialog is up: enter and esc do nothing here (never an answer, never a run or a close)
 }
 
 export type ViewerOp = "start" | "end" | "search" | "next" | "prev" | "pageUp" | "pageDown";
@@ -158,6 +159,7 @@ export function barKey(st: BarState, k: BarKey, view: BarView = { viewer: false 
   }
   if (!plain) return { st, handled: false };
   const items = current(st);
+  if (view.confirming && (k.key === "Enter" || k.key === "Escape")) return { st, handled: true };
   switch (k.key) {
     case "Escape":
       if (st.busy) return { st: { ...st, sel: null }, action: { kind: "close" }, handled: true };

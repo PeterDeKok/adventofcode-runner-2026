@@ -143,6 +143,17 @@ describe("esc (decision 4)", () => {
   });
 });
 
+describe("with the page's confirm dialog up", () => {
+  it("enter and esc in the input do nothing: no answer (the page never sees them), no run, no close", () => {
+    const st = typed("run 2", two);
+    for (const key of ["Enter", "Escape"]) {
+      const r = barKey(st, k(key), { viewer: false, confirming: true });
+      expect(r.handled).toBe(true); // stopped at the bar
+      expect(r.action).toBeUndefined();
+    }
+  });
+});
+
 describe("while a command runs", () => {
   const busy = keys(typed("run 1"), "Enter").st;
   it("enter is blocked, typing is not", () => {

@@ -38,7 +38,7 @@ export function CommandBar(props: {
   day?: number; // the day in view: suggested where a command takes a DAY
   dash?: DashCtx; // for the dashboard-only commands (goto, view, ...)
   running?: boolean; // a command started from the bar runs (it may have been closed and opened again meanwhile)
-  confirming?: boolean; // the page's confirm dialog asks: enter / esc are its answer, not the bar's
+  confirming?: boolean; // the page's confirm dialog is up (it has the focus; enter / esc here do nothing)
 }) {
   const [st, setSt] = useState(() => initBar(props.initial, loadHistory()));
   const input = useRef<HTMLInputElement>(null);
@@ -128,9 +128,8 @@ export function CommandBar(props: {
   }
 
   function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (props.confirming && (e.key === "Enter" || e.key === "Escape")) return; // the page answers the dialog
     const r = barKey({ ...st, busy }, { key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey },
-      { viewer: viewer.current !== null });
+      { viewer: viewer.current !== null, confirming: props.confirming });
     if (!r.handled) return;
     e.preventDefault();
     e.stopPropagation(); // the page's keys never see the bar's (its esc would blur the input)
