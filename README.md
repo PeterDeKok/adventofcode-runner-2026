@@ -526,7 +526,19 @@ of its own:
   give another answer, not only another time. `init()` functions and
   package variables run before the clock starts; that is accepted.
 - **Your `main` does not run.** Keep `solve` self-contained: setup that
-  `main` does before calling it (flags, globals) is skipped.
+  `main` does before calling it (flags, globals) is skipped. Editing what
+  `main` times changes nothing aoc records, so the template's `main` has the
+  harness's timing points (read and convert the input, then start the clock
+  around `solve` alone) for when it does run (`timing = "process"`, debug
+  and draw runs, a fallback), and says so in the comment above it.
+- **A changed `main` is flagged:** when a Go day's `func main` is not the
+  template's (compared after gofmt, without comments, the day name ignored),
+  `aoc run` prints `warning: dNN/main.go: main differs from the template:
+  with timing = harness it is not used for timing` and the day view's facts
+  show it on a `main` line. A `main` from an older template version is
+  named as one (`main is from an older template (update suggested)`).
+  Never a block, and nothing in a repo with process timing, where `main`
+  is what runs.
 - **Repeatable for profiling:** [`aoc profile`](#profiling-where-the-time-goes)
   calls `solve` many times in one process and compares every answer with the
   first, so a profiled `solve` must not carry package-level state between
