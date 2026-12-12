@@ -23,7 +23,8 @@ import (
 
 // watchRig is a rig with day 1 fetched and a repo whose day 1 prints the
 // content of d01/answer; while a file "slow" exists in the repo's root
-// (which the watcher does not look at), it first sleeps.
+// (which the watcher does not look at), it first says so (waitStarted)
+// and sleeps.
 func watchRig(t *testing.T) (*rig, string) {
 	r := newRig(t, calendar.Unlock(2026, 1).Add(time.Minute))
 	var res commandResponse
@@ -34,7 +35,7 @@ func watchRig(t *testing.T) (*rig, string) {
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, "aoc.toml"), []byte(`schema = 1
 executor = "go"
-run = "if [ -f slow ]; then sleep 30; fi; cat d01/answer"
+run = "if [ -f slow ]; then touch '`+filepath.Join(repo, "started")+`'; sleep 30; fi; cat d01/answer"
 `), 0o644)
 	os.MkdirAll(filepath.Join(repo, "d01"), 0o755)
 	os.WriteFile(filepath.Join(repo, "d01", "answer"), []byte("41\n"), 0o644)
@@ -131,6 +132,10 @@ func TestWatchFromTheDashboard(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "slow"), nil, 0o644)
 	os.WriteFile(filepath.Join(repo, "d01", "answer"), []byte("43\n"), 0o644)
 	r.dayUntil("the slow watch run", func(dv dayView) bool { return dv.Watch.State == watch.StateSamples })
+	// The state says samples before the sample's process is up; cancelled
+	// before that, the watch run records nothing. The process is another
+	// one: polling for its marker is all there is.
+	waitStarted(t, repo)
 	before := len(watchRuns(t, r))
 	os.Remove(filepath.Join(repo, "slow"))
 	start := time.Now()
