@@ -197,24 +197,27 @@ func TestBenchEventsFollowTheJob(t *testing.T) {
 	}
 }
 
-// Progress events are throttled, and the newest state is never lost.
+// Progress events are throttled, and the newest state is never lost: the
+// first call fires at once, the rest of the burst sets one trailing call.
 func TestBenchProgressThrottled(t *testing.T) {
+	var trailing []func()
 	var th throttle
-	var mu sync.Mutex
+	th.after = func(_ time.Duration, f func()) { trailing = append(trailing, f) }
 	n := 0
 	for i := 0; i < 100; i++ {
-		th.do(200*time.Millisecond, func() { mu.Lock(); n++; mu.Unlock() })
+		th.do(time.Hour, func() { n++ })
 	}
-	mu.Lock()
-	if n != 1 {
-		t.Fatalf("%d events at once", n)
+	if n != 1 || len(trailing) != 1 {
+		t.Fatalf("%d events at once, %d trailing calls set; want 1 and 1", n, len(trailing))
 	}
-	mu.Unlock()
-	time.Sleep(400 * time.Millisecond)
-	mu.Lock()
-	defer mu.Unlock()
+	trailing[0]()
 	if n != 2 {
 		t.Fatalf("%d events, want the first and one trailing", n)
+	}
+	// The trailing call starts a new interval: the next call waits again.
+	th.do(time.Hour, func() { n++ })
+	if n != 2 || len(trailing) != 2 {
+		t.Fatalf("after the trailing call: %d events, %d trailing calls set", n, len(trailing))
 	}
 }
 

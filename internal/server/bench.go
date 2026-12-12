@@ -49,6 +49,9 @@ type throttle struct {
 	mu      sync.Mutex
 	last    time.Time
 	pending bool
+	// after, if set, stands in for time.AfterFunc (tests: the trailing
+	// call is theirs to make). Nil outside tests.
+	after func(time.Duration, func())
 }
 
 func (t *throttle) do(every time.Duration, fire func()) {
@@ -57,12 +60,17 @@ func (t *throttle) do(every time.Duration, fire func()) {
 	if wait := every - now.Sub(t.last); wait > 0 {
 		if !t.pending {
 			t.pending = true
-			time.AfterFunc(wait, func() {
+			trailing := func() {
 				t.mu.Lock()
 				t.pending, t.last = false, time.Now()
 				t.mu.Unlock()
 				fire()
-			})
+			}
+			if t.after != nil {
+				t.after(wait, trailing)
+			} else {
+				time.AfterFunc(wait, trailing)
+			}
 		}
 		t.mu.Unlock()
 		return
