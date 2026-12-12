@@ -54,7 +54,12 @@ type LocalResult struct {
 	Team            string    `json:"team,omitempty" doc:"stats repo commit, when the result also went to the team"`
 	// Code and Answers feed the determinism check: Code ties a benchmark
 	// to the runs of the same code, Answers shows whether its runs agreed.
-	Code    string   `json:"code,omitempty" doc:"hash of the day's code that was measured, as runs record it (absent: older results)"`
+	Code string `json:"code,omitempty" doc:"hash of the day's code that was measured, as runs record it (absent: older results)"`
+	// OwnCode is Code without the shared files: the day's own directories
+	// only (repofiles.OwnScope). Equal own code with a different Code
+	// means only shared code changed since (a stale benchmark, aoc bench
+	// -stale).
+	OwnCode string   `json:"own_code,omitempty" doc:"hash of the day's own directories that were measured (Markdown excluded): Code without the shared files (absent: older results)"`
 	Answers []string `json:"answers,omitempty" doc:"what each run printed, in order: the qualifying run, then each measured run's warmups and the measured run itself (failed and timed-out runs add nothing; absent: older results). More than one distinct answer: nondeterministic, and its times are unreliable"`
 }
 

@@ -178,3 +178,68 @@ func TestFileSum(t *testing.T) {
 		t.Fatal("FileSum")
 	}
 }
+
+// The day's own code is its directories without Markdown: shared code
+// moves the day's hash but not its own hash.
+func TestOwnHash(t *testing.T) {
+	dir := repo(t)
+	c, err := contract.Find(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := List(dir)
+	if got, want := OwnScope(c, 3, files), []string{"d03/aoc.toml", "d03/fast/main.go", "d03/main.go"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("own scope %q", got)
+	}
+	own, code := ContractOwnHash(c, 3), ContractDayHash(c, 3)
+	write(t, dir, "lib/grid.go", "package lib // changed\n")
+	write(t, dir, "d03/notes.md", "notes\n")
+	if ContractOwnHash(c, 3) != own || ContractDayHash(c, 3) == code {
+		t.Fatal("shared code moved the own hash, or not the day's hash")
+	}
+	write(t, dir, "d03/main.go", "package main // changed\n")
+	if ContractOwnHash(c, 3) == own {
+		t.Fatal("the day's own code did not move its own hash")
+	}
+}
+
+// OwnChangedSince compares the day's directories with a commit: tracked
+// changes and untracked files count, Markdown and other paths do not.
+func TestOwnChangedSince(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := repo(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	c, err := contract.Find(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		got, err := OwnChangedSince(c, 3, "HEAD")
+		if err != nil || got != want {
+			t.Fatalf("changed %v, %v; want %v", got, err, want)
+		}
+	}
+	check(false)
+	write(t, dir, "lib/grid.go", "package lib // changed\n")
+	write(t, dir, "d03/notes.md", "notes\n")
+	write(t, dir, "d04/main.go", "package main // changed\n")
+	check(false)
+	write(t, dir, "d03/fast/extra.go", "package main\n")
+	check(true)
+	os.Remove(filepath.Join(dir, "d03", "fast", "extra.go"))
+	check(false)
+	os.Remove(filepath.Join(dir, "d03", "main.go"))
+	check(true)
+	if _, err := OwnChangedSince(c, 3, "nosuchrev"); err == nil {
+		t.Fatal("an unknown rev is not an error")
+	}
+}

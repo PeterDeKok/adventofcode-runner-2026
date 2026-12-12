@@ -11,6 +11,7 @@ import (
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/clock"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/fakeaoc"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
@@ -174,9 +175,17 @@ func TestMineNondeterministic(t *testing.T) {
 	if code == "" {
 		t.Fatal("no day hash")
 	}
+	c, err := contract.Find(mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := repofiles.ContractOwnHash(c, 1)
 	for _, x := range rs {
 		if x.Code != code {
 			t.Fatalf("bench code %q, runs would record %q", x.Code, code)
+		}
+		if x.OwnCode != own || own == "" || own == code {
+			t.Fatalf("own code %q, the day's own directories hash to %q", x.OwnCode, own)
 		}
 		switch x.Input {
 		case other.ID:

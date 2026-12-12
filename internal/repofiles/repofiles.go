@@ -92,6 +92,60 @@ func DayScope(c *contract.Contract, day int, files []string) []string {
 	return out
 }
 
+// OwnScope keeps the day's own files: those under its directories
+// (DayDirs), Markdown excluded. Their hash (OwnHash) tells a change of the
+// day's own code from a change of shared code only: DayScope minus the
+// shared files.
+func OwnScope(c *contract.Contract, day int, files []string) []string {
+	dirs := DayDirs(c, day)
+	var out []string
+	for _, f := range files {
+		if !Doc(f) && under(f, dirs) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ContractOwnHash is the hash of the day's own files in the repo as it is
+// now (List, then OwnScope, then Hash): what a benchmark records as its
+// own_code. "" when the repo's files cannot be listed.
+func ContractOwnHash(c *contract.Contract, day int) string {
+	files, err := List(c.Dir)
+	if err != nil {
+		return ""
+	}
+	return Hash(c.Dir, OwnScope(c, day, files))
+}
+
+// OwnChangedSince reports whether the day's own files (OwnScope: its
+// directories, Markdown excluded) in the working tree differ from those at
+// rev: a tracked file changed, added or deleted since rev, or an untracked
+// file that git does not ignore. err: git cannot tell (no repo, an unknown
+// rev).
+func OwnChangedSince(c *contract.Contract, day int, rev string) (bool, error) {
+	dirs := DayDirs(c, day)
+	spec := make([]string, 0, len(dirs)+2)
+	spec = append(spec, "--")
+	for _, d := range dirs {
+		spec = append(spec, ":(literal)"+d)
+	}
+	diff, err := exec.Command("git", append([]string{"-C", c.Dir, "diff", "--name-only", "-z", "--no-renames", rev}, spec...)...).Output()
+	if err != nil {
+		return false, fmt.Errorf("git diff %s: %w", rev, err)
+	}
+	others, err := exec.Command("git", append([]string{"-C", c.Dir, "ls-files", "-z", "--others", "--exclude-standard"}, spec...)...).Output()
+	if err != nil {
+		return false, fmt.Errorf("git ls-files: %w", err)
+	}
+	for _, f := range strings.Split(string(diff)+"\x00"+string(others), "\x00") {
+		if f != "" && !Doc(f) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Doc reports whether f (slash-separated) is documentation, which no run
 // depends on: a Markdown file, at any depth.
 func Doc(f string) bool { return strings.EqualFold(path.Ext(f), ".md") }

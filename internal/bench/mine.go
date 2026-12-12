@@ -137,7 +137,7 @@ func (e *Engine) doMine(ctx context.Context, j Job) (Summary, error) {
 			Executor: en.plan.Executor, ExecutorVersion: en.exeVer, Recipe: en.recipe, VMProfile: e.Profile, Machine: e.MachineID,
 			Bench: sum.Bench, Verdict: en.verdict, Reason: en.reason, WallNS: en.walls, PeakRSS: en.peak,
 			Measurement: runs.Measurement(en.timing()), Warmups: e.Warmups, Protocol: Protocol, Key: en.key, Team: sum.Commit,
-			Code: dayCode(c, en.day, files), Answers: en.answers,
+			Code: dayCode(c, en.day, files), OwnCode: ownCode(c, en.day, files), Answers: en.answers,
 		}
 		r.Timing, r.TimingNote = en.recordedTiming()
 		if r.Timing == runs.TimingHarness {
@@ -390,6 +390,22 @@ func dayCode(c *contract.Contract, day int, files []repofiles.Sum) string {
 	}
 	var keep []repofiles.Sum
 	for _, n := range repofiles.DayScope(c, day, names) {
+		keep = append(keep, byName[n])
+	}
+	return repofiles.HashSums(keep)
+}
+
+// ownCode is the hash of the day's own directories (repofiles.OwnScope) for
+// the snapshot's files, the way dayCode hashes the whole day.
+func ownCode(c *contract.Contract, day int, files []repofiles.Sum) string {
+	names := make([]string, len(files))
+	byName := map[string]repofiles.Sum{}
+	for i, f := range files {
+		names[i] = f.Name
+		byName[f.Name] = f
+	}
+	var keep []repofiles.Sum
+	for _, n := range repofiles.OwnScope(c, day, names) {
 		keep = append(keep, byName[n])
 	}
 	return repofiles.HashSums(keep)
