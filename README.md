@@ -350,12 +350,20 @@ Keys in the bar:
   time. Stepping past the newest comes back to the half-typed line.
 - `esc` hides the suggestions first, then closes the bar. While a command
   runs, `esc` hides the bar and the run goes on: its toast shows when it
-  ends (`:` shows its output). `enter` is blocked meanwhile; `x` or
-  `ctrl-c` cancels.
-- The output: on an empty line (or with the output clicked), `g`/`G` go to
-  its start/end, `/` searches, `n`/`N` next/previous match once there is a
-  search. `esc` in the search box comes back to the input; `tab` stays in
-  the input.
+  ends (`:` shows its output). `enter` is blocked meanwhile; `ctrl-c`
+  cancels (a typed `x` is text).
+- In the input no printable key is a hotkey, plain or with shift: letters
+  are always text (`goto` types right after a command's output). Hotkeys
+  there have ctrl/alt or are keys like enter, esc, tab, the arrows,
+  Home/End, PgUp/PgDn. A confirm dialog asked by a running command is
+  answered with `enter`/`esc` there (`y`/`n` elsewhere).
+- The output: `PgUp`/`PgDn` scroll it and `ctrl-f` opens its search,
+  whatever the line holds; `Home`/`End` go to its start/end on an empty
+  line (on a typed line they move the caret). In the search box
+  `enter`/`shift-enter` go to the next/previous match and `esc` comes back
+  to the input. With the output itself focused (click it), `g`/`G`, `/`
+  and `n`/`N` work too, and `esc` or `:` come back to the input. `tab`
+  stays in the input.
 - The input keeps the focus after every command. With the bar open but not
   focused (a click on the page), `:` goes back to it.
 
