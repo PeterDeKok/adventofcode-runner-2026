@@ -14,10 +14,16 @@ import (
 	"time"
 
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/calendar"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/executor"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/repofiles"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/stale"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/store"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
@@ -477,5 +483,45 @@ func TestBenchCachedFromBeforeReused(t *testing.T) {
 	st, _ := r.benchStatus()
 	if st == nil || st.State != "cached" || !st.Reused.Equal(first[0].At) {
 		t.Fatalf("legacy cached job: %+v (want reused %s)", st, first[0].At)
+	}
+}
+
+// The stale re-bench in the dashboard: the year overview counts the stale
+// parts for the header, GET /api/bench/stale is what the confirm shows,
+// and POST /api/bench/jobs with stale queues one job over those parts.
+func TestBenchStale(t *testing.T) {
+	r, _ := benchRig(t, &benchMachine{})
+	a := r.s.App
+	in, _, _ := a.Inputs.Personal(2026, 1)
+	if err := a.Inputs.Accept(in, 1, "42", "", a.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := contract.Find(a.Config.RepoFor(2026, "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.AppendJSON(filepath.Join(a.DataDir(), "bench", "mine", "2026", "d01.jsonl"), bench.LocalResult{Schema: bench.LocalSchema, Year: 2026, Day: 1, Part: 1,
+		Input: in.ID, Personal: true, Code: "before-a-lib-change", OwnCode: repofiles.ContractOwnHash(c, 1), Verdict: runs.Correct, Bench: "canonical",
+		WallNS: []int64{1, 1, 1}, Protocol: bench.Protocol, Answers: []string{"42"}})
+	var ov struct {
+		Stale int `json:"stale"`
+	}
+	r.api("GET", "/api/year", nil, &ov)
+	if ov.Stale != 1 {
+		t.Fatalf("year overview: %d stale", ov.Stale)
+	}
+	var st app.Stale
+	r.api("GET", "/api/bench/stale", nil, &st)
+	if st.Parts != 1 || st.Summary != "1 part over 1 day, 1 measurement" || len(st.Units) != 1 || st.Units[0].Reasons[0] != stale.Shared {
+		t.Fatalf("stale: %+v", st)
+	}
+	var got benchRequested
+	r.api("POST", "/api/bench/jobs", map[string]any{"mine": true, "stale": true}, &got)
+	if got.Mine == nil || len(got.Mine.Only) != 1 || !got.Mine.Only[0].Shared || got.Note != "queued (#1)" {
+		t.Fatalf("job: %+v", got)
+	}
+	r.api("POST", "/api/bench/jobs", map[string]any{"mine": true, "stale": true}, &got)
+	if !got.Duplicate {
+		t.Fatalf("again: %+v", got)
 	}
 }

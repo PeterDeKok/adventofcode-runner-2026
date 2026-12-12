@@ -13,12 +13,13 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/stale"
 )
 
 func init() {
 	register(&Command{
 		Name: "bench", Summary: "benchmark your own code in VMs (aoc bench DAY); maintainers: teammates' code (run)",
-		Usage: "DAY [-p P] [-s NAME|all] [-force] [-no-team] | stats DAY | run | jobs",
+		Usage: "DAY [-p P] [-s NAME|all] [-force] [-no-team] | -stale [-year Y] [-older] [-dry-run] | stats DAY | run | jobs",
 		Runs:  true,
 		Flags: func(fs *flag.FlagSet, c *Ctx) func([]string) error {
 			part := fs.Int("p", 0, "part 1 or 2 (default: both)")
@@ -26,7 +27,19 @@ func init() {
 			force := fs.Bool("force", false, "measure again even if this exact code was measured")
 			noTeam := fs.Bool("no-team", false, "keep the results local even when they could go to the team")
 			repo := fs.String("repo", "", "solutions repo (default: the profile's)")
+			stl := fs.Bool("stale", false, "every part whose benchmark went stale only because shared code changed (and real inputs without a benchmark of the current code), over all days; asks once")
+			older := fs.Bool("older", false, "with -stale: also benchmarks of an older method (°)")
+			dry := fs.Bool("dry-run", false, "with -stale: list what would be measured and what is left out, and why; measure nothing")
 			return func(args []string) error {
+				if *stl {
+					if len(args) > 0 || *part != 0 || *sol != "" || *force || *repo != "" {
+						return usageErr("-stale takes no day, -p, -s, -force or -repo: it covers every day of the year")
+					}
+					return staleBench(c, *older, *dry, *noTeam)
+				}
+				if *older || *dry {
+					return usageErr("-older and -dry-run go with -stale")
+				}
 				year, day, rest, err := c.dayArg(0, args)
 				if err != nil {
 					return err
@@ -350,5 +363,75 @@ func printJobResult(c *Ctx, j bench.Job) {
 		c.Printf("    results pushed (%s)\n", short(s.Commit))
 	case s.Commit != "":
 		c.Printf("    results committed locally (%s), not pushed\n", short(s.Commit))
+	}
+}
+
+// staleBench is aoc bench -stale: the year's stale parts with their
+// reasons and what is left out with its reason; then, unless a dry run,
+// one confirmation and one job over every day, waited for like aoc bench
+// DAY.
+func staleBench(c *Ctx, older, dry, noTeam bool) error {
+	year, err := c.Year()
+	if err != nil {
+		return err
+	}
+	a, err := c.App()
+	if err != nil {
+		return err
+	}
+	s, err := a.StaleBench(year, stale.Options{Older: older})
+	if err != nil {
+		return err
+	}
+	printStale(c, s)
+	if dry || s.Parts == 0 {
+		return nil
+	}
+	if c.Confirm == nil {
+		return errors.New("a stale re-bench needs confirmation from a terminal (or -dry-run to list it)")
+	}
+	ok, err := c.Confirm(s.Confirm())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		c.Printf("nothing queued\n")
+		return nil
+	}
+	if err := ensureVM(c, a); err != nil {
+		return err
+	}
+	j, err := a.StaleJob(s)
+	if err != nil {
+		return err
+	}
+	j.Mine.NoTeam = noTeam
+	got, err := a.BenchQueue().Request(j)
+	if err != nil {
+		return err
+	}
+	c.Printf("re-benchmarking %d, %s: %s\n", year, s.Summary, got.Note())
+	return mineWork(c, a, got.Job)
+}
+
+// printStale lists a stale re-bench: each part with its reasons, then each
+// part left out with why.
+func printStale(c *Ctx, s app.Stale) {
+	if s.Parts == 0 {
+		c.Printf("stale benchmarks, %d: nothing is stale\n", s.Year)
+	} else {
+		c.Printf("stale benchmarks, %d: %s, %s\n", s.Year, s.Summary, app.EstimateText(s.Estimate))
+		for _, u := range s.Units {
+			c.Printf("  %-14s %s (%d measurement%s)\n", stale.Name(u.Day, u.Part, u.Solution), u.Why, u.Measurements, plural(u.Measurements))
+		}
+	}
+	if len(s.Excluded) > 0 {
+		c.Printf("left out:\n")
+		for _, x := range s.Excluded {
+			c.Printf("  %-14s %s\n", stale.Name(x.Day, x.Part, x.Solution), x.Why)
+		}
+	}
+	if s.Unknown > 0 {
+		c.Printf("%d part%s unknown: measured from uncommitted code before benchmarks recorded their own code; aoc bench DAY measures them\n", s.Unknown, plural(s.Unknown))
 	}
 }

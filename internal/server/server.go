@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/team", s.handleTeam)
 	api.HandleFunc("GET /api/bench", s.handleBench)
 	api.HandleFunc("POST /api/bench/jobs", s.handleBenchJob)
+	api.HandleFunc("GET /api/bench/stale", s.handleBenchStale)
 	api.HandleFunc("POST /api/bench/jobs/{id}/cancel", s.handleBenchCancel)
 	api.HandleFunc("POST /api/team/sync", s.handleTeamSync)
 	api.HandleFunc("POST /api/watch", s.handleWatch)

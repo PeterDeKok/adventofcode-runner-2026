@@ -118,6 +118,28 @@ func ContractOwnHash(c *contract.Contract, day int) string {
 	return Hash(c.Dir, OwnScope(c, day, files))
 }
 
+// ChangedSince lists the files (relative to dir, slash-separated) that
+// differ between rev and the working tree: tracked files changed, added or
+// deleted since rev, and untracked files git does not ignore. err: git
+// cannot tell.
+func ChangedSince(dir, rev string) ([]string, error) {
+	diff, err := exec.Command("git", "-C", dir, "diff", "--name-only", "-z", "--no-renames", "--relative", rev, "--", ".").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s: %w", rev, err)
+	}
+	others, err := exec.Command("git", "-C", dir, "ls-files", "-z", "--others", "--exclude-standard", "--", ".").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files: %w", err)
+	}
+	var out []string
+	for _, f := range strings.Split(string(diff)+"\x00"+string(others), "\x00") {
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 // OwnChangedSince reports whether the day's own files (OwnScope: its
 // directories, Markdown excluded) in the working tree differ from those at
 // rev: a tracked file changed, added or deleted since rev, or an untracked

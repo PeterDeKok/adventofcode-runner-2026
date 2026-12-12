@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/app"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/stale"
 )
 
 // A benchmark whose runs printed different answers keeps its numbers, but
@@ -81,5 +83,25 @@ func TestMetricsLineTimingFallback(t *testing.T) {
 	r.Metrics.SolveNS = runs.I64(1500)
 	if s := metricsLine(r); strings.Contains(s, "⚠") || strings.Contains(s, "process-timed") {
 		t.Fatalf("harness: %q", s)
+	}
+}
+
+// aoc bench -stale lists each stale part with its reasons and each part
+// left out with its reason.
+func TestPrintStale(t *testing.T) {
+	var out strings.Builder
+	c := &Ctx{Env: Env{Stdout: &out}}
+	printStale(c, app.Stale{Year: 2026, Parts: 1, Summary: "1 part over 1 day, 2 measurements", Estimate: 30,
+		Report: stale.Report{
+			Units:    []stale.Unit{{Day: 4, Part: 2, Reasons: []string{stale.Shared, stale.Input}, Why: "lib changed since its benchmark; 1 input without a benchmark of this code", Measurements: 2}},
+			Excluded: []stale.Excluded{{Day: 5, Part: 1, Solution: "fast", Code: stale.OwnUnknown, Why: "cannot tell"}},
+			Unknown:  1,
+		}})
+	for _, want := range []string{"stale benchmarks, 2026: 1 part over 1 day, 2 measurements, ~30 s\n",
+		"  d04 p2         lib changed since its benchmark; 1 input without a benchmark of this code (2 measurements)\n",
+		"left out:\n  d05 p1 (fast)  cannot tell\n", "1 part unknown"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
 	}
 }

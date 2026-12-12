@@ -11,6 +11,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/contract"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/inputs"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/runs"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/stale"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/submissions"
 )
 
@@ -74,6 +75,9 @@ type yearOverview struct {
 	// the day has recorded, any solution.
 	Langs []string `json:"langs"`
 	Runs  []int    `json:"runs"`
+	// Stale counts the parts a stale re-bench would measure (aoc bench
+	// -stale): the header's "N stale" next to the total.
+	Stale int `json:"stale"`
 }
 
 func box(ns []int64) *boxStats {
@@ -162,6 +166,9 @@ func (s *Server) yearOverview(ctx context.Context, year int) yearOverview {
 		}
 	}
 	v.Solves, v.RankWhy = s.yearSolves(year, v.Days, subs)
+	if st, err := a.StaleBench(year, stale.Options{}); err == nil {
+		v.Stale = st.Parts
+	}
 	return v
 }
 

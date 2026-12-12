@@ -16,6 +16,7 @@ import (
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/agent"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/bench"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/cli"
+	"github.com/PeterDeKok/adventofcode-runner-2026/internal/stale"
 	"github.com/PeterDeKok/adventofcode-runner-2026/internal/vm"
 )
 
@@ -164,6 +165,25 @@ type benchJobRequest struct {
 	Mine     bool   `json:"mine,omitempty"`
 	Part     int    `json:"part,omitempty"`     // with mine: 0 both
 	Solution string `json:"solution,omitempty"` // with mine: "" main, "all"
+	// Stale (with mine) re-benchmarks the year's stale parts (aoc bench
+	// -stale): Older adds benchmarks of an older method, Commit leaves out
+	// days with uncommitted own code (the commit dialog's offer).
+	Stale  bool `json:"stale,omitempty"`
+	Older  bool `json:"older,omitempty"`
+	Commit bool `json:"commit,omitempty"`
+}
+
+// handleBenchStale is the stale re-bench the confirm shows (nothing is
+// queued): ?older=1 adds benchmarks of an older method, ?commit=1 applies
+// the commit-time exclusion.
+func (s *Server) handleBenchStale(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	st, err := s.App.StaleBench(s.year(r), stale.Options{Older: q.Get("older") == "1", Commit: q.Get("commit") == "1"})
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, st)
 }
 
 // benchStatus is the day view's benchmark of your own code: the one queued
@@ -344,7 +364,21 @@ func (s *Server) handleBenchJob(w http.ResponseWriter, r *http.Request) {
 	}
 	j := bench.Job{Created: a.Clock.Now(), Trigger: bench.TriggerManual, Year: s.year(r),
 		Members: req.Members, Days: req.Days, Force: req.Force}
-	if req.Mine {
+	if req.Mine && req.Stale {
+		st, err := a.StaleBench(j.Year, stale.Options{Older: req.Older, Commit: req.Commit})
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
+		if st.Parts == 0 {
+			apiError(w, http.StatusBadRequest, errors.New("nothing is stale"))
+			return
+		}
+		if j, err = a.StaleJob(st); err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
+	} else if req.Mine {
 		if len(req.Days) != 1 || len(req.Members) > 0 || req.Part < 0 || req.Part > 2 {
 			apiError(w, http.StatusBadRequest, errors.New("a benchmark of your code is for one day (and part 1, 2 or both)"))
 			return
