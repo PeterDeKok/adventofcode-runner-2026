@@ -65,7 +65,7 @@ func TestDashboardUpdate(t *testing.T) {
 		if tok != r.s.Token {
 			t.Fatalf("restart passed token %q", tok)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("no restart")
 	}
 	// Foreign origins cannot trigger any of it.

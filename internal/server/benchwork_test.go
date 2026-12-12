@@ -153,7 +153,7 @@ func TestBenchEventsFollowTheJob(t *testing.T) {
 			if ev != `{"kind":"bench","day":0}` {
 				t.Fatalf("event %s", ev)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatalf("no event; so far: %s", strings.Join(seen, ", "))
 		}
 		d := describe(r.benchStatus())

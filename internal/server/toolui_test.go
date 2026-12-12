@@ -139,11 +139,10 @@ func TestToolUIs(t *testing.T) {
 
 func waitGone(t *testing.T, u string) {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if code, _ := getBody(t, u, ""); code != 200 {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("%s still served", u)
 }

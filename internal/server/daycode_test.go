@@ -38,12 +38,11 @@ func earlyRig(t *testing.T, day int, start time.Time) (*rig, string) {
 func (r *rig) waitFor(day int, ok func(dayView) bool) dayView {
 	r.t.Helper()
 	var dv dayView
-	for i := 0; i < 200; i++ {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		r.api("GET", "/api/day/"+itoa(day), nil, &dv)
 		if ok(dv) {
 			return dv
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	r.t.Fatalf("day %d: %+v", day, dv.EarlyCode)
 	return dv

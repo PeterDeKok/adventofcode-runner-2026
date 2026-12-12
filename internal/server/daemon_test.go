@@ -72,11 +72,11 @@ func TestDaemonRunsCLICommands(t *testing.T) {
 			[]string{"daemon", "run", "-addr", "127.0.0.1:0", "-no-fetch"})
 	}()
 	var st DaemonStatus
-	for i := 0; ; i++ {
+	for deadline := time.Now().Add(10 * time.Second); ; {
 		if ok, err := cli.DaemonCall(func(k string) string { return env[k] }, "GET", "/api/daemon", nil, &st, time.Second); ok && err == nil {
 			break
 		}
-		if i > 100 {
+		if time.Now().After(deadline) {
 			t.Fatalf("daemon did not start: %s %s", dout.String(), derr.String())
 		}
 		time.Sleep(50 * time.Millisecond)

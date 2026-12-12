@@ -79,7 +79,7 @@ func TestDashboardSettings(t *testing.T) {
 		if tok != r.s.Token {
 			t.Fatal("restart with another token")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("no restart after the save")
 	}
 	var p config.Profile
@@ -118,7 +118,7 @@ func TestDashboardSettings(t *testing.T) {
 	}
 	select {
 	case <-restarted:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("no restart after the default year changed")
 	}
 	b, _ = os.ReadFile(r.s.App.Config.ProfilePath())

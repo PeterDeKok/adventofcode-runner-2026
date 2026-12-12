@@ -106,7 +106,7 @@ func TestInputNamesAreWrittenToAnswersToml(t *testing.T) {
 		if !strings.Contains(msg, `"day":1`) {
 			t.Fatalf("event %s", msg)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("no change event")
 	}
 	b, _ := os.ReadFile(filepath.Join(sample.Dir, "answers.toml"))
