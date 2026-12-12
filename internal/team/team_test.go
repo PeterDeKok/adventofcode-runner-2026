@@ -243,6 +243,36 @@ func TestBenchCellWithoutResultsHasNoParts(t *testing.T) {
 	}
 }
 
+// A stats repo without bench/ (or with an empty one) lists no machines as an
+// array: the dashboard maps over bench.machines.
+func TestNoBenchMachinesSerialiseAsEmptyArray(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"no bench dir":    {},
+		"empty bench dir": {"bench/.keep": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for rel, body := range files {
+				p := filepath.Join(dir, rel)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ms, err := team.Machines(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := json.Marshal(team.BenchInfo{Machine: "m1", Machines: ms})
+			if !strings.Contains(string(b), `"machines":[]`) {
+				t.Fatalf("machines: %s", b)
+			}
+		})
+	}
+}
+
 func TestEmptyStatsRepo(t *testing.T) {
 	teamtest.Isolate(t)
 	r := newRepo(t, teamtest.NewRepo(t, nil))

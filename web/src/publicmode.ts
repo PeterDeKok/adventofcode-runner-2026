@@ -743,7 +743,7 @@ export function maskTeam(f: Faker, t: TeamView): TeamView {
       bench: m.bench?.map((c) => ({ ...c, parts: c.parts.map((p) => ({ ...p, median_ns: f.ns(p.median_ns), min_ns: f.ns(p.min_ns), max_ns: f.ns(p.max_ns) })) })),
     })),
     others: t.others?.map((o) => ({ ...o, name: f.name(o.name), aoc_id: Number(f.token(String(o.aoc_id))) })),
-    bench: t.bench && { machine: f.scrub(t.bench.machine), machines: t.bench.machines.map((m) => f.scrub(m)) },
+    bench: t.bench && { machine: f.scrub(t.bench.machine), machines: (t.bench.machines ?? []).map((m) => f.scrub(m)) },
   };
 }
 

@@ -362,7 +362,8 @@ export interface TeamView {
   need_update?: string; time_limit_ns?: number; attested: boolean;
   board?: { id: string; fetched_at: string };
   members: TeamMember[]; others?: TeamOther[];
-  bench?: { machine: string; machines: string[] };
+  /** machines: null from daemons before the never-null fix (no bench/ directory). */
+  bench?: { machine: string; machines: string[] | null };
   syncing: boolean; interval_ns: number;
 }
 

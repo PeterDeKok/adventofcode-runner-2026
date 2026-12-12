@@ -43,7 +43,7 @@ type BoardInfo struct {
 // BenchInfo describes the benchmark results shown.
 type BenchInfo struct {
 	Machine  string   `json:"machine"`
-	Machines []string `json:"machines"` // all machines with results
+	Machines []string `json:"machines"` // all machines with results; never null (Machines returns [])
 }
 
 // MemberView is one member's row.

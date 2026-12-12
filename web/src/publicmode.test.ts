@@ -300,6 +300,26 @@ describe("masking the API's answers", () => {
     expect(t.name).toBe("the team");
     expect(t.url).not.toContain("acme");
   });
+  it("scrubs the team's bench machines, and survives them missing or null", () => {
+    const base = {
+      configured: true, sync: {}, has_data: true, stale: false, year: 2026, days: 12, unlocked: 3,
+      attested: true, members: [], syncing: false, interval_ns: 0,
+    };
+    const f = fk();
+    // The member's handle is learnt first, so machines named after it are scrubbed.
+    const listed = maskTeam(f, {
+      ...base, members: [{ handle: "pdk", name: "Peter", board: "no_id", stars: 0, local_score: 0 }],
+      bench: { machine: "pdk-laptop", machines: ["pdk-laptop", "pdk-desktop"] },
+    } as TeamView);
+    expect(listed.bench?.machines).toHaveLength(2);
+    expect(listed.bench?.machines?.join(" ")).not.toContain("pdk");
+    expect(listed.bench?.machine).not.toContain("pdk");
+    for (const bench of [{ machine: "m1", machines: null }, { machine: "m1" }]) {
+      const t = maskTeam(fk(), { ...base, bench } as TeamView);
+      expect(t.bench?.machines).toEqual([]);
+    }
+    expect(maskTeam(fk(), base as TeamView).bench).toBeUndefined();
+  });
   it("puts placeholders in the settings", () => {
     const f = fk();
     const p = maskSettings(f, {

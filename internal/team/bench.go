@@ -87,16 +87,17 @@ func Median(ws []int64) int64 {
 	return (s[n/2-1] + s[n/2]) / 2
 }
 
-// Machines lists the fingerprints with results for any year.
+// Machines lists the fingerprints with results for any year. The list is
+// never nil, so BenchInfo.Machines serialises as [] rather than null.
 func Machines(dir string) ([]string, error) {
+	out := []string{}
 	es, err := os.ReadDir(filepath.Join(dir, "bench"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return out, nil
 	}
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var out []string
 	for _, e := range es {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			out = append(out, e.Name())
