@@ -40,9 +40,14 @@ func TestDayViewFetchesAMissingPart2Story(t *testing.T) {
 	if n != before+1 {
 		t.Fatalf("%d requests for the part 2 story, want 1", n-before)
 	}
+	// The view queues in the request itself: a fetch it queued is in the
+	// queue or, done already, among the fake's requests by the time it
+	// answers, so nothing has to be waited for.
 	r.api("GET", "/api/day/1", nil, &dv)
-	time.Sleep(100 * time.Millisecond)
-	if len(r.fake.Requests()) != n || dv.Fetch != nil {
-		t.Fatalf("asked again: %d requests, fetch %+v", len(r.fake.Requests())-n, dv.Fetch)
+	r.s.fetches.mu.Lock()
+	queued := len(r.s.fetches.order)
+	r.s.fetches.mu.Unlock()
+	if len(r.fake.Requests()) != n || dv.Fetch != nil || queued != 0 {
+		t.Fatalf("asked again: %d requests, fetch %+v, %d queued", len(r.fake.Requests())-n, dv.Fetch, queued)
 	}
 }
