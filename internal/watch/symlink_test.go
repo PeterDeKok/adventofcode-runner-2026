@@ -46,15 +46,9 @@ func TestNotifySymlinkedRoot(t *testing.T) {
 			if err != nil || how != name {
 				t.Fatalf("%s %v", how, err)
 			}
-			time.Sleep(50 * time.Millisecond) // polling: the first snapshot is taken
 			writeFile(t, root, "d01/answer", "bb")
 			writeFile(t, root, "lib/new.go", "x")
-			got := collect(ch, 300*time.Millisecond)
-			for _, want := range []string{"d01/answer", "lib/new.go"} {
-				if !got[want] {
-					t.Errorf("missed %s (got %v)", want, got)
-				}
-			}
+			until(t, ch, "d01/answer", "lib/new.go")
 			cancel()
 			for range ch {
 			}
@@ -83,9 +77,8 @@ func TestNotifySymlinkInsideRepo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(50 * time.Millisecond)
 			writeFile(t, tmp, "shared-a/x.go", "edited")
-			if got := collect(ch, 300*time.Millisecond); len(got) != 0 {
+			if got := drain(t, ch, root, "d01"); len(got) != 0 {
 				t.Errorf("followed the link: %v", got)
 			}
 			before := repofiles.DayHash(root, 1)
@@ -94,9 +87,7 @@ func TestNotifySymlinkInsideRepo(t *testing.T) {
 			if err := os.Rename(tmpLink, filepath.Join(root, "lib")); err != nil {
 				t.Fatal(err)
 			}
-			if got := collect(ch, 300*time.Millisecond); !got["lib"] {
-				t.Errorf("missed the retargeted link: %v", got)
-			}
+			until(t, ch, "lib") // the retargeted link
 			if repofiles.DayHash(root, 1) == before {
 				t.Error("the hash missed the retargeted link")
 			}
@@ -127,8 +118,9 @@ func TestSessionSymlinkedRoot(t *testing.T) {
 				mu.Unlock()
 				return Result{}, true
 			}
+			tr := newTracer()
 			s, err := Start(context.Background(), Settings{Year: 2026, Day: 1, Part: 1, Repo: root}, cycle,
-				Options{Debounce: debounce, Idle: time.Minute, Poll: 20 * time.Millisecond, ForcePoll: poll})
+				Options{Debounce: debounce, Idle: time.Minute, Poll: 20 * time.Millisecond, ForcePoll: poll, trace: tr.trace})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,18 +128,14 @@ func TestSessionSymlinkedRoot(t *testing.T) {
 			count := func() int { mu.Lock(); defer mu.Unlock(); return runs }
 			want := func(n int, what string) {
 				t.Helper()
-				deadline := time.Now().Add(2 * time.Second)
-				for count() < n && time.Now().Before(deadline) {
-					time.Sleep(10 * time.Millisecond)
-				}
-				time.Sleep(settle)
 				if got := count(); got != n {
 					t.Fatalf("%s: %d runs, want %d", what, got, n)
 				}
 			}
+			m := tr.waitKicked(t, 0)
 			want(1, "turned on")
-			time.Sleep(50 * time.Millisecond)
 			writeFile(t, root, "d01/main.go", "package main // edited\n")
+			tr.waitSaved(t, m, "d01/main.go")
 			want(2, "a save through the link")
 			if st := s.Status(); st.LastSave == nil {
 				t.Fatalf("no last save: %+v", st)

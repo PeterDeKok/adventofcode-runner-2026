@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"os/exec"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -20,11 +19,7 @@ func TestWatchCoversSharedCode(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	modes := []bool{true}
-	if runtime.GOOS == "linux" {
-		modes = append(modes, false)
-	}
-	for _, poll := range modes {
+	for _, poll := range watchModes() {
 		name := map[bool]string{true: "polling", false: "inotify"}[poll]
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -53,8 +48,9 @@ func TestWatchCoversSharedCode(t *testing.T) {
 				mu.Unlock()
 				return Result{}, true
 			}
+			tr := newTracer()
 			s, err := Start(context.Background(), Settings{Year: 2026, Day: 3, Part: 1, Repo: root}, cycle,
-				Options{Debounce: debounce, Idle: time.Minute, Poll: 20 * time.Millisecond, ForcePoll: poll})
+				Options{Debounce: debounce, Idle: time.Minute, Poll: 20 * time.Millisecond, ForcePoll: poll, trace: tr.trace})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,19 +58,15 @@ func TestWatchCoversSharedCode(t *testing.T) {
 			count := func() int { mu.Lock(); defer mu.Unlock(); return runs }
 			want := func(n int, what string) {
 				t.Helper()
-				deadline := time.Now().Add(2 * time.Second)
-				for count() < n && time.Now().Before(deadline) {
-					time.Sleep(10 * time.Millisecond)
-				}
-				time.Sleep(settle)
 				if got := count(); got != n {
 					t.Fatalf("%s: %d runs, want %d", what, got, n)
 				}
 			}
+			m := tr.waitKicked(t, 0)
 			want(1, "turned on")
-			time.Sleep(50 * time.Millisecond) // polling: the first snapshot is taken
 			before := repofiles.DayHash(root, 3)
 			writeFile(t, root, "lib/grid.go", "package lib // edited\n")
+			m = tr.waitSaved(t, m, "lib/grid.go")
 			want(2, "a shared helper")
 			if repofiles.DayHash(root, 3) == before {
 				t.Fatal("the hash missed the shared helper")
@@ -83,11 +75,13 @@ func TestWatchCoversSharedCode(t *testing.T) {
 			writeFile(t, root, "d04/main.go", "package main // another day\n")
 			writeFile(t, root, "bin/new", "build output")
 			writeFile(t, root, "README.md", "# notes\n")
+			m = tr.sync(t, root, "lib") // the watcher has seen these, or never will
 			want(2, "another day, build output, the README")
 			if repofiles.DayHash(root, 3) != before {
 				t.Fatal("the hash changed for what the watcher ignores")
 			}
 			writeFile(t, root, "lib/graph/graph.go", "package graph\n")
+			tr.waitSaved(t, m, "lib/graph/graph.go")
 			want(3, "a new shared package")
 		})
 	}

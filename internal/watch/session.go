@@ -134,6 +134,10 @@ type Options struct {
 	// Baseline, if set, is what the code must differ from for a run: equal
 	// code runs nothing, whether watch was just turned on or a file saved.
 	Baseline func(Settings) Baseline
+
+	// trace, if set, is the session's Loop's trace (tests). Nil outside
+	// tests.
+	trace func(step)
 }
 
 // ErrNoCode means the day has no directory to watch yet.
@@ -212,7 +216,7 @@ func Start(ctx context.Context, set Settings, cycle Cycle, o Options) (*Session,
 		Saved: func() {
 			t := s.now().UTC()
 			s.update(func(st *Status) { st.LastSave = &t })
-		}}
+		}, trace: o.trace}
 	s.kick <- struct{}{}
 	go func() {
 		err := l.Serve(ctx)

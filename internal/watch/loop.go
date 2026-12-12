@@ -36,6 +36,37 @@ type Loop struct {
 	Run func(ctx context.Context)
 	// Saved, if set, is called for each relevant save, before its run.
 	Saved func()
+
+	// trace, if set, is told each step of the loop as it finishes; tests
+	// wait on it instead of sleeping. Nil outside tests.
+	trace func(step)
+}
+
+// step is one finished step of a Loop, for its trace.
+type step struct {
+	kind stepKind
+	// paths is the batch decided on (stepBatch); started whether it was
+	// relevant and so started a run.
+	paths   []string
+	started bool
+}
+
+type stepKind int
+
+const (
+	// stepBatch: the debounce ended and a batch of saves was decided on.
+	stepBatch stepKind = iota
+	// stepKick: a kick started a run.
+	stepKick
+	// stepRunDone: a run returned, or was dropped because it was cancelled
+	// before it began. Runs end in the order they started.
+	stepRunDone
+)
+
+func (l *Loop) step(s step) {
+	if l.trace != nil {
+		l.trace(s)
+	}
 }
 
 // Serve runs the loop until ctx ends (ctx.Err()), the notifications stop
@@ -68,6 +99,7 @@ func (l *Loop) Serve(ctx context.Context) error {
 			if rctx.Err() == nil {
 				l.Run(rctx)
 			}
+			l.step(step{kind: stepRunDone})
 		}()
 	}
 	stop := func(err error) error {
@@ -92,6 +124,7 @@ func (l *Loop) Serve(ctx context.Context) error {
 			batch := pending
 			pending = nil
 			if l.Relevant != nil && !l.Relevant(batch) {
+				l.step(step{kind: stepBatch, paths: batch})
 				continue
 			}
 			if l.Saved != nil {
@@ -99,9 +132,11 @@ func (l *Loop) Serve(ctx context.Context) error {
 			}
 			idle.Reset(l.Idle)
 			start()
+			l.step(step{kind: stepBatch, paths: batch, started: true})
 		case <-l.Kick:
 			idle.Reset(l.Idle)
 			start()
+			l.step(step{kind: stepKick})
 		case <-idle.C:
 			<-done // let the last run finish: its result is wanted
 			return stop(ErrIdle)
