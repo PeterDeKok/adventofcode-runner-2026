@@ -19,6 +19,29 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// turnWaits reports each time benchTurn waits for the slot, for the test.
+func turnWaits(t *testing.T) chan struct{} {
+	ch := make(chan struct{}, 64)
+	benchTurnWaits = func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { benchTurnWaits = nil })
+	return ch
+}
+
+// waitTurnWaits waits for benchTurn to wait for the slot.
+func waitTurnWaits(t *testing.T, waits chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-waits:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("never: %s", what)
+	}
+}
+
 // A benchmark job holds the command slot: a command that runs code waits
 // for it (not refused) and goes before the next job; a command that runs
 // no code is not held up; a command given up while it waits runs nothing.
@@ -36,6 +59,7 @@ func TestBenchTurnYieldsToWaitingCommands(t *testing.T) {
 	cmd := make(chan commandResponse, 1)
 	go func() { cmd <- r.s.RunCommand(ctx, []string{"run", "1", "-p", "1"}) }()
 	eventually(t, "the run waits", r.s.slotWaiters)
+	waits := turnWaits(t)
 	runsAtTurn := make(chan int, 1)
 	go func() {
 		rel, err := r.s.benchTurn(ctx)
@@ -47,12 +71,15 @@ func TestBenchTurnYieldsToWaitingCommands(t *testing.T) {
 		runsAtTurn <- len(recs)
 		rel()
 	}()
+	// Both wait for the slot (the run is counted, the job said so): neither
+	// can go on before the release.
+	waitTurnWaits(t, waits, "the next job waits")
 	select {
 	case res := <-cmd:
 		t.Fatalf("ran beside the job: %+v", res)
 	case <-runsAtTurn:
 		t.Fatal("the next job went before the waiting run")
-	case <-time.After(150 * time.Millisecond):
+	default:
 	}
 	if st := r.s.Running(); st != nil {
 		t.Fatalf("the job shows as a running command: %+v", st)
@@ -127,15 +154,17 @@ func TestBenchTurnAndWatchRuns(t *testing.T) {
 		t.Fatalf("states %v, waiting %v", states, r.s.slotWaiters())
 	}
 	// The watch run is in progress: the next job waits for it.
+	waits := turnWaits(t)
 	next := make(chan func(), 1)
 	go func() {
 		rel, _ := r.s.benchTurn(ctx)
 		next <- rel
 	}()
+	waitTurnWaits(t, waits, "the job waits for the watch run in progress")
 	select {
 	case <-next:
 		t.Fatal("the job did not wait for the watch run in progress")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	done()
 	select {

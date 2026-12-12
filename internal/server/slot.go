@@ -14,6 +14,11 @@ import (
 // being refused, and goes before the next job (slotWaiting). Commands that
 // run no code are not held up by a job.
 
+// benchTurnWaits, if set, is told each time benchTurn waits: for the slot
+// to change hands, or for the watch runs in flight once it has the slot
+// (tests wait on it instead of sleeping). Nil outside tests.
+var benchTurnWaits func()
+
 // slotChangedLocked wakes everything waiting for the slot to change hands.
 // The caller holds cmdMu.
 func (s *Server) slotChangedLocked() {
@@ -66,6 +71,9 @@ func (s *Server) benchTurn(ctx context.Context) (func(), error) {
 					s.cmdMu.Unlock()
 				})
 			}
+			if len(inFlight) > 0 && benchTurnWaits != nil {
+				benchTurnWaits()
+			}
 			for _, r := range inFlight {
 				select {
 				case <-r.done:
@@ -78,6 +86,9 @@ func (s *Server) benchTurn(ctx context.Context) (func(), error) {
 		}
 		ch := s.slotWaitLocked()
 		s.cmdMu.Unlock()
+		if benchTurnWaits != nil {
+			benchTurnWaits()
+		}
 		select {
 		case <-ch:
 		case <-ctx.Done():
