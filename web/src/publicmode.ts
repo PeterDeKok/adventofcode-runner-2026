@@ -847,7 +847,7 @@ export function publicApi(api: Api, f: Faker): Api {
   o.bench = () => api.bench().then((b) => maskBench(f, b));
   // The stale re-bench's reasons are counts and words; input ids are left out (only booleans are sent back).
   o.staleBench = (older, commit) => api.staleBench(older, commit).then((v) => ({
-    ...v, units: v.units.map((u) => ({ ...u, why: f.scrub(u.why), redo: undefined })), excluded: v.excluded.map((x) => ({ ...x, why: f.scrub(x.why) })),
+    ...v, units: v.units.map((u) => ({ ...u, why: f.scrub(u.why), redo: undefined })), excluded: v.excluded.map((x) => ({ ...x, why: f.scrub(x.why), redo: undefined })),
   }));
   o.benchJob = (members, days, force) => (members.length > 0 ? refuse("pick members") : api.benchJob(members, days, force));
   o.settings = () => api.settings().then((p) => maskSettings(f, p));

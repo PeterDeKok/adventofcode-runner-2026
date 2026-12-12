@@ -181,8 +181,8 @@ export function App(props: { token: string }) {
   const [committing, setCommitting] = useState(false);
   // The catch-up dialog (the year strip's button): aoc commit -all.
   const [catchingUp, setCatchingUp] = useState(false);
-  // The stale re-bench's confirm (header "N stale", command bar stale): open, with the older tick preset.
-  const [staleOpen, setStaleOpen] = useState<{ older?: boolean } | null>(null);
+  // The stale re-bench's dialog (header "N not current", command bar stale): open, with the older tick and [a] preset.
+  const [staleOpen, setStaleOpen] = useState<{ older?: boolean; all?: boolean } | null>(null);
   const [answer, setAnswer] = useState("");
   // The submit box (the strip's ✎): the answer, editable, with the submit card's details.
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -636,7 +636,7 @@ export function App(props: { token: string }) {
       case "view": setTab(a.tab); setCmd(null); return res(true, `view ${a.tab}`);
       case "solution": setSolution(a.name); return res(true, `solution ${a.name}`);
       case "overview": toggleOverview(); setCmd(null); return res(true, "overview");
-      case "stale": setStaleOpen({ older: a.older }); setCmd(null); return res(true, "stale re-bench: confirm or cancel");
+      case "stale": setStaleOpen({ older: a.older, all: a.all }); setCmd(null); return res(true, a.all ? "bench not current: confirm or cancel" : "stale re-bench: confirm or cancel");
       case "keys": setHelp(true); setCmd(null); return res(true, "keys");
       case "unlock": void api.daemonUnlock().then(loadState, loadState); return res(true, "unlocking: approve the request in your SSH agent");
       case "public": {
@@ -1254,7 +1254,7 @@ export function App(props: { token: string }) {
           onCommand={runCommand} onBench={(d, p) => void benchMine(d, p)} onStaleBench={() => benchStale(true)} />
       )}
       {staleOpen && (
-        <StaleDialog api={api} older={staleOpen.older} onClose={() => setStaleOpen(null)}
+        <StaleDialog api={api} older={staleOpen.older} all={staleOpen.all} onClose={() => setStaleOpen(null)}
           onQueued={(j, what) => setToast({ ok: true, text: requestText(j, what), more: false })} />
       )}
       {catchingUp && state && (

@@ -41,7 +41,7 @@ export function Years(props: { years: YearRef[]; current: number; def: number; o
 export function Header(props: {
   state: State; tab: Tab; onTab: (t: Tab) => void; onCommand: () => void;
   overview: YearOverview | null; overviewOpen: boolean; onOverview: () => void;
-  onStale: () => void; // the "N stale" next to the total opens the stale re-bench's confirm
+  onStale: () => void; // the "N not current" next to the total opens the stale re-bench's dialog
 }) {
   const { state } = props;
   const execs = Object.entries(state.ready.executors).filter(([, ok]) => ok).map(([n]) => n);

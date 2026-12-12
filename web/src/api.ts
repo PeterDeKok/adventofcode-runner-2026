@@ -284,14 +284,19 @@ export interface YearOverview {
   commits: CommitStatus[] | null; uncommitted: number; unborn?: boolean;
   // Per day (index day-1): the main solution's executor ("" no code), and its recorded runs.
   langs: string[]; runs: number[];
-  stale?: number; // parts a stale re-bench would measure (aoc bench -stale): the header's "N stale"
+  stale?: number; // parts a stale re-bench would measure (aoc bench -stale)
+  not_current?: number; // solved parts without a current benchmark (stale, left out, never benchmarked): the header's "N not current"
 }
 /** GET /api/bench/stale: what a stale re-bench would measure (aoc bench -stale), and what it leaves out and why. */
 export interface StaleUnit { day: number; part: number; solution?: string; reasons: ("shared" | "input" | "older")[]; why: string; measurements: number; redo?: string[] }
-export interface StaleExcluded { day: number; part: number; solution?: string; code: string; why: string }
+// anyway: [a] (aoc bench -stale -all) benchmarks it anyway, with these measurements.
+export interface StaleExcluded { day: number; part: number; solution?: string; code: string; why: string; anyway?: boolean; measurements?: number; redo?: string[] }
 export interface StaleView {
   year: number; units: StaleUnit[]; excluded: StaleExcluded[]; unknown: number; days: number[];
   measurements: number; parts: number; word: string; summary: string; estimate: number; // seconds
+  // What is not current; the -all job ([a]): the stale parts plus the left-out ones benched anyway.
+  not_current?: number; anyway?: number; anyway_measurements?: number; all_days?: number[];
+  all_parts?: number; all_summary?: string; all_estimate?: number;
   older?: boolean; commit?: boolean;
 }
 /** One measured version of your code (aoc bench DAY), newest first. */
@@ -571,9 +576,9 @@ export class Api {
     if (this.year) q.set("year", String(this.year));
     return this.call(`/api/bench/stale?${q}`);
   }
-  /** Queues the stale re-bench: one job over every day (aoc bench -stale). */
-  benchStale(older: boolean, commit = false): Promise<BenchRequested> {
-    return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, stale: true, older, commit }) });
+  /** Queues the stale re-bench: one job over every day (aoc bench -stale); all: the left-out parts that are solved too (-all, [a]). */
+  benchStale(older: boolean, commit = false, all = false): Promise<BenchRequested> {
+    return this.call(`/api/bench/jobs${this.q()}`, { method: "POST", body: JSON.stringify({ mine: true, stale: true, older, commit, all }) });
   }
   benchCancel(id: string): Promise<{ cancelled: boolean }> {
     return this.call(`/api/bench/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });

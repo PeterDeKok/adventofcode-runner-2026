@@ -9,7 +9,7 @@ export type DashAction =
   | { kind: "solution"; name: string }
   | { kind: "overview" } | { kind: "keys" } | { kind: "unlock" }
   | { kind: "public"; on?: boolean } // public mode (13); no on: switch it
-  | { kind: "stale"; older?: boolean }; // the stale re-bench's confirm (aoc bench -stale)
+  | { kind: "stale"; older?: boolean; all?: boolean }; // the stale re-bench's dialog (aoc bench -stale; all: [a] preselected, -all)
 
 export interface DashCtx {
   years: YearRef[]; // the years the dashboard knows, with their day counts
@@ -51,7 +51,7 @@ export const dashCommands: Completion[] = [
   { text: "overview ", help: "dashboard: show or hide the year overview", complete: true },
   { text: "keys ", help: "dashboard: the keyboard shortcuts", complete: true },
   { text: "unlock ", help: "dashboard: unlock the session cookie (asks your SSH agent)", complete: true },
-  { text: "stale ", help: "dashboard: re-bench the parts whose benchmark went stale only because shared code changed (opens the confirm; stale older: benchmarks of an older method too)", complete: true },
+  { text: "stale ", help: "dashboard: re-bench the parts whose benchmark went stale only because shared code changed, or bench every solved part that is not current (opens the dialog; stale all: [a] preselected; stale older: benchmarks of an older method too)", complete: true },
   { text: "public ", help: "dashboard: public mode on or off: fakes for answers, input, timings, names (for screenshots; this browser)", complete: true },
 ];
 
@@ -112,12 +112,19 @@ export function parseDash(line: string, ctx: DashCtx): DashAction | { error: str
     case "overview": return rest.length ? null : { kind: "overview" };
     case "keys": return rest.length ? null : { kind: "keys" };
     case "unlock": return rest.length ? null : { kind: "unlock" };
-    case "stale":
+    case "stale": {
       if (rest.length === 0) return { kind: "stale" };
-      if (rest.length === 1 && rest[0] === "older") return { kind: "stale", older: true };
-      return { error: "stale, or stale older" };
-    case "bench": // the CLI's bench -stale, as the dashboard's confirm (a dry run lists it in the CLI's words)
-      if ((rest[0] === "stale" || rest[0] === "-stale") && !rest.includes("-dry-run")) return { kind: "stale", older: rest.slice(1).some((w) => w === "older" || w === "-older") };
+      const words = new Set(rest);
+      if (words.size === rest.length && rest.every((w) => w === "older" || w === "all")) {
+        return { kind: "stale", ...(words.has("older") ? { older: true } : {}), ...(words.has("all") ? { all: true } : {}) };
+      }
+      return { error: "stale, stale all, or stale older" };
+    }
+    case "bench": // the CLI's bench -stale, as the dashboard's dialog (a dry run lists it in the CLI's words)
+      if ((rest[0] === "stale" || rest[0] === "-stale") && !rest.includes("-dry-run")) {
+        const ws = rest.slice(1);
+        return { kind: "stale", older: ws.some((w) => w === "older" || w === "-older"), ...(ws.some((w) => w === "all" || w === "-all") ? { all: true } : {}) };
+      }
       return null;
     case "public":
       if (rest.length === 0) return { kind: "public" };
@@ -168,7 +175,7 @@ export function completeDash(line: string, ctx: DashCtx): Completion[] {
   }
   if (ws[0] === "view" && ws.length === 1) for (const t of ["mine", "team", "settings"]) offer(t);
   if (ws[0] === "solution" && ws.length === 1) for (const s of ctx.solutions) offer(s);
-  if (ws[0] === "stale" && ws.length === 1) offer("older", "benchmarks of an older method (°) too");
+  if (ws[0] === "stale" && ws.length === 1) { offer("all", "every solved part that is not current: [a] preselected"); offer("older", "benchmarks of an older method (°) too"); }
   if (ws[0] === "public" && ws.length === 1) { offer("on", "fakes for private data"); offer("off", "everything as it is"); }
   return out;
 }

@@ -66,7 +66,11 @@ describe("parseDash", () => {
     expect(parseDash("bench -stale -older", ctx)).toEqual({ kind: "stale", older: true });
     expect(parseDash("bench 3", ctx)).toBeNull();
     expect(parseDash("bench -stale -dry-run", ctx)).toBeNull();
-    expect(parseDash("stale now", ctx)).toEqual({ error: "stale, or stale older" });
+    expect(parseDash("stale now", ctx)).toEqual({ error: "stale, stale all, or stale older" });
+    expect(parseDash("stale all", ctx)).toEqual({ kind: "stale", all: true });
+    expect(parseDash("stale all older", ctx)).toEqual({ kind: "stale", older: true, all: true });
+    expect(parseDash("stale all all", ctx)).toEqual({ error: "stale, stale all, or stale older" });
+    expect(parseDash("bench -stale -all", ctx)).toEqual({ kind: "stale", older: false, all: true });
   });
   it("reads public mode: on, off, or switch it", () => {
     expect(parseDash("public on", ctx)).toEqual({ kind: "public", on: true });

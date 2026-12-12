@@ -362,7 +362,8 @@ Keys in the bar:
   are ignored (an `enter` already on its way does not say yes); until
   then its buttons are dimmed and not clickable. On the
   dialog `y`/`enter` say yes, `n`/`esc` no; then the focus goes back where
-  it was (the bar's input). The stale re-bench dialog takes the focus too.
+  it was (the bar's input). The stale re-bench dialog takes the focus too
+  (`y` re-bench, `a` bench these too, `n`/`esc` cancel).
 - The output: `PgUp`/`PgDn` scroll it and `ctrl-f` opens its search,
   whatever the line holds; `Home`/`End` go to its start/end on an empty
   line (on a typed line they move the caret). In the search box
@@ -1042,6 +1043,7 @@ aoc bench 3 -p 2 -s fast   # one part, another solution (-s all: every one)
 aoc bench stats 3          # your history: median and spread per code version
 aoc bench -stale -dry-run  # what went stale only through shared code, and what is left out
 aoc bench -stale [-older]  # re-bench all of it in one job (asks once)
+aoc bench -stale -all      # and every left-out part that is solved: bench it anyway
 ```
 
 The same protocol as team benchmarks: the working tree is copied once (later
@@ -1088,9 +1090,30 @@ A run made while benchmark mode is on anyway (outside the daemon) is labelled
   skips inputs measured already; failures caused by the shared change are
   listed apart (`d04 p2: build failed (exit 1) after a shared-code
   change`). It says `lib` instead of shared code only when every changed
-  shared file is under `lib/`. On the dashboard: the command bar's `bench
-  stale`, and `N stale` next to the header's total (Mine), both open the
-  same confirm, with a tick for the older method.
+  shared file is under `lib/`.
+- **Not current, benchmark anyway:** every solved part of the main solution
+  without a benchmark of the code now on your input is **not current**:
+  the stale ones, the ones left out above, and the ones never benchmarked
+  on your input (`never benchmarked`, a day you have not run `b` on yet).
+  Parts not solved never count. `aoc bench -stale -all` (`[a]` in the
+  dashboard) takes the stale parts plus every left-out part that is solved,
+  whatever its reason: the qualifying run checks the answer, and a current
+  benchmark that was wrong or nondeterministic is measured again, so
+  nondeterminism is detected again. Its dry run lists both groups (`+`:
+  `-all` benchmarks it) and the parts not solved last; its confirm says
+  which is which (`Benchmark 6 parts over 4 days (2 stale, 4 benched
+  anyway), 14 measurements, ~4 min?`), and so does the queue (`· 2 stale
+  parts · 4 benched anyway`); only the stale ones can be listed as broken
+  by the shared change.
+- **On the dashboard:** `· N not current` next to the header's total
+  (Mine) whenever something is, and the command bar's `stale` (or `bench
+  stale`) open the dialog: the stale parts to re-bench (`[y]`), then
+  "not current, left out" with each part's reason, and `[a] bench these
+  too`, each with its count and estimate; `[a]` works when nothing is
+  stale. `stale all` opens it with `[a]` as the default (`enter`), `stale
+  older` with the tick for the older method. The commit dialog's offer
+  re-benches only the stale parts; at commit time a day with uncommitted
+  own code stays out of `[a]` too.
 - **Kept locally:** every result goes to `bench/mine/<year>/dDD.jsonl` in the
   data dir, tagged with the commit and whether the tree had edits, so you
   can compare versions. The same code is not measured twice (`-force` does):
