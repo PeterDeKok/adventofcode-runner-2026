@@ -117,58 +117,13 @@ func (r *editRig) waitStep(since int, what string, ok func(editStep) bool) (edit
 }
 
 // waitReady waits for the watcher to finish a scan since mark: its watch is
-// set up and the next rescan is on the fake clock. With polling it also
-// waits until a change made now would be reported (the poller takes its
-// first snapshot after Notify returns). It returns the directories watched
-// and the mark after the scan.
+// set up (a change made now is reported, polling too: Notify takes the
+// first snapshot before it returns) and the next rescan is on the fake
+// clock. It returns the directories watched and the mark after the scan.
 func (r *editRig) waitReady(since int) ([]string, int) {
 	r.t.Helper()
 	s, next := r.waitStep(since, "a finished scan", func(s editStep) bool { return s.kind == editReady })
-	if r.e.ForcePoll && len(s.dirs) > 0 {
-		next = r.syncPoll(next, s.dirs[0])
-	}
 	return s.dirs, next
-}
-
-// syncPoll writes editor files (noise: never a day's edit, nor hashed) into
-// a watched directory until the poller reports one, so its snapshot is
-// taken: a file written before it would go unnoticed.
-func (r *editRig) syncPoll(since int, dir string) int {
-	r.t.Helper()
-	deadline := time.Now().Add(editWait)
-	for i := 0; time.Now().Before(deadline); i++ {
-		rel := fmt.Sprintf("%s/.poll-sync-%d.swp", dir, i)
-		put(r.t, r.repo, rel, "sync")
-		ctx, cancel := context.WithTimeout(context.Background(), 20*r.e.Poll)
-		seen := r.seen(ctx, since, rel)
-		cancel()
-		if seen {
-			return r.mark()
-		}
-	}
-	r.t.Fatalf("the poller reported none of its sync files in %s", editWait)
-	return 0
-}
-
-// seen reports whether a change of rel is taken in since mark before ctx ends.
-func (r *editRig) seen(ctx context.Context, since int, rel string) bool {
-	for {
-		r.mu.Lock()
-		for i := since; i < len(r.steps); i++ {
-			if r.steps[i].kind == editChange && r.steps[i].path == rel {
-				r.mu.Unlock()
-				return true
-			}
-		}
-		since = len(r.steps)
-		ch := r.stepped
-		r.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return false
-		}
-	}
 }
 
 // waitChange waits for the watcher to take in a change of rel since mark.
