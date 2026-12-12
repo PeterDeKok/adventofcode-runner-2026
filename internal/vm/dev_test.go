@@ -148,6 +148,8 @@ func TestDevVM(t *testing.T) {
 	// cancelling a watch run): the cancel kills that VM, and the waiting run
 	// boots a fresh one instead of failing with "VM stopped".
 	{
+		waits := make(chan struct{}, 8)
+		d.waits = func() { waits <- struct{}{} }
 		cctx, ccancel := context.WithCancel(ctx)
 		started := make(chan struct{})
 		var once sync.Once
@@ -157,15 +159,21 @@ func TestDevVM(t *testing.T) {
 				Output: func(executor.Stream, time.Duration, []byte) { once.Do(func() { close(started) }) }})
 		}()
 		<-started
+		<-waits // the first run's
 		killed := d.vms[devKey("go")].sess.p
 		second := make(chan executor.Result, 1)
 		go func() {
 			second <- d.Run(ctx, executor.Spec{Executor: "go", Dir: repo, Command: "echo fresh", Phase: "run", Timeout: time.Minute})
 		}()
-		time.Sleep(300 * time.Millisecond) // the second run has the VM and waits for it
+		select {
+		case <-waits: // the second run has the VM and waits for it
+		case <-time.After(10 * time.Second):
+			t.Fatal("the second run never got to the VM")
+		}
 		ccancel()
 		<-firstDone
 		r := <-second
+		d.waits = nil
 		if r.Err != nil || strings.TrimSpace(string(r.Stdout)) != "fresh" {
 			t.Fatalf("waiting run after a cancel: %v %q %q", r.Err, r.Stdout, r.Stderr)
 		}

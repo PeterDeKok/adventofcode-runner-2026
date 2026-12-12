@@ -45,6 +45,11 @@ type Dev struct {
 	mu      sync.Mutex
 	vms     map[string]*devVM
 	janitor bool
+
+	// waits, if set, is told when a run has the pool's VM and is about to
+	// wait for its turn on it (tests wait on it instead of sleeping). Nil
+	// outside tests.
+	waits func()
 }
 
 type devVM struct {
@@ -328,6 +333,9 @@ func (d *Dev) held(ctx context.Context, executorName, repo string) (*devVM, erro
 		v, err := d.get(ctx, executorName, repo)
 		if err != nil {
 			return nil, err
+		}
+		if d.waits != nil {
+			d.waits()
 		}
 		v.mu.Lock()
 		if v.sess == nil {
